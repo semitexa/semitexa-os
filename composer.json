@@ -11,11 +11,11 @@
     ],
     "require": {
         "php": "^8.4",
-        "semitexa/core": ">=2026.10.29.1052 || dev-master",
+        "semitexa/core": ">=2026.12.10.1734 || dev-master",
         "semitexa/auth": "*",
         "semitexa/authorization": "*",
         "semitexa/platform-user": ">=2026.10.29.1052 || dev-master",
-        "semitexa/llm": ">=2026.10.29.1052 || dev-master",
+        "semitexa/llm": ">=2026.12.10.1734 || dev-master",
         "semitexa/prompt": ">=2026.09.16.0602 || dev-master",
         "semitexa/locale": "*",
         "semitexa/ssr": ">=2026.10.14.0919 || dev-master",
@@ -55,8 +55,8 @@
                 "semitexa/orm": "2026.10.29.1052",
                 "semitexa/platform-ui": "2026.10.08.0620",
                 "semitexa/platform-user": "2026.10.29.1052",
-                "semitexa/core": "next",
-                "semitexa/llm": "next",
+                "semitexa/core": "2026.12.10.1734",
+                "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659"
             }
