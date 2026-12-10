@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Switch the interface light/dark mode by talking to the OS ("switch to light
@@ -19,22 +19,27 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * `auto` follows the OS colour-scheme (with a time-of-day fallback, resolved
  * client-side). Low-risk and reversible, so it runs without a gate.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'set-theme-mode',
     summary: 'Switch the interface between dark, light, and auto (system) mode.',
     useWhen: 'The user wants to change the interface light/dark mode — e.g. "switch to light mode", "make it dark", "use the system theme", "перемкни на світлу тему", "зроби темний режим", "хай визначає автоматично". Put the target in the `mode` argument as one of: dark, light, auto.',
     avoidWhen: 'The user wants to restyle the colours/mood of the interface (that is design-skin / reset-skin), not switch light vs dark.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['mode'],
     argumentHints: [
         'mode' => 'One of: dark|light|auto.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class SetThemeModeSkill implements InvocableSkillInterface
+final class SetThemeModeSkill implements ToolInterface
 {
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $mode = $this->normalise((string) ($arguments['mode'] ?? ''));

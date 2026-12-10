@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Record the user's own name by talking to the OS ("my name is Alex", "call me
@@ -16,22 +16,27 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * assistant, this records what to call the user. Persisted via
  * {@see OsPreferences}; used by the greeting instead of the onboarding ask.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'set-user-name',
     summary: "Record the user's own name — what the assistant should call them.",
     useWhen: 'The user tells you their name or how to address them (e.g. "my name is Alex", "call me Sam", "мене звати Тарас"). Put the name in the `name` argument.',
     avoidWhen: 'The user is renaming YOU (the assistant) — use rename-assistant for that.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['name'],
     argumentHints: [
         'name' => 'The user\'s name only (e.g. "Тарас") — a name, not a sentence.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class SetUserNameSkill implements InvocableSkillInterface
+final class SetUserNameSkill implements ToolInterface
 {
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $name = trim((string) ($arguments['name'] ?? ''));

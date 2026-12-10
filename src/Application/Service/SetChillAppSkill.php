@@ -7,12 +7,12 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\SkillRegistry;
 use Semitexa\Llm\Application\Service\TenantSkillScope;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\WebApps\Application\Service\WebAppStore;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Change (or forget) the app behind a Chill leisure chip by talking to the OS
@@ -22,22 +22,21 @@ use Semitexa\WebApps\Application\Service\WebAppStore;
  * replacement to switch, or name none and the next chip press asks the
  * assistant for options again.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'set-chill-app',
     summary: 'Change or reset which app a Chill chip (music / video / game) opens.',
     useWhen: 'The user wants a DIFFERENT app for a leisure activity, or dislikes the remembered one — e.g. "зміни музичний додаток", "хочу інший плеєр", "use YouTube for music", "постав іншу гру". Put the activity (music|video|game) in `activity`; put the wanted app in `app` if the user NAMED one, else leave `app` empty.',
     avoidWhen: 'The user just wants to LISTEN/WATCH/PLAY right now (route the leisure intent itself), or asks about OS settings unrelated to leisure apps.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['activity', 'app'],
     argumentHints: [
         'activity' => 'One of: music|video|game.',
         'app' => 'The app the user asked for, if any — a skill/app name like "music", "youtube", "tic-tac-toe". Empty when they only want a change.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class SetChillAppSkill implements InvocableSkillInterface
+final class SetChillAppSkill implements ToolInterface
 {
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
@@ -51,6 +50,12 @@ final class SetChillAppSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $activity = $this->normaliseActivity((string) ($arguments['activity'] ?? ''));

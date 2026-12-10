@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Disable an enabled keyboard layout ("прибери польську розкладку", "remove
@@ -17,21 +17,20 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * and stays — {@see InputLayoutStore::remove()} refuses it. Reversible via
  * add-input-layout, so no confirmation gate.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'remove-input-layout',
     summary: 'Disable a keyboard input layout from the OS layout switcher.',
     useWhen: 'The user wants a keyboard layout removed from the switcher — e.g. "прибери німецьку розкладку", "remove the Polish layout", "видали французьку клавіатуру". Put the language (name or two-letter code) in the `language` argument.',
     avoidWhen: 'The user wants to switch the active layout (topbar switcher / hotkey) or change the OS language (set-locale).',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['language'],
     argumentHints: [
         'language' => 'Language of the layout to remove: a name ("німецька", "German") or a two-letter code (uk|de|fr|es|pl).',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class RemoveInputLayoutSkill implements InvocableSkillInterface
+final class RemoveInputLayoutSkill implements ToolInterface
 {
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
@@ -40,6 +39,12 @@ final class RemoveInputLayoutSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected InputLayoutCatalog $catalog;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $raw = (string) ($arguments['language'] ?? '');

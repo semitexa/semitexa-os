@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Configure the layout-switch key combination by talking to the OS
@@ -18,26 +18,31 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * parses loose phrasing and {@see InputLayoutStore} persists it — the shell's
  * keydown listener re-arms on the next preferences poll.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'set-layout-hotkey',
     summary: 'Set the keyboard shortcut that switches input layouts.',
     useWhen: 'The user wants a different key combination for switching keyboard layouts — e.g. "переключай розкладку по Ctrl+Space", "зроби переключення мови на Alt+Shift", "switch layouts with Win+Space", "постав капс для зміни розкладки". Put the combination in the `combo` argument, e.g. "Ctrl+Space".',
     avoidWhen: 'The user wants to add/remove a layout (add-input-layout / remove-input-layout) or to switch the layout right now (topbar switcher).',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['combo'],
     argumentHints: [
         'combo' => 'Key combination: modifiers joined by "+", optionally ending in Space, Backquote, or CapsLock — e.g. "Alt+Shift", "Ctrl+Space", "Win+Space", "Ctrl+Shift".',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class SetLayoutHotkeySkill implements InvocableSkillInterface
+final class SetLayoutHotkeySkill implements ToolInterface
 {
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
     protected InputLayoutStore $store;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $raw = (string) ($arguments['combo'] ?? '');

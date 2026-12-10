@@ -9,10 +9,6 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Os\Application\Prompt\SkinAccentColorPrompt;
 use Semitexa\Os\Application\Service\SkinStore;
@@ -24,6 +20,8 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
 
 /**
  * Reskin the whole OS from a described mood — "make the interface look like a
@@ -39,16 +37,15 @@ use Symfony\Component\Console\Output\OutputInterface;
     name: 'os:design-skin',
     description: 'Reskin the OS interface to match a described mood/style (LLM) or a seed hex.',
 )]
-#[AsAiSkill(
+#[AsTool(
     name: 'design-skin',
     summary: 'Restyle the whole OS interface to match a described mood or style.',
     useWhen: 'The user wants to restyle / retheme / reskin / redesign the OS interface, or asks for the interface "in the style of …" / "in a … mood" (e.g. "make the interface look like a seaside evening in Sicily", "зроби дизайн інтерфейсу в стилі заходу сонця на морі", "restyle the OS warm and cozy"). Put the FULL description in `prompt`.',
     avoidWhen: 'The user wants to RESET/undo the theme (use reset-skin), or is not talking about the interface appearance.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['prompt'],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
 final class DesignSkinCommand extends BaseCommand
 {

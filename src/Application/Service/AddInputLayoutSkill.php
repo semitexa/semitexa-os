@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Enable a keyboard layout by talking to the OS ("додай німецьку розкладку",
@@ -19,21 +19,20 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * shell picks it up on the next preferences poll and shows it in the topbar
  * layout switcher.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'add-input-layout',
     summary: 'Enable a keyboard input layout (e.g. German, Ukrainian) in the OS layout switcher.',
     useWhen: 'The user wants a new keyboard/input layout available for typing — e.g. "додай німецьку розкладку", "add English layout", "додай українську клавіатуру", "enable the French keyboard". Put the language (name or two-letter code) in the `language` argument.',
     avoidWhen: 'The user wants the OS/assistant to SPEAK another language (that is set-locale), to switch between already-enabled layouts (the topbar switcher / hotkey does that), or to change the switch hotkey (set-layout-hotkey).',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['language'],
     argumentHints: [
         'language' => 'Language of the layout to enable: a name ("німецька", "German", "français") or a two-letter code (en|uk|de|fr|es|pl).',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class AddInputLayoutSkill implements InvocableSkillInterface
+final class AddInputLayoutSkill implements ToolInterface
 {
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
@@ -42,6 +41,12 @@ final class AddInputLayoutSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected InputLayoutCatalog $catalog;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $raw = (string) ($arguments['language'] ?? '');

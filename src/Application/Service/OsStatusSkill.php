@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Llm\Domain\Model\SkillEntry;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\TenantSkillScope;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolArgumentPolicy;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * The first non-command Semitexa OS skill: a read-only status report that runs
@@ -24,16 +25,16 @@ use Semitexa\Llm\Application\Service\TenantSkillScope;
  * registry, so a site's admin read how many skills other sites and the
  * operator have.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'os:status',
     summary: 'Report live Semitexa OS status — registered skills and runtime time.',
     useWhen: 'The user asks about OS status, how many skills exist, or what is running.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::None,
-    channels: ['web'],
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
+    argumentPolicy: ToolArgumentPolicy::None,
+    surfaces: ['web'],
 )]
-final class OsStatusSkill implements InvocableSkillInterface
+final class OsStatusSkill implements ToolInterface
 {
     #[InjectAsReadonly]
     protected OsSkillScope $scope;
@@ -44,6 +45,12 @@ final class OsStatusSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $skills = $this->skills();
