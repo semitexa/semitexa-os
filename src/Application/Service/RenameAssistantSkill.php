@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Rename the assistant by talking to the OS — the intent-first way to change
@@ -19,22 +19,27 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * `name` is exposed but not required: if the planner doesn't catch a name we
  * ask back rather than fail, keeping the loop conversational.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'rename-assistant',
     summary: 'Rename the assistant — change the name the user calls you by.',
     useWhen: 'The user asks to rename you or change your name (e.g. "call yourself Jarvis", "your name is Aria", "зміни своє імʼя на Джарвіс"). Put the requested new name in the `name` argument.',
     avoidWhen: 'The user is naming something else — a file, a note, a person — not you.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['name'],
     argumentHints: [
         'name' => 'The new assistant name only (e.g. "Jarvis") — a name, not a sentence.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class RenameAssistantSkill implements InvocableSkillInterface
+final class RenameAssistantSkill implements ToolInterface
 {
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $name = trim((string) ($arguments['name'] ?? ''));

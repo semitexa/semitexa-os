@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Orm\Application\Service\Uuid7;
 use Semitexa\PlatformUi\Domain\Model\CalendarEvent;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Create a calendar event by talking to the OS ("schedule a meeting tomorrow at
@@ -24,14 +24,13 @@ use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
  * Note: the date phrase is parsed in the server timezone for now — full
  * per-user timezone awareness is a deferred calendar-preferences slice.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'calendar-create',
     summary: 'Add an event to the calendar.',
     useWhen: 'The user wants to schedule / add / create / plan an event, meeting, reminder or appointment (e.g. "schedule a meeting tomorrow at 3pm", "add dentist Friday 10am", "заплануй зустріч завтра о 13:00"). Put a short title in `title`. IMPORTANT: resolve the date/time to an ABSOLUTE value using the current date and pass it in `when` as `YYYY-MM-DD HH:MM` (24-hour), e.g. "2026-07-15 14:00" — never a relative word like "tomorrow"/"завтра" and never another language. Optionally `end` (same absolute format) and `all_day` ("1" for an all-day event).',
     avoidWhen: 'The user only wants to VIEW the calendar (use Calendar) or ASK what is scheduled (use calendar-lookup).',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['title', 'when', 'end', 'all_day'],
     argumentHints: [
         'title' => 'Short event title only (e.g. "Dentist").',
@@ -39,9 +38,9 @@ use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
         'end' => 'Optional ABSOLUTE end, same format as when.',
         'all_day' => '"1" for an all-day event; omit otherwise.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class CalendarCreateSkill implements InvocableSkillInterface
+final class CalendarCreateSkill implements ToolInterface
 {
     /**
      * The container's, which reads the site the request is for: built with
@@ -51,6 +50,12 @@ final class CalendarCreateSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected CalendarEventRepositoryInterface $events;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $title = trim((string) ($arguments['title'] ?? ''));

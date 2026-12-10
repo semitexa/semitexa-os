@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Gives the OS planner calendar awareness: reads events from the platform
@@ -18,21 +18,20 @@ use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
  * intents like "what's on my schedule tomorrow?" or "am I free Friday?"
  * resolve. Read-only; the Calendar UI-skill is for opening/editing.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'calendar-lookup',
     summary: "Report what's on the user's calendar for a day or range.",
     useWhen: 'The user asks what is on their schedule/calendar, whether they are free, or about upcoming events (e.g. "what\'s on my schedule tomorrow?", "am I free Friday?", "what\'s coming up?"). Put the day/range in the `when` argument (e.g. "today", "tomorrow", "this week", "2026-07-15").',
     avoidWhen: 'The user wants to open the calendar UI or add an event — use the Calendar skill for that.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['when'],
     argumentHints: [
         'when' => 'Day or range: "today", "tomorrow", "this week", or "YYYY-MM-DD".',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class CalendarQuerySkill implements InvocableSkillInterface
+final class CalendarQuerySkill implements ToolInterface
 {
     /**
      * The container's, which reads the site the request is for: built with
@@ -42,6 +41,12 @@ final class CalendarQuerySkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected CalendarEventRepositoryInterface $events;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $when = strtolower(trim((string) ($arguments['when'] ?? '')));

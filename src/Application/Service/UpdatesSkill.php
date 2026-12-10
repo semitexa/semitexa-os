@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsApp;
 
 /**
  * The Updates UI-skill: a "What's new" dialog showing the installed release
@@ -16,16 +13,13 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * rendered by `/os/app/updates`. Opened via intent ("what's new", "updates",
  * "update history").
  */
-#[AsAiSkill(
+#[AsApp(
     name: 'Updates',
+    title: 'Updates',
+    entry: '/os/app/updates',
+    icon: 'refresh-cw',
     summary: 'Open Updates to see what is new — applied changes, release notes, and update history.',
     useWhen: 'The user asks what is new, what changed, about updates, versions, or the update history.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::None,
-    channels: ['ui'],
-    icon: 'refresh-cw',
-    entry: '/os/app/updates',
     // The install's versions and update runs, not a site's.
     operatorOnly: true,
 )]

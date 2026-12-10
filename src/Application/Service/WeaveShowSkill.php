@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Domain\Contract\OsSurfaceSkillInterface;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Intent-route into the contextual Workspace: "покажи Semitexa у моєму світі"
@@ -21,21 +21,20 @@ use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
  * resolution — visual navigation by intent, the concept's way of finding
  * things (never a folder tree, never a menu).
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'show-in-world',
     summary: 'Open the Workspace focused on one thing in the user\'s world (its local graph).',
     useWhen: 'The user wants to SEE something in their world / Workspace graph — "покажи Semitexa у моєму світі", "show Anna in my workspace", "відкрий світ навколо проєкту X", "what\'s around Y — show me". Put the thing\'s name in `query`.',
     avoidWhen: 'The user asks a QUESTION about their world and expects a spoken answer (use recall), wants to record a new fact (use remember), or to open an app.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['query'],
     argumentHints: [
         'query' => 'The NAME of the thing to focus on (e.g. "Semitexa", "Олена") — a name, not a sentence.',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class WeaveShowSkill implements InvocableSkillInterface, OsSurfaceSkillInterface
+final class WeaveShowSkill implements ToolInterface, OsSurfaceSkillInterface
 {
     /** The shell finishes this skill there; a role refused it is not offered the skill. */
     public static function surface(): string
@@ -47,6 +46,12 @@ final class WeaveShowSkill implements InvocableSkillInterface, OsSurfaceSkillInt
     #[InjectAsReadonly]
     protected GraphStoreInterface $graph;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $query = trim((string) ($arguments['query'] ?? ''));

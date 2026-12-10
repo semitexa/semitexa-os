@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsApp;
 
 /**
  * The Prompts UI-skill: a live editor for the prompt catalog. It lists every
@@ -16,15 +13,12 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * DB override layer. A UI-skill — identity + entry, nothing to "run"; its body
  * is rendered by `/os/app/prompts` and hosted in the Focus zone.
  */
-#[AsAiSkill(
+#[AsApp(
     name: 'Prompts',
+    title: 'Prompts',
+    entry: '/os/app/prompts',
+    icon: 'file-pen-line',
     summary: 'Browse and live-edit the prompt catalog; override any prompt for this tenant.',
     useWhen: 'The user wants to view, edit, customise or override the assistant\'s prompts.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::None,
-    channels: ['ui'],
-    icon: 'file-pen-line',
-    entry: '/os/app/prompts',
 )]
 final class PromptsSkill {}

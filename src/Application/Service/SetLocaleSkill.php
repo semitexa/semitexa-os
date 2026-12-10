@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Switch the OS language by talking to it ("перейди на українську",
@@ -19,26 +19,31 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * strings on the next preferences poll and the assistant replies in the new
  * language from the next turn.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'set-locale',
     summary: 'Switch the OS interface and assistant language.',
     useWhen: 'The user wants the OS or the assistant to speak another language — e.g. "перейди на українську", "switch to English", "spreche Deutsch", "mów po polsku". Put the target in the `locale` argument as a two-letter code (uk, en, de, pl, ru) or the language name.',
     avoidWhen: 'The user asks to TRANSLATE a specific text (answer directly), or to change voice/tone rather than language.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['locale'],
     argumentHints: [
         'locale' => 'Two-letter locale code (uk|en|de|pl|ru) or a language name like "українська"/"English".',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class SetLocaleSkill implements InvocableSkillInterface
+final class SetLocaleSkill implements ToolInterface
 {
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
     protected OsPreferences $prefs;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         $locale = $this->normalise((string) ($arguments['locale'] ?? ''));
