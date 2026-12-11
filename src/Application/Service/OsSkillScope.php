@@ -8,7 +8,7 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Session\SessionInterface;
-use Semitexa\Llm\Domain\Model\SkillScope;
+use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 

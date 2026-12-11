@@ -9,29 +9,29 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\Application as ConsoleApplication;
 use Psr\Container\ContainerInterface;
 use Semitexa\Core\Container\SemitexaContainer;
-use Semitexa\Llm\Application\Service\ConversationSummarizer;
+use Semitexa\Assistant\Application\Service\ConversationSummarizer;
 use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
-use Semitexa\Llm\Application\Service\PersonaRegistry;
+use Semitexa\Assistant\Application\Service\PersonaRegistry;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
-use Semitexa\Llm\Application\Service\Planner;
-use Semitexa\Llm\Application\Service\PlannerToolSchema;
-use Semitexa\Llm\Application\Service\SkillExecutor;
-use Semitexa\Llm\Application\Service\SkillRegistry;
+use Semitexa\Assistant\Application\Service\Planner;
+use Semitexa\Assistant\Application\Service\PlannerToolSchema;
+use Semitexa\Assistant\Application\Service\SkillExecutor;
+use Semitexa\Assistant\Application\Service\SkillRegistry;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\PlannerResponseType;
-use Semitexa\Llm\Domain\Model\ExecutionResult;
+use Semitexa\Assistant\Domain\Enum\AiConfirmationMode;
+use Semitexa\Assistant\Domain\Enum\PlannerResponseType;
+use Semitexa\Assistant\Domain\Model\ExecutionResult;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Os\Application\Prompt\LoopContinueNudgePrompt;
 use Semitexa\Os\Application\Prompt\ReplyLanguagePrompt;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
 use Semitexa\Llm\Domain\Model\LlmResponse;
-use Semitexa\Llm\Domain\Model\PlannerResponse;
-use Semitexa\Llm\Domain\Model\SkillEntry;
-use Semitexa\Llm\Application\Service\TenantSkillScope;
-use Semitexa\Llm\Domain\Model\ScopedSkillManifest;
-use Semitexa\Llm\Domain\Model\SkillScope;
+use Semitexa\Assistant\Domain\Model\PlannerResponse;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
+use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Model\IntentOutcome;
 
@@ -41,7 +41,7 @@ use Semitexa\Os\Domain\Model\IntentOutcome;
  * ({@see SkillExecutor}) -> Observe ({@see IntentOutcome}).
  *
  * This is the generalisation of `semitexa-llm`'s console REPL
- * ({@see \Semitexa\Llm\Application\Console\Command\AiAssistantCommand}) beyond the
+ * ({@see \Semitexa\Assistant\Application\Console\Command\AiAssistantCommand}) beyond the
  * terminal: it reuses the exact same Planner / SkillRegistry / SkillExecutor, but
  * obtains the Symfony Console Application from {@see ConsoleApplication} (which
  * self-populates all `#[AsCommand]` skills from the worker container) instead of

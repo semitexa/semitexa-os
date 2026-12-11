@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
 
 /**
  * Turning a proposed UI skill into the window that opens for it.
