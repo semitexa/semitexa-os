@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
 
 /**
  * What a skill calls itself, in the console's language.

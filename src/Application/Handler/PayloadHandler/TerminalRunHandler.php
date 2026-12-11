@@ -10,7 +10,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
-use Semitexa\Llm\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Os\Application\Payload\Request\TerminalRunPayload;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\SkillLoopRunner;

@@ -1,6 +1,6 @@
 {
     "name": "semitexa/os",
-    "description": "Semitexa OS \u2014 intent-first environment shell: the Intent\u2192Plan\u2192Execute\u2192Observe loop over Skills, generalised beyond the terminal",
+    "description": "Semitexa OS — intent-first environment shell: the Intent→Plan→Execute→Observe loop over Skills, generalised beyond the terminal",
     "type": "semitexa-module",
     "license": "MIT",
     "authors": [
@@ -15,6 +15,7 @@
         "semitexa/auth": "*",
         "semitexa/authorization": "*",
         "semitexa/platform-user": ">=2026.10.29.1052 || dev-master",
+        "semitexa/assistant": "*",
         "semitexa/llm": ">=2026.12.10.1734 || dev-master",
         "semitexa/prompt": ">=2026.09.16.0602 || dev-master",
         "semitexa/locale": "*",
@@ -47,7 +48,7 @@
     "extra": {
         "semitexa-module": {
             "name": "os",
-            "description": "Semitexa OS shell \u2014 intent-first Skill loop over the web channel",
+            "description": "Semitexa OS shell — intent-first Skill loop over the web channel",
             "template_alias": "project-layouts-Os"
         },
         "semitexa": {
@@ -58,7 +59,8 @@
                 "semitexa/core": "2026.12.10.1734",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
-                "semitexa/weave": "2026.11.23.0659"
+                "semitexa/weave": "2026.11.23.0659",
+                "semitexa/assistant": "next"
             }
         }
     },

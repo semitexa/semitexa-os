@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolArgumentPolicy;

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Application\Service\SkillRegistry;
-use Semitexa\Llm\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Application\Service\SkillRegistry;
+use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\WebApps\Application\Service\WebAppStore;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;

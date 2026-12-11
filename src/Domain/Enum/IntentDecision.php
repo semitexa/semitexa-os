@@ -7,7 +7,7 @@ namespace Semitexa\Os\Domain\Enum;
 /**
  * The outcome class of a single intent passed through the OS Skill loop.
  *
- * Maps the planner's typed decision ({@see \Semitexa\Llm\Domain\Enum\PlannerResponseType})
+ * Maps the planner's typed decision ({@see \Semitexa\Assistant\Domain\Enum\PlannerResponseType})
  * plus execution/policy state onto the vocabulary the Observe surface renders.
  */
 enum IntentDecision: string

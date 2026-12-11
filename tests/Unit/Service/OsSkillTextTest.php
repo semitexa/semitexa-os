@@ -6,11 +6,11 @@ namespace Semitexa\Os\Tests\Unit\Service;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiExecutionKind;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
-use Semitexa\Llm\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Enum\AiArgumentPolicy;
+use Semitexa\Assistant\Domain\Enum\AiConfirmationMode;
+use Semitexa\Assistant\Domain\Enum\AiExecutionKind;
+use Semitexa\Assistant\Domain\Enum\AiRiskLevel;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
 use Semitexa\Os\Application\Service\OsSkillText;
 
 /**

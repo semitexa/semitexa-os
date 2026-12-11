@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Llm\Attribute\AsAiPersona;
-use Semitexa\Llm\Domain\Contract\AiPersonaInterface;
+use Semitexa\Assistant\Attribute\AsAiPersona;
+use Semitexa\Assistant\Domain\Contract\AiPersonaInterface;
 use Semitexa\Os\Application\Prompt\OsPersonaPrompt;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
 
@@ -13,7 +13,7 @@ use Semitexa\Prompt\Application\Service\PromptRenderer;
  * The Semitexa OS persona: the model IS the assistant at the heart of the
  * intent-first OS, personalised with the assistant's name and the user's name
  * from {@see OsPreferences}. Selected for the `os` situation by the
- * {@see \Semitexa\Llm\Application\Service\PersonaRegistry}.
+ * {@see \Semitexa\Assistant\Application\Service\PersonaRegistry}.
  */
 #[AsAiPersona(context: 'os')]
 final class OsPersona implements AiPersonaInterface
