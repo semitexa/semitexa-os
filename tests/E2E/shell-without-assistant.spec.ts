@@ -23,6 +23,28 @@ async function signIn(page: Page): Promise<void> {
     ]);
 }
 
+/**
+ * Windows are kept per account across visits, restored after the first paint
+ * and possibly minimized (hidden): close every kept one through the API the
+ * shell itself uses, before the shell is opened, so the spec starts from none.
+ */
+async function closeKeptWindows(page: Page): Promise<void> {
+    const left = await page.evaluate(async () => {
+        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+        const list = async () => ((await (await fetch('/os/dialogs', { headers: { Accept: 'application/json' } })).json()).dialogs ?? []) as { id: string }[];
+        for (const d of await list()) {
+            await fetch('/os/dialog/close', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token },
+                body: JSON.stringify({ id: d.id }),
+            });
+        }
+        return (await list()).length;
+    });
+    expect(left, 'every kept window is closed before the shell opens').toBe(0);
+}
+
 async function assistantIsOff(page: Page): Promise<boolean> {
     return page.evaluate(() => {
         const boot = JSON.parse(document.getElementById('os-boot')?.textContent || '{}');
@@ -36,6 +58,8 @@ test('every app opens from its launcher tile, and with the assistant off the lau
 
     await signIn(page);
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
     const off = await assistantIsOff(page);
 
     if (off) {
@@ -61,13 +85,6 @@ test('every app opens from its launcher tile, and with the assistant off the lau
         (tiles) => [...new Set(tiles.map((t) => (t as HTMLElement).dataset.skill || ''))].filter(Boolean),
     );
     expect(names.length).toBeGreaterThan(0);
-
-    // Windows are kept per account across visits: start from none open.
-    const open = page.locator('#wm-layer .os-win__title');
-    for (let left = await open.count(); left > 0; left = await open.count()) {
-        await page.locator('#wm-layer [data-act="dlg-close"]').first().click();
-        await expect(open).toHaveCount(left - 1, { timeout: 10_000 });
-    }
 
     for (const name of names) {
         await page.locator(`.os-launcher-default [data-act="open-dialog"][data-skill="${name}"]`).first().click();
