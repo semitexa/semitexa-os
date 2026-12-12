@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
@@ -27,6 +28,8 @@ final class ConversationClearHandler implements TypedHandlerInterface
 
     public function handle(ConversationClearPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        OsAssistant::refuseWhenOff('/os/conversation/clear');
+
         $this->conversation->clear();
         $this->summaries->clear();
 
