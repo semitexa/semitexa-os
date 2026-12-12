@@ -43,6 +43,11 @@
         // is why the empty launcher still told people to add a site.
         const HAS = (boot.features && typeof boot.features === 'object') ? boot.features : {};
         const HAS_WEB_APPS = HAS.webApps === true;
+        // SEMITEXA_OS_ASSISTANT=off: a shell of apps and clicks. No intent bar,
+        // chat dock, suggestions, proactive poll or provider meter; the launcher
+        // (Focus) is home and the only mode. Absent means on, as before.
+        const ASSISTANT = HAS.assistant !== false;
+        const HOME = ASSISTANT ? 'ambient' : 'focus';
         // X-Ray is observability — loop internals, provider health, a live
         // trace. It is the operator's surface, and a content editor reading
         // "Planner over the SkillManifest" learns nothing except that this is
@@ -111,8 +116,9 @@
         }
 
         const S = {
-            screen: RESUMED ? 'os' : 'awakening', awake: RESUMED ? 'snapshot' : 'idle',
-            mode: 'ambient', xray: false, themeMode: THEMEMODE, ambientView: AMBVIEW,
+            // No assistant: no greeting to wake it, the launcher opens at once.
+            screen: (RESUMED || !ASSISTANT) ? 'os' : 'awakening', awake: (RESUMED || !ASSISTANT) ? 'snapshot' : 'idle',
+            mode: HOME, xray: false, themeMode: THEMEMODE, ambientView: AMBVIEW,
             run: null,            // { intent, stage, decision, skill, policy, reason, message, surfaces:[] }
             surfaces: [],
             units: [],            // real skills in flight for the current/last run: {name,status,busy,exit}
@@ -326,7 +332,7 @@
                 + '</div>';
         }
         function topbarHTML() {
-            const modes = ['ambient','focus','chill'];
+            const modes = ASSISTANT ? ['ambient','focus','chill'] : [];
             const labels = { ambient: t('mode_ambient', 'Ambient'), focus: t('mode_focus', 'Focus'), chill: t('mode_chill', 'Chill') };
             const btns = modes.map(m => '<button class="os-modebtn' + (S.mode===m?' active':'') + '" data-act="mode" data-mode="' + m + '">' + labels[m] + '</button>').join('');
             return '<header class="os-topbar">'
@@ -335,7 +341,7 @@
                 + '<span class="os-clock__text"><span class="os-clock__time">' + fmtTime(S.clock) + '</span>'
                 + '<span class="os-clock__date">' + fmtDate(S.clock) + '</span></span>'
                 + '</button>'
-                + '<div class="os-modeswitch">' + btns + '</div>'
+                + (modes.length ? '<div class="os-modeswitch">' + btns + '</div>' : '')
                 + '<div class="os-topbar__right">' + layoutSwitchHTML() + themeSwitchHTML()
                 + (IS_OPERATOR ? '<button class="os-xray-toggle' + (S.xray?' active':'') + '" data-act="xray">' + ico('scan-eye',16) + t('xray_label', ' X-Ray') + '</button>' : '')
                 + '</div></header>';
@@ -674,7 +680,7 @@
             return '<div class="os-scroll"><div class="os-focus-zone">'
                 + '<div class="os-focus__eyebrow"><span class="tag">' + t('mode_focus', 'Focus') + '</span><span class="note">' + t('open_or_switch', 'Open an app — or switch to a running one') + '</span></div>'
                 + launcherHTML()
-                + '</div></div>' + chatDockHTML();
+                + '</div></div>' + (ASSISTANT ? chatDockHTML() : '');
         }
 
         // Reusable app-tile buttons (shared by the browse sections + results grid).
@@ -716,9 +722,9 @@
             if (recents.length) browse += launcherSection(t('recently_opened', 'Recently opened'),
                 recents.map(s => skillBtn({ name: s.name, icon: s.icon }, 'recent')).join(''));
             if (apps.length) browse += launcherSection(t('your_apps', 'Your apps'), apps.map(webAppTile).join(''),
-                HAS_WEB_APPS ? t('ask_open_prefix', 'Ask ') + esc(boot.assistantName) + t('open_any_site', ' to “open …” any site to add one.') : '');
+                HAS_WEB_APPS && ASSISTANT ? t('ask_open_prefix', 'Ask ') + esc(boot.assistantName) + t('open_any_site', ' to “open …” any site to add one.') : '');
             // The invitation to add a site is only true where the install can.
-            const emptyLauncher = HAS_WEB_APPS
+            const emptyLauncher = HAS_WEB_APPS && ASSISTANT
                 ? t('no_apps_yet_ask', 'No apps yet. Ask ') + esc(boot.assistantName) + t('to_open_site', ' to open a site to add one.')
                 : t('no_apps_installed', 'No apps are installed on this system.');
             browse += skills.length
@@ -805,7 +811,7 @@
             return '<aside class="os-xray"><div class="os-xray__eyebrow">' + ico('scan-eye',16) + t('xray_observability', ' X-Ray · observability') + '</div>'
                 + '<div class="os-xray__hint">' + (S.units.length ? t('skills_in_flight', 'Skills in flight, live.') : t('recent_loop_activity', 'Recent loop activity (durable session).')) + '</div>'
                 + '<div class="os-xray__units">' + units + '</div>'
-                + '<div class="os-xray__meters"><div class="os-meter"><div class="os-meter__k">' + t('provider_label', 'PROVIDER ') + (boot.providerHealthy? t('provider_up', '· up') : t('provider_down', '· down')) + '</div><div class="os-meter__v accent" style="font-size:14px">' + esc(boot.providerModel) + '</div></div><div class="os-meter"><div class="os-meter__k">' + t('session_label', 'SESSION') + '</div><div class="os-meter__v plain">' + sessionCount + ' <span style="font-size:11px;color:#6f7d99">' + t('actions_word', 'actions') + '</span></div></div></div>'
+                + '<div class="os-xray__meters">' + (ASSISTANT ? '<div class="os-meter"><div class="os-meter__k">' + t('provider_label', 'PROVIDER ') + (boot.providerHealthy? t('provider_up', '· up') : t('provider_down', '· down')) + '</div><div class="os-meter__v accent" style="font-size:14px">' + esc(boot.providerModel) + '</div></div>' : '') + '<div class="os-meter"><div class="os-meter__k">' + t('session_label', 'SESSION') + '</div><div class="os-meter__v plain">' + sessionCount + ' <span style="font-size:11px;color:#6f7d99">' + t('actions_word', 'actions') + '</span></div></div></div>'
                 + '<div class="os-xray__trace-h">os:trace · live</div><div class="os-xray__trace">' + tr + '</div></aside>';
         }
 
@@ -1066,7 +1072,7 @@
         // Intent-route: "покажи X у моєму світі" → the show-in-world skill ran;
         // jump to the Workspace with the term pending — the feed resolves it.
         function enterWorkspaceFocused(query) {
-            S.mode = 'ambient';
+            S.mode = HOME;
             if (S.ambientView !== 'workspace') {
                 S.ambientView = 'workspace';
                 try { localStorage.setItem('semitexa_os_ambient_view', 'workspace'); } catch (e) {}
@@ -1481,6 +1487,7 @@
         // day regardless of the server timezone. Called on entry and after each
         // intent, so the chips adapt as the system listens.
         async function refreshSuggestions() {
+            if (!ASSISTANT) return;
             try {
                 const now = new Date();
                 const weekend = (now.getDay() === 0 || now.getDay() === 6) ? 1 : 0;
@@ -1565,6 +1572,7 @@
         // Load the saved transcript from the DB so returning to Ambient shows the
         // whole conversation, not a blank screen.
         async function refreshHistory() {
+            if (!ASSISTANT) return;
             try {
                 const r = await fetch('/os/conversation', { headers: { 'Accept': 'application/json' } });
                 const d = await r.json();
@@ -1624,7 +1632,7 @@
         // new item (e.g. a task auto-completed) → refresh the thread so it appears
         // in the conversation, raise a cue toast, and badge the dock if collapsed.
         async function pollProactive() {
-            if (S.screen !== 'os') return;
+            if (!ASSISTANT || S.screen !== 'os') return;
             if (S.nodeEditor || S.nodePop) return; // don't re-render (and wipe form input) mid-edit
             try {
                 const r = await fetch('/os/proactive?since=' + encodeURIComponent(PROACTIVE_CURSOR), { headers: { 'Accept': 'application/json' } });
@@ -1831,9 +1839,9 @@
             const t = e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
             if (act === 'awaken') { if (S.awake!=='idle') return; S.awake='auth'; blip(540); render(); setTimeout(()=>{ S.awake='snapshot'; render(); }, 1500); }
-            else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode='ambient'; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); }
-            else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode='ambient'; blip(720); render(); refreshSuggestions(); refreshHistory(); }
-            else if (act === 'mode') { S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
+            else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode=HOME; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); }
+            else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode=HOME; blip(720); render(); refreshSuggestions(); refreshHistory(); }
+            else if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
@@ -1970,7 +1978,7 @@
         probeBridge().then(() => {
             // Resuming a session on reload: land in Ambient with the conversation,
             // suggestions and any open dialogs restored.
-            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); fetchDialogs().then(render); }
+            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); }
         });
         // Proactive-message poll — seed the cursor first (no toast for history),
         // then watch for the assistant speaking first (e.g. a task finished).
