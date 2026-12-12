@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsMutable;
@@ -129,21 +130,23 @@ final class OsShellHandler implements TypedHandlerInterface
             ];
         }
 
-        $provider = $this->runner->provider();
+        // No assistant: no provider is asked about, not even its health dot.
+        $assistant = OsAssistant::isOn();
+        $provider = $assistant ? $this->runner->provider() : null;
 
         // Through the cache, not straight at the provider. MEASURED: the direct
         // call cost 280.3 / 231.7 / 220.4 ms against the live endpoint while this
         // request spent 2.76 ms in the database and 6.71 ms rendering — so
         // opening the OS waited on Google for nearly the whole request, to draw
         // a status dot. The answer is shared per worker for a short window.
-        $healthy = $this->providerHealth->isHealthy($provider);
+        $healthy = $provider !== null && $this->providerHealth->isHealthy($provider);
 
         [$locale, $strings] = $this->localeBundle();
 
         return $resource
             ->withSkills($skills)
             ->withFeatures($this->features($session))
-            ->withProvider($provider->name(), $provider->model(), $healthy, self::isLocal($provider->baseUrl()))
+            ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())
             ->withUserName($this->prefs->userName())
             ->withLocale($locale, $strings)
@@ -195,6 +198,7 @@ final class OsShellHandler implements TypedHandlerInterface
             || $host === 'host.docker.internal';
     }
 
+    /** @return array<string, bool> */
     private function features(?SessionInterface $session): array
     {
         $role = $this->admins->currentHere($session)?->getRole();
@@ -209,6 +213,8 @@ final class OsShellHandler implements TypedHandlerInterface
             // uses it — a museum employee reading "Planner over the
             // SkillManifest" learns nothing except that this is not for them.
             'operator' => $role === UserRole::Owner || $role === UserRole::Admin,
+            // SEMITEXA_OS_ASSISTANT: off leaves a shell of apps and clicks.
+            'assistant' => OsAssistant::isOn(),
         ];
     }
 

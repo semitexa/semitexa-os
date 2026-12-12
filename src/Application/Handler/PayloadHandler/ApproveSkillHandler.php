@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -32,6 +33,8 @@ final class ApproveSkillHandler implements TypedHandlerInterface
 
     public function handle(ApproveSkillPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        OsAssistant::refuseWhenOff('/os/skill');
+
         $scope = $this->scopes->forSession(isset($this->session) ? $this->session : null);
 
         if ($scope === null) {

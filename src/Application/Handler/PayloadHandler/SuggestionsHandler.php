@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
@@ -23,6 +24,8 @@ final class SuggestionsHandler implements TypedHandlerInterface
 
     public function handle(SuggestionsPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        OsAssistant::refuseWhenOff('/os/suggestions');
+
         $suggestions = $this->engine->suggest(
             $payload->getHour(),
             $payload->isWeekend(),

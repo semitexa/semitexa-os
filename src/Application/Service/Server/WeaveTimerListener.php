@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service\Server;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsServerLifecycleListener;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Server\Lifecycle\ServerLifecycleContext;
@@ -63,6 +64,9 @@ final class WeaveTimerListener implements ServerLifecycleListenerInterface
         }
         if (self::$timerId !== 0) {
             return; // already armed in this worker
+        }
+        if (!OsAssistant::isOn()) {
+            return; // no assistant on this install: nothing reaches for a model
         }
         if (strtolower((string) Environment::getEnvValue('OS_WEAVER')) === 'off') {
             return;

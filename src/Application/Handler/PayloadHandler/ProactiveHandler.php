@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
@@ -26,6 +27,8 @@ final class ProactiveHandler implements TypedHandlerInterface
 
     public function handle(ProactivePayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        OsAssistant::refuseWhenOff('/os/proactive');
+
         $since = $payload->getSince();
         $items = $since === '' ? [] : $this->conversation->proactiveAfter($since);
 

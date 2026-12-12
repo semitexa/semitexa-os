@@ -2,7 +2,7 @@
 
 `semitexa/os`
 
-An intent-first shell for a Semitexa application: you say what you want, the assistant plans it over the registered skills (`#[AsAiSkill]` from `semitexa/llm`), runs it, and shows the result; apps open as dialog windows on demand. The planner runs on `semitexa/llm`, so an LLM backend must be configured.
+An intent-first shell for a Semitexa application: you say what you want, the assistant plans it over the registered skills (`#[AsAiSkill]` from `semitexa/llm`), runs it, and shows the result; apps open as dialog windows on demand. The planner runs on `semitexa/llm`. The assistant is optional: `SEMITEXA_OS_ASSISTANT=off` (or `auto` with no model provider configured) leaves a shell of apps driven by clicks, where the intent, approve, suggestions, proactive and conversation routes answer 404 and no planner warm-up or weaver timer starts. The default is `on`.
 
 ## Install
 

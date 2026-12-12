@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service\Server;
 
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsServerLifecycleListener;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Server\Lifecycle\ServerLifecycleContext;
@@ -60,6 +61,9 @@ final class PlannerWarmupListener implements ServerLifecycleListenerInterface
             // check a warm-up that kills the worker gets re-armed on every respawn and
             // the loop never ends. The first real turn pays the prefill instead.
             return;
+        }
+        if (!OsAssistant::isOn()) {
+            return; // no assistant on this install: nothing reaches for a model
         }
         if (self::$armed) {
             return; // already warmed in this worker
