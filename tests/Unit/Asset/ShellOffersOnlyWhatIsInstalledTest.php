@@ -97,7 +97,8 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
 
         // The invitation to add a site survives only behind the flag.
         $this->assertMatchesRegularExpression(
-            '/HAS_WEB_APPS\s*\n?\s*\?\s*t\(.no_apps_yet_ask./',
+            // (and, since SEMITEXA_OS_ASSISTANT, behind the assistant that would do it)
+            '/HAS_WEB_APPS(\s*&&\s*ASSISTANT)?\s*\n?\s*\?\s*t\(.no_apps_yet_ask./',
             $shell,
         );
         $this->assertStringContainsString("t('no_apps_installed'", $shell);
