@@ -61,8 +61,15 @@ final class ConversationStore
     /** The owner of the conversation when no account is on the request: a desktop whose sign-in is off. */
     public const SITE_OWNER = 'os-desktop';
 
-    /** @var array<string, true> the databases and tenants whose shared turns this worker already gave an owner */
-    private static array $claimed = [];
+    /**
+     * The tenants whose shared turns this worker already gave an owner, per
+     * database. Keyed by the OrmManager itself, weakly: a manager that is gone
+     * takes its entries with it, so a new one that reuses its object id does
+     * not inherit them (CodeRabbit, os#45).
+     *
+     * @var \WeakMap<OrmManager, array<string, true>>|null
+     */
+    private static ?\WeakMap $claimed = null;
 
     #[InjectAsReadonly]
     protected OrmManager $orm;
@@ -357,8 +364,9 @@ final class ConversationStore
     private function claimShared(): void
     {
         $tenant = $this->currentTenantId();
-        $done = spl_object_id($this->orm()) . '/' . $tenant;
-        if (isset(self::$claimed[$done]) || !OsPersonalSetting::managesTheSite()) {
+        $orm = $this->orm();
+        self::$claimed ??= new \WeakMap();
+        if (isset(self::$claimed[$orm][$tenant]) || !OsPersonalSetting::managesTheSite()) {
             return;
         }
         try {
@@ -368,8 +376,8 @@ final class ConversationStore
             );
             // Not inside a caller's transaction: a rollback would undo the UPDATE
             // and leave this worker sure it had run (Fable).
-            if (!$this->orm()->getTransactionManager()->isActive()) {
-                self::$claimed[$done] = true;
+            if (!$orm->getTransactionManager()->isActive()) {
+                self::$claimed[$orm] = (self::$claimed[$orm] ?? []) + [$tenant => true];
             }
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('Conversation turns kept from before could not be given an owner', [

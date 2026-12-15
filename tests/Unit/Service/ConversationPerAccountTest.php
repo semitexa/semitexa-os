@@ -49,7 +49,7 @@ final class ConversationPerAccountTest extends TestCase
         $store = $this->store();
 
         $this->signIn('anna', UserRole::Editor);
-        $store->append(ConversationStore::ROLE_USER, 'anna asks');
+        $annaFirst = $store->append(ConversationStore::ROLE_USER, 'anna asks');
         $this->signIn('bohdan', UserRole::Member);
         $store->append(ConversationStore::ROLE_USER, 'bohdan asks');
         $store->append(ConversationStore::ROLE_ASSISTANT, 'bohdan is answered');
@@ -58,11 +58,13 @@ final class ConversationPerAccountTest extends TestCase
         self::assertEqualsCanonicalizing(['bohdan asks', 'bohdan is answered'], self::texts($store->turns()));
         self::assertSame(2, $store->count());
         $bohdanLast = $store->latestId();
+        self::assertNotSame('', $bohdanLast);
 
         $this->signIn('anna', UserRole::Editor);
         self::assertSame(['anna asks'], self::texts($store->turns()));
         self::assertSame(['anna asks'], self::texts($store->turnsAfter('', 20)), 'the summary fold reads her turns only');
-        self::assertNotSame($bohdanLast, $store->latestId());
+        self::assertNotSame('', $annaFirst);
+        self::assertSame($annaFirst, $store->latestId(), 'her newest turn, not his');
 
         $store->clear();
         self::assertSame([], $store->turns());
