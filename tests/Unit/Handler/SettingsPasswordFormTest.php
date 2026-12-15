@@ -108,4 +108,17 @@ final class SettingsPasswordFormTest extends TestCase
             public function hasForUser(string $moduleKey, string $key, string $userId): bool { return false; }
         };
     }
+
+    /** Fable, member-account-kind: the names are the install's, and a member's Save would be refused anyway. */
+    #[Test]
+    public function a_member_gets_the_password_form_and_not_the_install_s_names(): void
+    {
+        $html = $this->render(new PlatformUser(id: 'u1', email: 'm@example.test', passwordHash: 'x', tenantId: 'museum', role: \Semitexa\Platform\User\Domain\Enum\UserRole::Member));
+
+        self::assertStringContainsString('id="password-form"', $html);
+        self::assertStringNotContainsString('id="assistant"', $html);
+        self::assertStringNotContainsString('id="user"', $html);
+        self::assertStringContainsString('<script type="application/json" id="settings-names">{}</script>', $html);
+        self::assertStringContainsString('id="assistant"', $this->render(new PlatformUser(id: 'u1', email: 'e@example.test', passwordHash: 'x', tenantId: 'museum', role: \Semitexa\Platform\User\Domain\Enum\UserRole::Editor)), 'staff still see the names');
+    }
 }

@@ -40,18 +40,21 @@ final class SettingsAppHandler implements TypedHandlerInterface
 
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $prefs = $this->prefs->all();
-        $enc = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-        $namesJson = (string) json_encode(
-            ['assistant' => $prefs['assistant_name'], 'user' => $prefs['user_name']],
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG,
-        );
-
         // A signed-in account changes its own password here (POST /os/password).
         // The route had no form: a user whose password an operator issued was
         // sent here after signing in, and nothing else in the console opens
         // for them until they replace it.
         $user = isset($this->admins) ? $this->admins->currentHere(isset($this->session) ? $this->session : null) : null;
+
+        // The names are the install's, not the person's: a member (not staff)
+        // is shown the password form only, neither the names nor their Save.
+        $staff = $user === null || $user->getRole()->isStaff();
+        $prefs = $staff ? $this->prefs->all() : ['assistant_name' => '', 'user_name' => ''];
+        $enc = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+        $namesJson = (string) json_encode(
+            $staff ? ['assistant' => $prefs['assistant_name'], 'user' => $prefs['user_name']] : new \stdClass(),
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG,
+        );
         $mustChange = $user !== null && $user->isPasswordIssuedByOperator();
         $passwordSection = $user === null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
         $notice = $mustChange
@@ -90,6 +93,14 @@ final class SettingsAppHandler implements TypedHandlerInterface
   <h2>Settings</h2>
   <div class="sub">Personalise your OS.</div>
   %NOTICE%
+  %NAMES_SECTION%
+  %PASSWORD_SECTION%
+<script type="application/json" id="settings-names">%NAMES_JSON%</script>
+<script src="__SETTINGS_APP_JS__"></script>
+</body></html>
+HTML;
+
+        $names = <<<'HTML'
   <div class="field">
     <label for="assistant">Assistant name</label>
     <input id="assistant" value="%ANAME_ATTR%" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Solomiia">
@@ -100,11 +111,8 @@ final class SettingsAppHandler implements TypedHandlerInterface
   </div>
   <div class="actions"><button id="save">Save</button><span class="hint" id="hint"></span></div>
   <div class="note">You can also just say it: “call yourself Jarvis”, or “my name is Alex”.</div>
-  %PASSWORD_SECTION%
-<script type="application/json" id="settings-names">%NAMES_JSON%</script>
-<script src="__SETTINGS_APP_JS__"></script>
-</body></html>
 HTML;
+        $html = str_replace('%NAMES_SECTION%', $staff ? $names : '', $html);
 
         // strtr, one pass: the names are user input and must not be scanned
         // for the placeholders that come after them.
