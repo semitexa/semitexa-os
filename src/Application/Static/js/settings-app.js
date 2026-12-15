@@ -7,6 +7,8 @@ var A0=NAMES.assistant, U0=NAMES.user;
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
 var an=document.getElementById('assistant'), un=document.getElementById('user'), save=document.getElementById('save'), hint=document.getElementById('hint');
+// A member's Settings has no names section: only the password form below.
+if(save){
 function setHint(msg, cls){ hint.textContent=msg||''; hint.className='hint'+(cls?' '+cls:''); }
 async function persist(){
   var a=(an.value||'').trim(), u=(un.value||'').trim();
@@ -31,6 +33,7 @@ async function persist(){
 }
 save.addEventListener('click', persist);
 [an, un].forEach(function(el){ el.addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); persist(); } }); });
+}
 
 // Password: POST /os/password. A refusal names the field (422 {errors}), the
 // limit answers 429 with Retry-After, a lapsed session 401.

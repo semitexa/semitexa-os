@@ -10,6 +10,8 @@ use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Attribute\AsPublicPayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 
 /**
@@ -57,7 +59,9 @@ final class OsGuardedSurfaceTest extends TestCase
             // base name would read every such surface as unmarked.
             $marked = str_contains($source, self::shortName(OsSurfacePayloadInterface::class))
                 || str_contains($source, self::shortName(OsContentSurfaceInterface::class))
-                || str_contains($source, self::shortName(OsOperatorSurfaceInterface::class));
+                || str_contains($source, self::shortName(OsOperatorSurfaceInterface::class))
+                || str_contains($source, self::shortName(OsStaffSurfaceInterface::class))
+                || str_contains($source, self::shortName(OsMemberSurfaceInterface::class));
 
             if (!$marked) {
                 $unmarked[] = $file;
@@ -77,6 +81,9 @@ final class OsGuardedSurfaceTest extends TestCase
         // customer — the exact hole this suite exists to keep closed.
         self::assertTrue(is_a(OsContentSurfaceInterface::class, OsSurfacePayloadInterface::class, true));
         self::assertTrue(is_a(OsOperatorSurfaceInterface::class, OsSurfacePayloadInterface::class, true));
+        foreach ([OsStaffSurfaceInterface::class, OsMemberSurfaceInterface::class] as $marker) {
+            self::assertContains(OsSurfacePayloadInterface::class, class_implements($marker) ?: [], $marker);
+        }
     }
 
     #[Test]

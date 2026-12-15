@@ -71,6 +71,12 @@ final class OsSkillScope
             return SkillScope::unrestricted();
         }
 
+        // A member is not staff: the site's skills are its staff's tools, so
+        // a member is offered, and runs, none of them.
+        if (!$admin->getRole()->isStaff()) {
+            return null;
+        }
+
         $tenantId = $admin->getTenantId();
 
         // An admin bound to no tenant is a misconfiguration, not an operator:

@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -40,6 +41,8 @@ use Semitexa\Platform\User\Domain\Service\SiteAccess;
  * {@see OsOperatorSurfaceInterface}. An Admin opens the rest. An Editor opens
  * the surfaces marked {@see OsContentSurfaceInterface} and nothing else —
  * which is what makes the role usable at all without making it a second Admin.
+ * A Member, who is not staff, opens only the surfaces marked
+ * {@see OsMemberSurfaceInterface}.
  */
 #[AsPipelineListener(phase: AuthCheck::class, priority: 5)]
 final class OsAdminGate implements PipelineListenerInterface
@@ -101,9 +104,11 @@ final class OsAdminGate implements PipelineListenerInterface
             return;
         }
 
-        throw new AccessDeniedException($context->requestDto instanceof OsOperatorSurfaceInterface
-            ? 'Only an owner of this install opens this.'
-            : 'This account is not an operator of this console.');
+        throw new AccessDeniedException(match (true) {
+            $context->requestDto instanceof OsOperatorSurfaceInterface => 'Only an owner of this install opens this.',
+            $principal->user->getRole() === UserRole::Member => 'This is not open to members.',
+            default => 'This account is not an operator of this console.',
+        });
     }
 
     /**
@@ -119,6 +124,12 @@ final class OsAdminGate implements PipelineListenerInterface
         // not a site's: a site's admin is not their operator.
         if (is_a($surface, OsOperatorSurfaceInterface::class, true)) {
             return $role === UserRole::Owner;
+        }
+
+        // A member is a person the operator has never met: only what says it
+        // is for members opens, so a surface added without a word stays shut.
+        if ($role === UserRole::Member) {
+            return is_a($surface, OsMemberSurfaceInterface::class, true);
         }
 
         if ($role === UserRole::Owner || $role === UserRole::Admin) {

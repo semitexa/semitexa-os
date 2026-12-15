@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
-use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
+use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 
@@ -18,7 +18,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
     responseWith: ResourceResponse::class,
     produces: ['application/json'],
 )]
-final class WeaveGraphPayload implements ValidatablePayloadInterface, OsSurfacePayloadInterface
+final class WeaveGraphPayload implements ValidatablePayloadInterface, OsStaffSurfaceInterface
 {
     /** Node id to centre a CONTEXTUAL view on ('' = the whole bounded graph). */
     private string $focus = '';

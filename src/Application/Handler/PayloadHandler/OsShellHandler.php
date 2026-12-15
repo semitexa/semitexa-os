@@ -130,8 +130,12 @@ final class OsShellHandler implements TypedHandlerInterface
             ];
         }
 
+        // A member (not staff) is not shown the install's assistant set-up:
+        // which provider and model it runs, or the name it calls its operator.
+        $staff = $this->admins->currentHere($session)?->getRole()->isStaff() ?? true;
+
         // No assistant: no provider is asked about, not even its health dot.
-        $assistant = OsAssistant::isOn();
+        $assistant = OsAssistant::isOn() && $staff;
         $provider = $assistant ? $this->runner->provider() : null;
 
         // Through the cache, not straight at the provider. MEASURED: the direct
@@ -148,7 +152,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withFeatures($this->features($session))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())
-            ->withUserName($this->prefs->userName())
+            ->withUserName($staff ? $this->prefs->userName() : '')
             ->withLocale($locale, $strings)
             ->withInputLayouts($this->inputLayouts->state())
             ->withWindowMode($this->windowMode->value, $this->bridgeUrl);
@@ -214,7 +218,8 @@ final class OsShellHandler implements TypedHandlerInterface
             // SkillManifest" learns nothing except that this is not for them.
             'operator' => $role === UserRole::Owner || $role === UserRole::Admin,
             // SEMITEXA_OS_ASSISTANT: off leaves a shell of apps and clicks.
-            'assistant' => OsAssistant::isOn(),
+            // A member runs no skills (OsSkillScope), so the chat is off for them.
+            'assistant' => OsAssistant::isOn() && ($role?->isStaff() ?? true),
         ];
     }
 
