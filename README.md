@@ -38,7 +38,7 @@ Calendar events the assistant made before 2026-10-27 have no owner, and Calendar
 - A conversation history and a knowledge graph woven from it into `semitexa/weave` (a background timer; `OS_WEAVER=off` disables it).
 - Tables `os_conversation_turn`, `os_conversation_summary`, `os_process`.
 - Console commands: `os:design-skin`, `os:reset-skin`, `os:weave`.
-- Settings: `SEMITEXA_WINDOW_MODE` (`web`, the default, or `os`), `SEMITEXA_OS_AUTH` (`1` turns sign-in on for a desktop install, `0` off; a web install always asks), `SEMITEXA_OS_DESKTOP_CLIENTS` (addresses besides loopback treated as the desktop's own browser), `SEMITEXA_OS_LOCALE`.
+- Settings: `SEMITEXA_WINDOW_MODE` (`web`, the default, or `os`), `SEMITEXA_OS_AUTH` (`1` turns sign-in on for a desktop install, `0` off; a web install always asks), `SEMITEXA_OS_DESKTOP_CLIENTS` (addresses besides loopback treated as the desktop's own browser), `SEMITEXA_OS_MEMBER_WRITES_PER_MINUTE` (writes a member may send to the console per minute, per account, 60 by default, `0` off; over it the answer is 429 and the action does not run; staff are not limited), `SEMITEXA_OS_LOCALE`.
 - `resources/os-desktop/`: the optional native pieces for running the shell as a Linux desktop (window manager, local bridge, X session). See [its README](resources/os-desktop/README.md).
 
 More apps ship as separate packages: `semitexa/files`, `semitexa/music`, `semitexa/tasks`, `semitexa/tictactoe`, `semitexa/webapps`, `semitexa/cms`.
