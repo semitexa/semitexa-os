@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
-use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -129,10 +127,8 @@ final class OpenDialogStore
      */
     private function read(): array
     {
-        $account = self::accountId();
-        $raw = $account === null
-            ? $this->settings()->get(self::MODULE, self::KEY)
-            : $this->settings()->getForUser(self::MODULE, self::KEY, $account);
+        // Windows never fall back to the set the site shared: they open and close all day.
+        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false);
         if (!is_string($raw) || $raw === '') {
             return [];
         }
@@ -147,22 +143,7 @@ final class OpenDialogStore
     private function write(array $dialogs): void
     {
         $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $account = self::accountId();
-        if ($account === null) {
-            $this->settings()->set(self::MODULE, self::KEY, $value);
-
-            return;
-        }
-        $this->settings()->setForUser(self::MODULE, self::KEY, $value, $account);
-    }
-
-    /** The id of the person signed in on this request; null for nobody. */
-    private static function accountId(): ?string
-    {
-        $principal = AuthContextStore::getUser();
-        $id = $principal instanceof AuthenticatableInterface ? $principal->getId() : '';
-
-        return $id === '' ? null : $id;
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $value);
     }
 
     private function settings(): SettingsStoreInterface

@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
-use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * OS personalisation preferences — the assistant's name (defaults to Solomiia,
@@ -370,56 +367,23 @@ final class OsPreferences
         $this->write($key, $clean);
     }
 
-    /**
-     * A personal preference is read from the signed-in person's own settings.
-     * The site's value, what everyone shared before preferences were per
-     * person, stays the owner's and the admins' default only: anyone else
-     * starts from the defaults, and does not see what was set before them.
-     */
     private function rawString(string $key): string
     {
-        $account = in_array($key, self::PERSONAL, true) ? self::account() : null;
-        if ($account !== null) {
-            $own = $this->settings()->getForUser(self::MODULE, $key, $account);
-            if (is_string($own) && $own !== '') {
-                return $own;
-            }
-            if (!self::managesTheSite()) {
-                return '';
-            }
-        }
-        $value = $this->settings()->get(self::MODULE, $key);
+        $value = in_array($key, self::PERSONAL, true)
+            ? OsPersonalSetting::read($this->settings(), self::MODULE, $key)
+            : $this->settings()->get(self::MODULE, $key);
 
         return is_string($value) ? $value : '';
     }
 
-    /** A personal preference is written to the signed-in person's own settings; the site's stay as they were. */
     private function write(string $key, string $value): void
     {
-        $account = in_array($key, self::PERSONAL, true) ? self::account() : null;
-        if ($account === null) {
-            $this->settings()->set(self::MODULE, $key, $value);
+        if (in_array($key, self::PERSONAL, true)) {
+            OsPersonalSetting::write($this->settings(), self::MODULE, $key, $value);
 
             return;
         }
-        $this->settings()->setForUser(self::MODULE, $key, $value, $account);
-    }
-
-    /** The owner or an admin of the site; who set the site's preferences before they were per person. */
-    private static function managesTheSite(): bool
-    {
-        $principal = AuthContextStore::getUser();
-
-        return !$principal instanceof UserPrincipal || $principal->user->getRole()->canManageUsers();
-    }
-
-    /** The id of the person signed in on this request, or null for nobody. */
-    private static function account(): ?string
-    {
-        $principal = AuthContextStore::getUser();
-        $id = $principal instanceof AuthenticatableInterface ? $principal->getId() : '';
-
-        return $id !== '' ? $id : null;
+        $this->settings()->set(self::MODULE, $key, $value);
     }
 
     /**

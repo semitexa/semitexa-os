@@ -8,7 +8,10 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\SkinStore;
+use Semitexa\Os\Auth\OsDesktopPrincipal;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -110,6 +113,63 @@ final class OsPrivatePreferencesTest extends TestCase
 
         self::assertSame('dark', $settings->get('os', 'theme_mode'));
         self::assertSame('dark', $prefs->themeMode());
+    }
+
+    /**
+     * A desktop whose sign-in is off presents its own principal on protected
+     * routes and nobody on the public shell: both read and write the site's
+     * value, so what is set on one shows on the other.
+     */
+    #[Test]
+    public function a_principal_that_is_no_account_reads_and_writes_the_site_s_value(): void
+    {
+        $settings = self::settings();
+        $prefs = self::prefs($settings);
+
+        AuthContextStore::setUser(new OsDesktopPrincipal());
+        $prefs->setUserName('Taras');
+        $prefs->setThemeMode('dark');
+        AuthContextStore::clear();
+        self::assertSame('Taras', $prefs->userName());
+        self::assertSame('dark', $prefs->themeMode());
+        self::assertNull($settings->getForUser('os', 'theme_mode', 'os-desktop'));
+    }
+
+    /** An owner or admin who clears a value (a language that follows the request) keeps it cleared. */
+    #[Test]
+    public function a_cleared_value_does_not_fall_back_to_the_site_s(): void
+    {
+        $settings = self::settings();
+        $settings->set('os', 'locale', 'uk');
+        $prefs = self::prefs($settings);
+
+        $this->signIn('olena', UserRole::Admin);
+        self::assertSame('uk', $prefs->locale());
+        $prefs->setLocale('');
+        self::assertSame('', $prefs->locale());
+    }
+
+    /** The skin and the keyboard layouts are a person's own, as the other preferences. */
+    #[Test]
+    public function the_skin_and_keyboard_layouts_are_a_person_s_own(): void
+    {
+        $settings = self::settings();
+        $skin = new SkinStore();
+        (new \ReflectionProperty($skin, 'settings'))->setValue($skin, $settings);
+        $layouts = new InputLayoutStore();
+        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
+
+        $this->signIn('anna');
+        $skin->set(['--accent' => '#ff0066'], [], 'Rose');
+        $layouts->add('uk');
+
+        $this->signIn('bohdan');
+        self::assertSame('', $skin->label());
+        self::assertNotContains('uk', $layouts->enabledCodes());
+
+        $this->signIn('anna');
+        self::assertSame('Rose', $skin->label());
+        self::assertContains('uk', $layouts->enabledCodes());
     }
 
     private function signIn(string $id, UserRole $role = UserRole::Editor): void

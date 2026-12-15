@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Application\Service;
+
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+
+/**
+ * Where a console setting that belongs to one person is kept
+ * (tk-os-console-private-per-user): open windows, how they are called,
+ * theme, language, time zone, skin, keyboard layouts.
+ *
+ * A person signed in with an account keeps their own value. The site's value,
+ * what everyone shared before these were per person, stays the default of
+ * the site's owner and admins only; anyone else starts from nothing and does
+ * not see it. With no account on the request (a desktop whose sign-in is off,
+ * a machine), the site's value is read and written as before.
+ *
+ * The account is read on every call: the auth context is per coroutine.
+ */
+final class OsPersonalSetting
+{
+    /**
+     * @param bool $sharedDefault whether the owner and admins fall back to the site's value
+     */
+    public static function read(SettingsStoreInterface $settings, string $module, string $key, bool $sharedDefault = true): mixed
+    {
+        $principal = AuthContextStore::getUser();
+        $account = self::accountOf($principal);
+        if ($account === null) {
+            return $settings->get($module, $key);
+        }
+        // A value the person cleared ('') is theirs too: it does not fall back.
+        $own = $settings->getForUser($module, $key, $account);
+        if ($own !== null) {
+            return $own;
+        }
+        if (!$sharedDefault || !$principal instanceof UserPrincipal || !$principal->user->getRole()->canManageUsers()) {
+            return null;
+        }
+
+        return $settings->get($module, $key);
+    }
+
+    public static function write(SettingsStoreInterface $settings, string $module, string $key, mixed $value): void
+    {
+        $account = self::accountOf(AuthContextStore::getUser());
+        if ($account === null) {
+            $settings->set($module, $key, $value);
+
+            return;
+        }
+        $settings->setForUser($module, $key, $value, $account);
+    }
+
+    /** The id of the account signed in on this request; null for nobody and for a principal that is no account. */
+    public static function account(): ?string
+    {
+        return self::accountOf(AuthContextStore::getUser());
+    }
+
+    private static function accountOf(mixed $principal): ?string
+    {
+        if (!$principal instanceof UserPrincipal) {
+            return null;
+        }
+        $id = $principal->user->getId();
+
+        return $id === '' ? null : $id;
+    }
+}

@@ -39,7 +39,7 @@ final class SkinStore
      */
     public function set(array $dark, array $light = [], string $label = ''): void
     {
-        $this->settings()->set(self::MODULE, self::KEY, (string) json_encode(
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, (string) json_encode(
             ['dark' => $this->clean($dark), 'light' => $this->clean($light), 'label' => $this->sanitize($label)],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ));
@@ -65,7 +65,7 @@ final class SkinStore
 
     public function clear(): void
     {
-        $this->settings()->set(self::MODULE, self::KEY, '');
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, '');
     }
 
     public function label(): string
@@ -108,7 +108,7 @@ final class SkinStore
     /** @return array<string, mixed> */
     private function raw(): array
     {
-        $value = $this->settings()->get(self::MODULE, self::KEY);
+        $value = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
         if (!is_string($value) || $value === '') {
             return [];
         }
