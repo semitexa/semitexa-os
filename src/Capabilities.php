@@ -42,7 +42,7 @@ use Semitexa\Core\Attribute\Capability;
         bin/semitexa make:os-app --module=Shelf --name=Reading --item=Book --write
         # generates, in src/modules/Shelf:
         #  ReadingBookResource   #[OwnerScoped] + #[TenantScoped]: reads filtered, writes stamped with the account
-        #  ReadingBooks::add()   the one write, called by AddReadingBookForm (the button) and AddReadingBookTool (#[AsTool], audience: Members)
+        #  ReadingBooks->add()  the one write, called by AddReadingBookForm (the button) and AddReadingBookTool (#[AsTool], audience: Members)
         #  ReadingApp            #[AsApp(entry: '/os/app/reading', audience: ToolAudience::Members)]
         #  ReadingAppPayload, ReadingBooksFeed   implement OsContentSurfaceInterface, OsMemberSurfaceInterface
         #  reading-app.html.twig {% extends '@project-layouts-Os/layouts/window.html.twig' %}: the form + component('platform.grid', {endpoint: '/os/app/reading/books'})
