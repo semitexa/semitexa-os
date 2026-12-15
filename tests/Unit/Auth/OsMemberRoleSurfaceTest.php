@@ -6,7 +6,6 @@ namespace Semitexa\Os\Tests\Unit\Auth;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Pipeline\Exception\AccessDeniedException;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
@@ -21,7 +20,6 @@ use Semitexa\Os\Application\Payload\Request\UpdatesAppPayload;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
 use Semitexa\Os\Application\Payload\Request\ProcessListPayload;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
-use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
@@ -94,28 +92,7 @@ final class OsMemberRoleSurfaceTest extends TestCase
         $this->assertRefused(UserRole::Member, new SettingsAppPayload(), 'This account belongs to another site.', $here);
     }
 
-    /** Fable, member-account-kind: the site's skills are its staff's tools; the shell listed them to a member. */
-    #[Test]
-    public function a_member_is_offered_and_runs_no_skills(): void
-    {
-        $userBefore = AuthContextStore::getUser();
-        $resultBefore = AuthContextStore::getResult();
-        try {
-            $scope = $this->createWithDependencies(OsSkillScope::class, ['policy' => $this->createWithDependencies(OsAuthPolicy::class, ['authFlag' => '1'])]);
-            AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: 'u1', email: 'm@example.test', passwordHash: 'x', tenantId: 'site-a', role: UserRole::Member)));
-            self::assertNull($scope->forCurrentRequest());
-            AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: 'u2', email: 'e@example.test', passwordHash: 'x', tenantId: 'site-a', role: UserRole::Editor)));
-            self::assertNotNull($scope->forCurrentRequest(), 'an editor keeps the site\'s skills');
-        } finally {
-            AuthContextStore::clear();
-            if ($userBefore !== null) {
-                AuthContextStore::setUser($userBefore);
-            }
-            if ($resultBefore !== null) {
-                AuthContextStore::setResult($resultBefore);
-            }
-        }
-    }
+    // verify:accept-test-change a_member_is_offered_and_runs_no_skills is replaced by OsMemberAudienceTest: a member now has their site's scope and is offered what says it is for members (tk-osbase-app-audience)
 
     /**
      * CodeRabbit, os#41: the sign-in sends an account whose password an

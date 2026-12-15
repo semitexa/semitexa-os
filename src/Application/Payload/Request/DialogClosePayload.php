@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 
@@ -19,7 +20,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
     consumes: ['application/json'],
     produces: ['application/json'],
 )]
-final class DialogClosePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
+final class DialogClosePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface, OsMemberSurfaceInterface
 {
     private string $id = '';
 

@@ -52,6 +52,13 @@ final class OpenDialogHandler implements TypedHandlerInterface
             ? SkillManifest::emptyFor(['ui'])
             : $this->skills->manifestFor($scope, ['ui']);
         $entry = $manifest->findSkill($skill);
+        $staff = !isset($this->access) || $this->access->isStaff();
+
+        // A member is told the same of a staff app as of one that does not
+        // exist: a 403 named the site's staff apps to them (Fable, app-audience).
+        if (!$staff && $entry !== null && !$this->access->offers($entry)) {
+            $entry = null;
+        }
 
         if ($entry === null || !$entry->isUi()) {
             return $resource
@@ -64,9 +71,10 @@ final class OpenDialogHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
-        // Its window would refuse this person (an editor and Prompts): say so
-        // here rather than open a window that answers 403.
-        if (isset($this->access) && !$this->access->opensEntry((string) $entry->entry)) {
+        // Its window would refuse this person (an editor and Prompts), or it is
+        // not for them at all (a member and a staff app): say so here rather
+        // than open a window that answers 403.
+        if (isset($this->access) && !$this->access->offers($entry)) {
             return $resource
                 ->setStatusCode(403)
                 ->setContent((string) json_encode(['error' => "{$entry->name} is not open to your account."], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
@@ -77,7 +85,10 @@ final class OpenDialogHandler implements TypedHandlerInterface
         // URL as ?path= and reflected in the window title.
         $entryUrl = (string) $entry->entry;
         $title = $entry->name;
-        $ref = trim($payload->getRef());
+        // A ref names a page of the site's graph, and the window takes its
+        // title: a member guessing refs read the titles of the staff's pages,
+        // drafts too. Their windows open without one.
+        $ref = $staff ? trim($payload->getRef()) : '';
         if ($ref !== '') {
             $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'ref=' . rawurlencode($ref);
 
