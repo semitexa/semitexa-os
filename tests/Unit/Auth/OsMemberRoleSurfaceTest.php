@@ -117,6 +117,25 @@ final class OsMemberRoleSurfaceTest extends TestCase
         }
     }
 
+    /**
+     * CodeRabbit, os#41: the sign-in sends an account whose password an
+     * operator issued to /os/app/settings; a member must get there and
+     * through the password change, and nowhere else.
+     */
+    #[Test]
+    public function a_member_with_an_issued_password_reaches_settings_and_changes_it(): void
+    {
+        foreach ([new SettingsAppPayload(), new PasswordChangePayload()] as $surface) {
+            $this->gate()->handle($this->contextFor(UserRole::Member, $surface, issuedPassword: true));
+        }
+        try {
+            $this->gate()->handle($this->contextFor(UserRole::Member, new NotesAppPayload(), issuedPassword: true));
+            self::fail('A member owing a password opened Notes.');
+        } catch (AccessDeniedException $e) {
+            self::assertStringContainsString('Replace the password your operator issued', $e->getMessage());
+        }
+    }
+
     private function assertAdmitted(UserRole $role, object $payload): void
     {
         $this->gate()->handle($this->contextFor($role, $payload));
@@ -143,9 +162,9 @@ final class OsMemberRoleSurfaceTest extends TestCase
         return $this->createWithDependencies(OsAdminGate::class, $tenants === null ? ['policy' => $policy] : ['policy' => $policy, 'tenants' => $tenants]);
     }
 
-    private function contextFor(UserRole $role, object $payload): RequestPipelineContext
+    private function contextFor(UserRole $role, object $payload, bool $issuedPassword = false): RequestPipelineContext
     {
-        $user = new PlatformUser(id: 'u1', email: 'm@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'site-a', role: $role);
+        $user = new PlatformUser(id: 'u1', email: 'm@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'site-a', role: $role, passwordIssuedByOperator: $issuedPassword);
         $context = (new \ReflectionClass(RequestPipelineContext::class))->newInstanceWithoutConstructor();
         (new \ReflectionProperty(RequestPipelineContext::class, 'requestDto'))->setValue($context, $payload);
         (new \ReflectionProperty(RequestPipelineContext::class, 'authResult'))->setValue($context, new AuthResult(true, new UserPrincipal($user)));
