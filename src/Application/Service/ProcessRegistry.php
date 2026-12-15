@@ -317,7 +317,7 @@ final class ProcessRegistry
             ->fetchAllAs(Process::class, $this->mapperRegistry());
         $others = array_values(array_filter($live, static fn (Process $p): bool => $p->getId() !== $justBegun));
         foreach (array_slice($others, self::MAX_LIVE_PER_ACCOUNT - 1) as $old) {
-            $this->failIfStillLive($old->getId());
+            $this->failIfStillLive($old->getId(), $old->getStartedAt());
         }
     }
 
@@ -325,15 +325,21 @@ final class ProcessRegistry
      * Fails a process the cap pushed out, only while it is still live: one
      * that completed after the cap read it keeps its own end (CodeRabbit,
      * os#46). One statement, so nothing lands between the check and the write.
+     * Only the run the cap read: a re-begin resets started_at, so a process
+     * restarted in between is a new run and keeps running.
      * Every placeholder is named once: only the recorded MySQL path expands a
      * repeated one, and inside a transaction PDO refuses it (HY093).
      */
-    private function failIfStillLive(string $storageKey): void
+    private function failIfStillLive(string $storageKey, ?\DateTimeImmutable $startedAt): void
     {
-        $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+        if ($startedAt === null) {
+            return; // every begin() stamps it: a row without one is not a run the cap can name
+        }
+        $utc = new \DateTimeZone('UTC');
+        $now = (new \DateTimeImmutable('now', $utc))->format('Y-m-d H:i:s');
         $this->orm()->getQueryAdapter()->execute(
             'UPDATE `os_process` SET status = :failed, detail = :detail, updated_at = :updated_at, completed_at = :completed_at
-              WHERE tenant_id = :tenant_id AND id = :id AND status IN (:running, :stalled)',
+              WHERE tenant_id = :tenant_id AND id = :id AND started_at = :started_at AND status IN (:running, :stalled)',
             [
                 'failed' => ProcessStatus::Failed->value,
                 'detail' => 'Too many processes at once',
@@ -341,6 +347,7 @@ final class ProcessRegistry
                 'completed_at' => $now,
                 'tenant_id' => $this->currentTenantId(),
                 'id' => $storageKey,
+                'started_at' => $startedAt->setTimezone($utc)->format('Y-m-d H:i:s'),
                 'running' => ProcessStatus::Running->value,
                 'stalled' => ProcessStatus::Stalled->value,
             ],
