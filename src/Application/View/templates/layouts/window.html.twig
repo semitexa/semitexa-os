@@ -1,0 +1,31 @@
+{#
+ # @project-layouts-Os/layouts/window.html.twig — a page that renders inside an
+ # OS window: no site chrome, the platform-ui assets, the site's skin, and the
+ # shell's light or dark mode followed. An app's entry page extends it:
+ #
+ #   {% extends '@project-layouts-Os/layouts/window.html.twig' %}
+ #   {% block main %}{{ component('platform.grid', {endpoint: '/os/app/notes/items'}) }}{% endblock %}
+ #
+ # Blocks: title, head_extra, main.
+ #}
+<!doctype html>
+<html lang="{{ locale()|default('en')|e('html_attr') }}" data-theme="{{ theme_info().theme|default('') }}" data-skin="{{ theme_info().skin|default('') }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{{ title|default('App') }}{% endblock %}</title>
+    {{ semantic_head() }}
+    {{ asset_head() }}
+    <link rel="stylesheet" href="{{ theme_skin_css() }}">
+    <script src="{{ asset('js/app-theme-sync.js', 'os') }}"></script>
+    {{ inject_scripts('head') }}
+    {% block head_extra %}{% endblock %}
+</head>
+<body{{ __ssr_handle_attr|default('')|raw }} style="margin:0;padding:var(--ui-space-4);background:var(--ui-surface-page);color:var(--ui-text-primary);font-family:var(--ui-font-sans);">
+    <main sx-layout="stack" sx-gap="4">
+        {% block main %}{{ main|default(content|default(''))|raw }}{% endblock %}
+    </main>
+    {{ asset_body() }}
+    {{ inject_scripts('body') }}
+</body>
+</html>

@@ -27,6 +27,29 @@ use Semitexa\Core\Attribute\Capability;
         'a command palette that maps typed text to a hard-coded list of actions',
     ],
 )]
+#[Capability(
+    id: 'os.app',
+    summary: 'An app of the console that a site\'s members can open, each seeing only their own data: one window built from the UI kit, and one action behind its button and the assistant\'s tool.',
+    useWhen: 'People who are not the site\'s staff (customers, members, testers) need their own small tool inside the console: notes, a list, a tracker, where one person must never see another\'s rows.',
+    avoidWhen: 'The data is the site\'s, shared by its staff (an admin grid or a CMS page), or the screen is a public page outside the console.',
+    replaces: [
+        'a members-only page that filters its query by the signed-in user id by hand',
+        'a window page that fetch()es its own JSON route and builds the table in JavaScript',
+        'one controller for the button and a second, different code path for the assistant',
+    ],
+    seeAlso: 'os.shell',
+    usage: <<<'USAGE'
+        bin/semitexa make:os-app --module=Shelf --name=Reading --item=Book --write
+        # generates, in src/modules/Shelf:
+        #  ReadingBookResource   #[OwnerScoped] + #[TenantScoped]: reads filtered, writes stamped with the account
+        #  ReadingBooks::add()   the one write, called by AddReadingBookForm (the button) and AddReadingBookTool (#[AsTool], audience: Members)
+        #  ReadingApp            #[AsApp(entry: '/os/app/reading', audience: ToolAudience::Members)]
+        #  ReadingAppPayload, ReadingBooksFeed   implement OsContentSurfaceInterface, OsMemberSurfaceInterface
+        #  reading-app.html.twig {% extends '@project-layouts-Os/layouts/window.html.twig' %}: the form + component('platform.grid', {endpoint: '/os/app/reading/books'})
+        #  ReadingIsolationTest  two accounts via asAccount(); fails if #[OwnerScoped] is removed
+        bin/semitexa orm:sync && bin/semitexa server:restart
+        USAGE,
+)]
 final class Capabilities
 {
 }
