@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * The registry of OPEN dialog windows (UI-skills) for the session — the data
@@ -22,10 +20,10 @@ use Semitexa\Platform\User\Auth\UserPrincipal;
  * (ties to the Awakening State Snapshot) AND stays coherent across Swoole
  * workers. Best-effort — never let dialog bookkeeping break the loop.
  *
- * The staff of a site share one set, as they share one console. A member (a
- * signed-in person who is not staff) keeps their own, as a personal setting:
- * the shared set would show them which windows the staff have open, and the
- * staff theirs.
+ * Each signed-in person keeps their own set, as a personal setting: one
+ * shared set showed everyone which windows the others had open, and let them
+ * close those (tk-os-console-private-per-user). With nobody signed in (a
+ * desktop install whose sign-in is off) the site's one set is used.
  *
  * @phpstan-type Dialog array{id:string,skill:string,title:string,icon:?string,entry:?string,state:string,parentId:?string,order:int,openedAt:string}
  */
@@ -129,10 +127,8 @@ final class OpenDialogStore
      */
     private function read(): array
     {
-        $member = self::memberId();
-        $raw = $member === null
-            ? $this->settings()->get(self::MODULE, self::KEY)
-            : $this->settings()->getForUser(self::MODULE, self::KEY, $member);
+        // Windows never fall back to the set the site shared: they open and close all day.
+        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false);
         if (!is_string($raw) || $raw === '') {
             return [];
         }
@@ -147,25 +143,7 @@ final class OpenDialogStore
     private function write(array $dialogs): void
     {
         $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $member = self::memberId();
-        if ($member === null) {
-            $this->settings()->set(self::MODULE, self::KEY, $value);
-
-            return;
-        }
-        $this->settings()->setForUser(self::MODULE, self::KEY, $value, $member);
-    }
-
-    /** The account id of a member signed in on this request; null for staff, and for nobody. */
-    private static function memberId(): ?string
-    {
-        $principal = AuthContextStore::getUser();
-        if (!$principal instanceof UserPrincipal || $principal->user->getRole()->isStaff()) {
-            return null;
-        }
-        $id = $principal->user->getId();
-
-        return $id === '' ? null : $id;
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $value);
     }
 
     private function settings(): SettingsStoreInterface

@@ -269,7 +269,10 @@ final class OsMemberAudienceTest extends TestCase
         self::assertNull($scope->forCurrentRequest());
     }
 
-    /** The staff share one set of open windows; a member keeps their own, and sees none of the staff's. */
+    /**
+     * Everyone keeps their own open windows (tk-os-console-private-per-user):
+     * a member sees none of the staff's, and one of the staff none of another's.
+     */
     #[Test]
     public function a_member_s_open_windows_are_their_own(): void
     {
@@ -277,8 +280,9 @@ final class OsMemberAudienceTest extends TestCase
 
         $this->signIn(UserRole::Admin);
         $store->open('Notes', 'Notes', null, '/os/app/notes');
+        self::assertSame(['Notes'], self::skills($store->list()));
         $this->signIn(UserRole::Editor, 'u2');
-        self::assertSame(['Notes'], self::skills($store->list()), 'the staff share their windows, as before');
+        self::assertSame([], self::skills($store->list()), 'another of the staff sees none of them');
 
         $this->signIn(UserRole::Member, 'm1');
         self::assertSame([], self::skills($store->list()));

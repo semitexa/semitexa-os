@@ -55,6 +55,13 @@ final class OsPreferences
      * chip opens it directly — until the user asks to change it.
      */
     private const KEY_CHILL_APPS = 'chill_apps';
+
+    /**
+     * What each person sets for themselves (tk-os-console-private-per-user):
+     * how they are called, their theme, language, time zone and leisure apps.
+     * The assistant's name stays the site's.
+     */
+    private const PERSONAL = [self::KEY_USER_NAME, self::KEY_THEME_MODE, self::KEY_TIMEZONE, self::KEY_LOCALE, self::KEY_CHILL_APPS];
     private const CHILL_ACTIVITIES = ['music', 'video', 'game'];
 
     #[InjectAsReadonly]
@@ -128,7 +135,7 @@ final class OsPreferences
         } else {
             $apps[$activity] = mb_substr($skill, 0, 80);
         }
-        $this->settings()->set(self::MODULE, self::KEY_CHILL_APPS, (string) json_encode($apps, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $this->write(self::KEY_CHILL_APPS, (string) json_encode($apps, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**
@@ -208,7 +215,7 @@ final class OsPreferences
                 'Locale must be one of: ' . implode(', ', $this->supportedLocales()) . ' (or empty to follow the request).',
             );
         }
-        $this->settings()->set(self::MODULE, self::KEY_LOCALE, $locale);
+        $this->write(self::KEY_LOCALE, $locale);
 
         return $this->all();
     }
@@ -244,7 +251,7 @@ final class OsPreferences
         if (!in_array($mode, self::THEME_MODES, true)) {
             throw new \InvalidArgumentException('Theme mode must be one of: ' . implode(', ', self::THEME_MODES) . '.');
         }
-        $this->settings()->set(self::MODULE, self::KEY_THEME_MODE, $mode);
+        $this->write(self::KEY_THEME_MODE, $mode);
 
         return $this->all();
     }
@@ -316,7 +323,7 @@ final class OsPreferences
         } catch (\Exception) {
             throw new \InvalidArgumentException('Unknown timezone identifier: ' . $timezone);
         }
-        $this->settings()->set(self::MODULE, self::KEY_TIMEZONE, $zone->getName());
+        $this->write(self::KEY_TIMEZONE, $zone->getName());
 
         return $this->all();
     }
@@ -357,14 +364,26 @@ final class OsPreferences
             throw new \InvalidArgumentException('A name of 1–' . self::MAX_NAME_LEN . ' characters is required.');
         }
 
-        $this->settings()->set(self::MODULE, $key, $clean);
+        $this->write($key, $clean);
     }
 
     private function rawString(string $key): string
     {
-        $value = $this->settings()->get(self::MODULE, $key);
+        $value = in_array($key, self::PERSONAL, true)
+            ? OsPersonalSetting::read($this->settings(), self::MODULE, $key)
+            : $this->settings()->get(self::MODULE, $key);
 
         return is_string($value) ? $value : '';
+    }
+
+    private function write(string $key, string $value): void
+    {
+        if (in_array($key, self::PERSONAL, true)) {
+            OsPersonalSetting::write($this->settings(), self::MODULE, $key, $value);
+
+            return;
+        }
+        $this->settings()->set(self::MODULE, $key, $value);
     }
 
     /**
