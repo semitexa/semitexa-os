@@ -31,14 +31,7 @@ final class ProcessReportHandler implements TypedHandlerInterface
         $registry = $this->registry->ofTheReporter();
 
         $process = match ($payload->getAction()) {
-            'begin' => $registry->begin(
-                id: $id,
-                source: $payload->getSource() !== '' ? $payload->getSource() : 'app',
-                title: $payload->getTitle(),
-                origin: $origin,
-                progress: $payload->progressOrNull(),
-                detail: $payload->detailOrNull(),
-            ),
+            'begin' => $this->begin($registry, $id, $payload, $origin),
             'progress' => $registry->progress($id, $payload->progressOrNull(), $payload->detailOrNull()),
             'heartbeat' => $registry->heartbeat($id),
             'complete' => $registry->complete($id, $payload->detailOrNull()),
@@ -52,5 +45,22 @@ final class ProcessReportHandler implements TypedHandlerInterface
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ))
             ->setHeader('Content-Type', 'application/json');
+    }
+
+    /** null when the id is taken by a row that is not the reporter's: answered as not ok, never shown. */
+    private function begin(ProcessRegistry $registry, string $id, ProcessReportPayload $payload, string $origin): ?\Semitexa\Os\Domain\Model\Process
+    {
+        try {
+            return $registry->begin(
+                id: $id,
+                source: $payload->getSource() !== '' ? $payload->getSource() : 'app',
+                title: $payload->getTitle(),
+                origin: $origin,
+                progress: $payload->progressOrNull(),
+                detail: $payload->detailOrNull(),
+            );
+        } catch (\DomainException) {
+            return null;
+        }
     }
 }

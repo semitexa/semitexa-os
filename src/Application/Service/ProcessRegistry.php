@@ -109,12 +109,17 @@ final class ProcessRegistry
         ?string $detail = null,
     ): Process {
         $now = new \DateTimeImmutable();
-        $existing = $this->find($id);
+        $existing = $this->keyed($id);
+        if ($existing !== null && !$this->owns($existing)) {
+            // Only a row written before the account joined the key can sit
+            // under another's key; it stays theirs (CodeRabbit, os#46).
+            throw new \DomainException('This process id is taken.');
+        }
         if ($existing !== null) {
             // Re-begin: same producer restarting its unit of work — reset the
             // row instead of failing (idempotent upsert, no read-first needed
             // by callers).
-            return $this->save($this->copy($existing, [
+            $restarted = $this->save($this->copy($existing, [
                 'source' => $this->slug($source),
                 'origin' => $this->origin($origin),
                 'title' => $this->title($title),
@@ -125,6 +130,9 @@ final class ProcessRegistry
                 'updated_at' => $now,
                 'completed_at' => null,
             ]));
+            $this->keepLiveWithinTheCap($restarted->getId());
+
+            return $restarted;
         }
 
         $process = new Process(
@@ -142,7 +150,7 @@ final class ProcessRegistry
         );
         $this->scoped()->insert($process);
         $this->purgeExpired();
-        $this->keepLiveWithinTheCap();
+        $this->keepLiveWithinTheCap($process->getId());
 
         return $process;
     }
@@ -191,9 +199,24 @@ final class ProcessRegistry
         return $this->finish($id, ProcessStatus::Failed, $detail, progress: null);
     }
 
+    /** The reporter's own process under $id; another's, or the site's to a person, is missing. */
     public function find(string $id): ?Process
     {
-        return $this->scoped()->findById($this->storageKey($id));
+        $p = $this->keyed($id);
+
+        return $p !== null && $this->owns($p) ? $p : null;
+    }
+
+    private function keyed(string $id): ?Process
+    {
+        $p = $this->scoped()->findById($this->storageKey($id));
+
+        return $p instanceof Process ? $p : null;
+    }
+
+    private function owns(Process $p): bool
+    {
+        return $p->getStartedBy() === $this->reporter;
     }
 
     /**
@@ -279,18 +302,21 @@ final class ProcessRegistry
      * lists the newest MAX_LISTED) or the table with abandoned bars (Fable,
      * tk-os-editor-sees-own-processes). The site's own are not capped.
      */
-    private function keepLiveWithinTheCap(): void
+    private function keepLiveWithinTheCap(string $justBegun): void
     {
         if ($this->reporter === null) {
             return;
         }
+        // The process just begun is never the one to give way, so begin()
+        // returns what storage holds (CodeRabbit, os#46).
         /** @var list<Process> $live */
         $live = $this->scoped()->query()
             ->where(ProcessResource::column('started_by'), Operator::Equals, $this->reporter)
             ->whereIn(ProcessResource::column('status'), [ProcessStatus::Running->value, ProcessStatus::Stalled->value])
             ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
             ->fetchAllAs(Process::class, $this->mapperRegistry());
-        foreach (array_slice($live, self::MAX_LIVE_PER_ACCOUNT) as $old) {
+        $others = array_values(array_filter($live, static fn (Process $p): bool => $p->getId() !== $justBegun));
+        foreach (array_slice($others, self::MAX_LIVE_PER_ACCOUNT - 1) as $old) {
             $this->save($this->copy($old, [
                 'status' => ProcessStatus::Failed->value,
                 'detail' => 'Too many processes at once',

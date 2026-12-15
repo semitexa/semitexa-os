@@ -7,6 +7,7 @@ namespace Semitexa\Os\Tests\Unit\Service;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
@@ -26,14 +27,20 @@ final class ProcessPerAccountTest extends TestCase
 {
     private ?AuthenticatableInterface $userBefore = null;
 
+    private ?AuthResult $resultBefore = null;
+
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
     }
 
     protected function tearDown(): void
     {
         AuthContextStore::clear();
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
         }
@@ -148,7 +155,50 @@ final class ProcessPerAccountTest extends TestCase
         $this->signIn('bohdan', UserRole::Member);
         $statuses = array_count_values(array_map(static fn ($p): string => $p->getStatus(), $registry->all()));
         self::assertSame(['running' => ProcessRegistry::MAX_LIVE_PER_ACCOUNT, 'failed' => 3], $statuses);
+        AuthContextStore::setUser(new OsDesktopPrincipal());
         self::assertSame('running', $registry->find('weave:run')?->getStatus(), 'the site\'s are not his to push out');
+
+        // Beginning a failed one again is a live process too: the cap holds,
+        // and what begin() answers is what storage holds (CodeRabbit, os#46).
+        $this->signIn('bohdan', UserRole::Member);
+        $again = $bohdan->begin('flood:1', 'app', 'Flood 1 again');
+        self::assertSame('running', $again->getStatus());
+        self::assertSame('running', $bohdan->find('flood:1')?->getStatus());
+        $statuses = array_count_values(array_map(static fn ($p): string => $p->getStatus(), $registry->all()));
+        self::assertSame(['running' => ProcessRegistry::MAX_LIVE_PER_ACCOUNT, 'failed' => 3], $statuses);
+    }
+
+    /**
+     * A row written before the account joined the key, under a producer id
+     * shaped like '<account>|export', sits where that account's 'export'
+     * would. It stays the site's (CodeRabbit, os#46).
+     */
+    #[Test]
+    public function a_site_row_under_a_person_s_key_is_not_theirs(): void
+    {
+        $registry = $this->registry();
+        $this->orm->getAdapter()->execute(
+            "INSERT INTO os_process (id, tenant_id, source, origin, title, status, started_at, updated_at, started_by)
+             VALUES ('default|anna|export', 'default', 'updates', 'internal', 'Site export', 'running', '2026-12-15 10:00:00', '2026-12-15 10:00:00', NULL)",
+        );
+        $this->signIn('anna', UserRole::Editor);
+        $anna = $registry->ofTheReporter();
+
+        self::assertNull($anna->find('export'));
+        self::assertNull($anna->progress('export', 50, 'mine now'));
+        self::assertNull($anna->heartbeat('export'));
+        self::assertNull($anna->complete('export'));
+        self::assertNull($anna->fail('export'));
+        try {
+            $anna->begin('export', 'app', 'Anna exports');
+            self::fail('begin() took a row that is not hers');
+        } catch (\DomainException) {
+        }
+
+        AuthContextStore::setUser(new OsDesktopPrincipal());
+        $row = $registry->all()[0];
+        self::assertSame(['Site export', null, null], [$row->getTitle(), $row->getProgress(), $row->getDetail()]);
+        self::assertContains($row->getStatus(), ['running', 'stalled'], 'not finished by her (stalled: its heartbeat is old)');
     }
 
     #[Test]
