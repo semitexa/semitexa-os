@@ -33,7 +33,8 @@ final class ConversationStoreTenantIsolationTest extends TestCase
                 role TEXT NOT NULL,
                 text TEXT NOT NULL,
                 meta_json TEXT NOT NULL DEFAULT "[]",
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                owner_id TEXT
             )',
         );
 

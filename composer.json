@@ -20,7 +20,7 @@
         "semitexa/prompt": ">=2026.09.16.0602 || dev-master",
         "semitexa/locale": "*",
         "semitexa/ssr": ">=2026.10.14.0919 || dev-master",
-        "semitexa/orm": ">=2026.10.29.1052 || dev-master",
+        "semitexa/orm": ">=2026.12.13.1727 || dev-master",
         "semitexa/platform-settings": "*",
         "semitexa/platform-ui": ">=2026.10.08.0620 || dev-master",
         "semitexa/theme": "*",
@@ -53,7 +53,7 @@
         },
         "semitexa": {
             "floors": {
-                "semitexa/orm": "2026.10.29.1052",
+                "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.10.08.0620",
                 "semitexa/platform-user": "next",
                 "semitexa/core": "next",

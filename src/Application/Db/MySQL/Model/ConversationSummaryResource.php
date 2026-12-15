@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Db\MySQL\Model;
 use Semitexa\Orm\Adapter\MySqlType;
 use Semitexa\Orm\Attribute\Column;
 use Semitexa\Orm\Attribute\FromTable;
+use Semitexa\Orm\Attribute\OwnerScoped;
 use Semitexa\Orm\Attribute\PrimaryKey;
 use Semitexa\Orm\Attribute\TenantScoped;
 use Semitexa\Orm\Metadata\HasColumnReferences;
@@ -15,7 +16,7 @@ use Semitexa\Orm\Metadata\HasRelationReferences;
 /**
  * ORM resource for the rolling summary of one tenant's OS conversation.
  *
- * Exactly one row per tenant (the tenant id IS the primary key): the summary is
+ * One row per conversation (see below): the summary is
  * a single compacted view of everything OLDER than the verbatim window, so it is
  * upserted in place rather than appended. Distinct from
  * {@see ConversationTurnResource}, which is the append-only verbatim transcript.
@@ -28,19 +29,32 @@ use Semitexa\Orm\Metadata\HasRelationReferences;
  * tenant gate filters every read and stamps every write, so one tenant can never
  * read or overwrite another's summary. The literal `'default'` sentinel is used
  * for the default/single-tenant context.
+ *
+ * One row per account of a tenant (tk-os-console-private-per-user): the id is
+ * the tenant and the owner together, and the row is owner-scoped as the turns
+ * it folds are. The summary is derived from the turns, so it moved to its own
+ * table rather than re-keying the old one (one row per tenant); a person's
+ * summary is folded again from their turns.
  */
-#[FromTable(name: 'os_conversation_summary')]
+#[FromTable(name: 'os_conversation_owner_summary')]
 #[TenantScoped(strategy: 'same_storage', column: 'tenant_id')]
+#[OwnerScoped(column: 'owner_id')]
 final readonly class ConversationSummaryResource
 {
     use HasColumnReferences;
     use HasRelationReferences;
 
     public function __construct(
-        /** Owning tenant; also the primary key (one summary per tenant). */
+        /** The tenant and the owner (ConversationSummary::idFor()): one summary per account of a tenant. */
         #[PrimaryKey(strategy: 'manual')]
+        #[Column(type: MySqlType::Varchar, length: 140)]
+        public string $id,
+
         #[Column(type: MySqlType::Varchar, length: 64)]
         public string $tenant_id,
+
+        #[Column(type: MySqlType::Varchar, length: 64)]
+        public string $owner_id,
 
         #[Column(type: MySqlType::LongText)]
         public string $summary_text,

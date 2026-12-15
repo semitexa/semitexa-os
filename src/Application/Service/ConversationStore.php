@@ -15,6 +15,7 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Repository\DomainRepository;
+use Semitexa\Orm\Query\SystemScopeToken;
 use Semitexa\Os\Application\Db\MySQL\Model\ConversationTurnResource;
 use Semitexa\Os\Domain\Model\ConversationTurn;
 
@@ -31,6 +32,13 @@ use Semitexa\Os\Domain\Model\ConversationTurn;
  *
  * Turns are keyed by a UUIDv7 whose millisecond timestamp prefix makes id order
  * chronological, so the transcript reads back in sequence.
+ *
+ * Each account has its own conversation (tk-os-console-private-per-user): every
+ * read and write runs in the owner scope of {@see currentOwner()}. With no
+ * account on the request (a desktop whose sign-in is off) that is
+ * {@see SITE_OWNER}. Turns kept from before turns had an owner go, the first
+ * time one of them opens the conversation, to the site's owner or an admin, or
+ * to the desktop: whoever the console served then. Nobody else ever sees them.
  *
  * @phpstan-type Turn array{at: string, role: string, text: string, meta: array<string, mixed>}
  */
@@ -49,6 +57,19 @@ final class ConversationStore
      * transcript view; the true total is available via {@see count()}.
      */
     private const MAX_RETURNED = 500;
+
+    /** The owner of the conversation when no account is on the request: a desktop whose sign-in is off. */
+    public const SITE_OWNER = 'os-desktop';
+
+    /**
+     * The tenants whose shared turns this worker already gave an owner, per
+     * database. Keyed by the OrmManager itself, weakly: a manager that is gone
+     * takes its entries with it, so a new one that reuses its object id does
+     * not inherit them (CodeRabbit, os#45).
+     *
+     * @var \WeakMap<OrmManager, array<string, true>>|null
+     */
+    private static ?\WeakMap $claimed = null;
 
     #[InjectAsReadonly]
     protected OrmManager $orm;
@@ -87,15 +108,40 @@ final class ConversationStore
             return '';
         }
 
+        return $this->appendAs($this->scoped(), $role, $text, $meta);
+    }
+
+    /**
+     * Append a turn to one account's conversation, for a caller with no
+     * request of that account: the weaver tells each person what it wove
+     * from their own turns.
+     *
+     * @param array<string, mixed> $meta
+     */
+    public function appendFor(string $owner, string $role, string $text, array $meta = []): string
+    {
+        $text = trim($text);
+        if ($text === '' || $owner === '') {
+            return '';
+        }
+
+        return $this->appendAs($this->repository()->forTenant($this->currentTenantId())->forOwner($owner), $role, $text, $meta);
+    }
+
+    /** @param array<string, mixed> $meta */
+    private function appendAs(DomainRepository $scoped, string $role, string $text, array $meta): string
+    {
         $id = Uuid7::generate();
         try {
-            $this->scoped()->insert(new ConversationTurn(
+            $scoped->insert(new ConversationTurn(
                 id: $id,
                 tenantId: $this->currentTenantId(),
                 role: $role === self::ROLE_USER ? self::ROLE_USER : self::ROLE_ASSISTANT,
                 text: $text,
                 meta: $meta,
                 createdAt: new \DateTimeImmutable(),
+                // Stamped by the owner scope, whatever is said here.
+                ownerId: null,
             ));
         } catch (\Throwable $e) {
             // Persistence stays best-effort — a DB hiccup must never break the
@@ -171,14 +217,53 @@ final class ConversationStore
 
     /**
      * Turns created AFTER $afterId (UUIDv7 cursor, '' = from the beginning),
-     * oldest → newest, capped at $limit. This is the weaver's read: it keeps a
-     * durable cursor and consumes the transcript in ordered batches.
+     * oldest → newest, capped at $limit, of the current account's conversation:
+     * the summary fold's read.
      *
      * @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}>
      */
     public function turnsAfter(string $afterId, int $limit = 20): array
     {
-        $query = $this->scoped()->query();
+        return array_map(
+            static fn (array $turn): array => ['id' => $turn['id'], 'at' => $turn['at'], 'role' => $turn['role'], 'text' => $turn['text'], 'meta' => $turn['meta']],
+            $this->after($this->scoped(), $afterId, $limit),
+        );
+    }
+
+    /**
+     * The weaver's read: the next turns of the site after $afterId, in id
+     * order, that belong to one person — the batch ends where another
+     * person's turn begins — each with its owner. The weaver runs on a timer
+     * with no account and keeps one cursor over every conversation of the
+     * site, so it reads across owners; it weaves the batch for, and tells what
+     * it noticed to, that one person. A turn kept from before turns had an
+     * owner is left out: the weaver had already read it then.
+     *
+     * @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}>
+     */
+    public function nextTurnsOfOneOwner(string $afterId, int $limit = 20): array
+    {
+        $all = $this->repository()->forTenant($this->currentTenantId())->acrossOwners(SystemScopeToken::issue());
+        $turns = [];
+        // Turns with no owner are left out in the query, not after it: a window
+        // of them alone would read as nothing to weave and hold the cursor (Fable).
+        foreach ($this->after($all, $afterId, $limit, ownedOnly: true) as $turn) {
+            if ($turns !== [] && $turn['owner'] !== $turns[0]['owner']) {
+                break;
+            }
+            $turns[] = $turn;
+        }
+
+        return $turns;
+    }
+
+    /** @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> */
+    private function after(DomainRepository $scoped, string $afterId, int $limit, bool $ownedOnly = false): array
+    {
+        $query = $scoped->query();
+        if ($ownedOnly) {
+            $query = $query->whereNotNull(ConversationTurnResource::column('owner_id'));
+        }
         if ($afterId !== '') {
             $query = $query->where(ConversationTurnResource::column('id'), Operator::GreaterThan, $afterId);
         }
@@ -196,6 +281,7 @@ final class ConversationStore
                 'role' => $row->getRole(),
                 'text' => $row->getText(),
                 'meta' => $row->getMeta(),
+                'owner' => $row->getOwnerId() ?? '',
             ],
             $rows,
         );
@@ -232,7 +318,7 @@ final class ConversationStore
     }
 
     /**
-     * Start a fresh conversation — remove every stored turn. One bulk DELETE,
+     * Start a fresh conversation — remove every turn of the current account's. One bulk DELETE,
      * not a full fetch + a delete per row: the transcript is unbounded, so the
      * old row-by-row path materialised the entire history and issued N delete
      * queries. `os_conversation_turn` is not live-scope-bound (no
@@ -243,16 +329,62 @@ final class ConversationStore
         // Tenant-filtered bulk DELETE — a raw unscoped DELETE would wipe EVERY
         // tenant's transcript. `os_conversation_turn` is not live-scope-bound
         // (no #[WatchScopes]), so no invalidation is skipped by going direct.
+        // The owner too: one person clearing their conversation clears no one else's.
+        $this->claimShared();
         $this->orm()->getQueryAdapter()->execute(
-            'DELETE FROM `os_conversation_turn` WHERE `tenant_id` = :tenant_id',
-            ['tenant_id' => $this->currentTenantId()],
+            'DELETE FROM `os_conversation_turn` WHERE `tenant_id` = :tenant_id AND `owner_id` = :owner_id',
+            ['tenant_id' => $this->currentTenantId(), 'owner_id' => self::currentOwner()],
         );
     }
 
-    /** Repository bound to the ambient tenant — the ORM gate filters every query. */
+    /**
+     * The account whose conversation this request reads and writes:
+     * the signed-in account, or {@see SITE_OWNER} with none.
+     */
+    public static function currentOwner(): string
+    {
+        return OsPersonalSetting::account() ?? self::SITE_OWNER;
+    }
+
+    /** Repository bound to the ambient tenant and the current owner — the ORM gate filters every query. */
     private function scoped(): DomainRepository
     {
-        return $this->repository()->forTenant($this->currentTenantId());
+        $this->claimShared();
+
+        return $this->repository()->forTenant($this->currentTenantId())->forOwner(self::currentOwner());
+    }
+
+    /**
+     * Give the turns kept from before turns had an owner to whoever the
+     * console served then: the site's owner or an admin, or the desktop. The
+     * first of them to open the conversation takes them; an editor or a member
+     * never does. Once per tenant per worker: after it, no turn is left
+     * without an owner and the UPDATE matches nothing.
+     */
+    private function claimShared(): void
+    {
+        $tenant = $this->currentTenantId();
+        $orm = $this->orm();
+        self::$claimed ??= new \WeakMap();
+        if (isset(self::$claimed[$orm][$tenant]) || !OsPersonalSetting::managesTheSite()) {
+            return;
+        }
+        try {
+            $this->orm()->getQueryAdapter()->execute(
+                'UPDATE `os_conversation_turn` SET `owner_id` = :owner_id WHERE `tenant_id` = :tenant_id AND `owner_id` IS NULL',
+                ['owner_id' => self::currentOwner(), 'tenant_id' => $tenant],
+            );
+            // Not inside a caller's transaction: a rollback would undo the UPDATE
+            // and leave this worker sure it had run (Fable).
+            if (!$orm->getTransactionManager()->isActive()) {
+                self::$claimed[$orm] = (self::$claimed[$orm] ?? []) + [$tenant => true];
+            }
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('Conversation turns kept from before could not be given an owner', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

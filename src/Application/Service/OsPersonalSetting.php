@@ -38,7 +38,7 @@ final class OsPersonalSetting
         if ($own !== null) {
             return $own;
         }
-        if (!$sharedDefault || !$principal instanceof UserPrincipal || !$principal->user->getRole()->canManageUsers()) {
+        if (!$sharedDefault || !self::managesTheSite()) {
             return null;
         }
 
@@ -54,6 +54,18 @@ final class OsPersonalSetting
             return;
         }
         $settings->setForUser($module, $key, $value, $account);
+    }
+
+    /**
+     * Whoever the console served before settings were per person: the site's
+     * owner or an admin, or a request with no account (the desktop). What the
+     * site shared then is theirs; an editor's or a member's request is not.
+     */
+    public static function managesTheSite(): bool
+    {
+        $principal = AuthContextStore::getUser();
+
+        return !$principal instanceof UserPrincipal || $principal->user->getRole()->canManageUsers();
     }
 
     /** The id of the account signed in on this request; null for nobody and for a principal that is no account. */
