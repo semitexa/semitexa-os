@@ -48,8 +48,14 @@ final class WindowLayoutTest extends TestCase
     {
         $html = $this->render("{% extends '" . self::LAYOUT . "' %}{% block main %}MAIN{% endblock %}");
 
-        self::assertLessThan(strpos($html, 'MAIN'), strpos($html, '[asset_head]'));
-        self::assertLessThan(strpos($html, '[asset_body]'), strpos($html, 'MAIN'));
+        $head = strpos($html, '[asset_head]');
+        $main = strpos($html, 'MAIN');
+        $body = strpos($html, '[asset_body]');
+        self::assertIsInt($head, 'asset_head is rendered');
+        self::assertIsInt($main, 'the page\'s main is rendered');
+        self::assertIsInt($body, 'asset_body is rendered');
+        self::assertLessThan($main, $head);
+        self::assertLessThan($body, $main);
     }
 
     private function render(string $page): string
