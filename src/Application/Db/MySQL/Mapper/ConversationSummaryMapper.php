@@ -28,6 +28,7 @@ final class ConversationSummaryMapper implements ResourceModelMapperInterface
             activeIntent: $resourceModel->active_intent,
             coveredThroughId: $resourceModel->covered_through_id,
             updatedAt: $resourceModel->updated_at,
+            ownerId: $resourceModel->owner_id,
         );
     }
 
@@ -37,7 +38,9 @@ final class ConversationSummaryMapper implements ResourceModelMapperInterface
             || throw new \InvalidArgumentException('Unexpected domain model.');
 
         return new ConversationSummaryResource(
+            id: ConversationSummary::idFor($domainModel->getTenantId(), $domainModel->getOwnerId()),
             tenant_id: $domainModel->getTenantId(),
+            owner_id: $domainModel->getOwnerId(),
             summary_text: $domainModel->getSummaryText(),
             active_intent: $domainModel->getActiveIntent(),
             covered_through_id: $domainModel->getCoveredThroughId(),

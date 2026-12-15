@@ -34,6 +34,7 @@ final class ConversationTurnMapper implements ResourceModelMapperInterface
             // A malformed row must not break a transcript read.
             meta: $meta,
             createdAt: $resourceModel->created_at,
+            ownerId: $resourceModel->owner_id,
         );
     }
 
@@ -51,6 +52,7 @@ final class ConversationTurnMapper implements ResourceModelMapperInterface
                 JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ),
             created_at: $domainModel->getCreatedAt() ?? new \DateTimeImmutable(),
+            owner_id: $domainModel->getOwnerId(),
         );
     }
 }

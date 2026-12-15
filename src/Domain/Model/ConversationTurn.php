@@ -27,6 +27,8 @@ final readonly class ConversationTurn
         private string $text,
         private array $meta = [],
         private ?\DateTimeImmutable $createdAt = null,
+        /** The account whose conversation this is; null on a turn kept from before turns had one. */
+        private ?string $ownerId = null,
     ) {}
 
     public function getId(): string
@@ -37,6 +39,11 @@ final readonly class ConversationTurn
     public function getTenantId(): ?string
     {
         return $this->tenantId;
+    }
+
+    public function getOwnerId(): ?string
+    {
+        return $this->ownerId;
     }
 
     public function getRole(): string

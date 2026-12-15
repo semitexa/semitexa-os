@@ -63,7 +63,6 @@ final class ConversationSummaryStore
         try {
             /** @var list<ConversationSummary> $rows */
             $rows = $this->scoped()->query()
-                ->where(ConversationSummaryResource::column('tenant_id'), Operator::Equals, $this->currentTenantId())
                 ->limit(1)
                 ->fetchAllAs(ConversationSummary::class, $this->mapperRegistry());
         } catch (\Throwable $e) {
@@ -99,16 +98,18 @@ final class ConversationSummaryStore
     {
         try {
             $this->orm()->getQueryAdapter()->execute(
-                'INSERT INTO `os_conversation_summary`'
-                . ' (`tenant_id`, `summary_text`, `active_intent`, `covered_through_id`, `updated_at`)'
-                . ' VALUES (:tenant_id, :summary_text, :active_intent, :covered_through_id, :updated_at)'
+                'INSERT INTO `os_conversation_owner_summary`'
+                . ' (`id`, `tenant_id`, `owner_id`, `summary_text`, `active_intent`, `covered_through_id`, `updated_at`)'
+                . ' VALUES (:id, :tenant_id, :owner_id, :summary_text, :active_intent, :covered_through_id, :updated_at)'
                 . ' ON DUPLICATE KEY UPDATE'
                 . ' `summary_text` = VALUES(`summary_text`),'
                 . ' `active_intent` = VALUES(`active_intent`),'
                 . ' `covered_through_id` = VALUES(`covered_through_id`),'
                 . ' `updated_at` = VALUES(`updated_at`)',
                 [
+                    'id' => ConversationSummary::idFor($this->currentTenantId(), ConversationStore::currentOwner()),
                     'tenant_id' => $this->currentTenantId(),
+                    'owner_id' => ConversationStore::currentOwner(),
                     'summary_text' => $summary,
                     'active_intent' => $activeIntent,
                     'covered_through_id' => $coveredThroughId,
@@ -136,8 +137,8 @@ final class ConversationSummaryStore
     {
         try {
             $this->orm()->getQueryAdapter()->execute(
-                'DELETE FROM `os_conversation_summary` WHERE `tenant_id` = :tenant_id',
-                ['tenant_id' => $this->currentTenantId()],
+                'DELETE FROM `os_conversation_owner_summary` WHERE `tenant_id` = :tenant_id AND `owner_id` = :owner_id',
+                ['tenant_id' => $this->currentTenantId(), 'owner_id' => ConversationStore::currentOwner()],
             );
         } catch (\Throwable $e) {
             $this->rethrowIfTheTransactionIsGone($e);
@@ -148,9 +149,10 @@ final class ConversationSummaryStore
         }
     }
 
+    /** The current account's summary only — the same owner as the turns it folds. */
     private function scoped(): DomainRepository
     {
-        return $this->repository()->forTenant($this->currentTenantId());
+        return $this->repository()->forTenant($this->currentTenantId())->forOwner(ConversationStore::currentOwner());
     }
 
     private function currentTenantId(): string

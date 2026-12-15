@@ -96,7 +96,7 @@ final class BestEffortWritesJoinTransactionTest extends TestCase
                             $store->save('summary', 'intent', 'turn-1');
                             // The write happened, in this transaction: a no-op save() would pass the rollback check alone (review).
                             $inside = $orm->getQueryAdapter()->execute(
-                                'SELECT summary_text FROM `os_conversation_summary` WHERE tenant_id = :t',
+                                'SELECT summary_text FROM `os_conversation_owner_summary` WHERE tenant_id = :t',
                                 ['t' => $tenant],
                             )->rows[0]['summary_text'] ?? null;
                             throw $probe;
@@ -107,14 +107,14 @@ final class BestEffortWritesJoinTransactionTest extends TestCase
                         }
                     }
                     $rows = count($orm->getQueryAdapter()->execute(
-                        'SELECT tenant_id FROM `os_conversation_summary` WHERE tenant_id = :t',
+                        'SELECT tenant_id FROM `os_conversation_owner_summary` WHERE tenant_id = :t',
                         ['t' => $tenant],
                     )->rows);
                 } catch (\Throwable $e) {
                     $failure = $e;
                 } finally {
                     try {
-                        $orm->getQueryAdapter()->execute('DELETE FROM `os_conversation_summary` WHERE tenant_id = :t', ['t' => $tenant]);
+                        $orm->getQueryAdapter()->execute('DELETE FROM `os_conversation_owner_summary` WHERE tenant_id = :t', ['t' => $tenant]);
                     } catch (\Throwable $e) {
                         $failure ??= $e;
                     } finally {
@@ -207,7 +207,7 @@ final class BestEffortWritesJoinTransactionTest extends TestCase
                 self::markTestSkipped('needs the MySQL pool: the escape shows only on a second connection');
             }
             // Configured and not answering, or no table: a failure, not a skip.
-            $orm->getAdapter()->execute('SELECT 1 FROM `os_conversation_summary` LIMIT 1');
+            $orm->getAdapter()->execute('SELECT 1 FROM `os_conversation_owner_summary` LIMIT 1');
         } finally {
             $orm->shutdown();
         }

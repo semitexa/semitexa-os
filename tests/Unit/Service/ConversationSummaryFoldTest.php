@@ -108,12 +108,15 @@ final class ConversationSummaryFoldTest extends TestCase
                 role TEXT NOT NULL,
                 text TEXT NOT NULL,
                 meta_json TEXT NOT NULL DEFAULT "[]",
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                owner_id TEXT
             )',
         );
         $db->execute(
-            'CREATE TABLE os_conversation_summary (
-                tenant_id TEXT PRIMARY KEY,
+            'CREATE TABLE os_conversation_owner_summary (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
                 summary_text TEXT NOT NULL,
                 active_intent TEXT NOT NULL,
                 covered_through_id TEXT NOT NULL,

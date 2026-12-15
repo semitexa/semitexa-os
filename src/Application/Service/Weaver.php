@@ -143,10 +143,13 @@ final class Weaver
     private function weavePass(bool $ignoreIdleGate, \Closure $none): array
     {
         $cursor = $this->cursor();
-        $turns = $this->conversationStore()->turnsAfter($cursor, self::MAX_TURNS);
+        // Each person's conversation is their own (tk-os-console-private-per-user):
+        // one pass weaves one person's turns, so what it noticed is told to them.
+        $turns = $this->conversationStore()->nextTurnsOfOneOwner($cursor, self::MAX_TURNS);
         if ($turns === []) {
             return $none('idle');
         }
+        $owner = $turns[0]['owner'];
 
         // Feedback-loop guard: the weaver's own narration lands in the same
         // transcript it consumes. Weave everything else, but when a batch is
@@ -198,7 +201,7 @@ final class Weaver
         }
 
         [$nodes, $edges, $detail] = $this->apply($parsed);
-        $this->narrate($detail);
+        $this->narrate($owner, $detail);
 
         return ['status' => 'woven', 'turns' => count($substantive), 'nodes' => $nodes, 'edges' => $edges, 'detail' => $detail];
     }
@@ -212,7 +215,7 @@ final class Weaver
      *
      * @param list<string> $detail
      */
-    private function narrate(array $detail): void
+    private function narrate(string $owner, array $detail): void
     {
         if ($detail === []) {
             return;
@@ -221,7 +224,8 @@ final class Weaver
         try {
             $shown = array_slice($detail, 0, 3);
             $more = count($detail) - count($shown);
-            $this->conversationStore()->append(
+            $this->conversationStore()->appendFor(
+                $owner,
                 ConversationStore::ROLE_ASSISTANT,
                 'I noticed and wove into your world: ' . implode('; ', $shown)
                     . ($more > 0 ? '; and ' . $more . ' more' : '')
