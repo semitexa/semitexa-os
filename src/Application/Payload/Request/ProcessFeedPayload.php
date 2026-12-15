@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
-use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Core\Attribute\SseGateModel;
 use Semitexa\Core\Attribute\TransportType;
 use Semitexa\Core\Attribute\WatchScopes;
@@ -37,7 +38,7 @@ use Semitexa\Ssr\Domain\Contract\SseFeedPayloadInterface;
     sseGateModel: SseGateModel::BearerSession,
 )]
 #[WatchScopes('os_process')]
-final class ProcessFeedPayload implements SseFeedPayloadInterface, OsStaffSurfaceInterface
+final class ProcessFeedPayload implements SseFeedPayloadInterface, OsContentSurfaceInterface, OsMemberSurfaceInterface
 {
     private ?string $streamId = null;
 

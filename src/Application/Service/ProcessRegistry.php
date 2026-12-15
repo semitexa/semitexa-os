@@ -14,6 +14,7 @@ use Semitexa\Orm\Exception\DeadlockException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Repository\DomainRepository;
+use Semitexa\Orm\Query\Operator;
 use Semitexa\Os\Application\Db\MySQL\Model\ProcessResource;
 use Semitexa\Os\Domain\Model\Process;
 use Semitexa\Os\Domain\Enum\ProcessStatus;
@@ -33,6 +34,12 @@ use Semitexa\Os\Domain\Enum\ProcessStatus;
  *  - a running row whose heartbeat is older than STALL_TTL_SECONDS is demoted
  *    to 'stalled' lazily on read (no extra timer), so a dead producer's bar
  *    stops pretending within one poll.
+ *
+ * Whose: a process belongs to the account that began it (started_by). A
+ * person sees and reports on their own processes; the site's managers (owner,
+ * admin, the desktop) see every one of the tenant's, and the site's own
+ * (started by no account) only they see. Each account's ids are its own
+ * namespace, so nobody can report on, or learn of, another's process by id.
  *
  * Persistence mirrors TaskStore (UUID-free manual ids, OrmManager, tenant-
  * scoped repository, readonly resource rebuilt via copy()).
@@ -95,6 +102,7 @@ final class ProcessRegistry
         $process = new Process(
             id: $this->storageKey($id),
             tenantId: $this->currentTenantId(),
+            startedBy: OsPersonalSetting::account(),
             source: $this->slug($source),
             origin: $this->origin($origin),
             title: $this->title($title),
@@ -169,8 +177,13 @@ final class ProcessRegistry
      */
     public function all(): array
     {
+        $query = $this->scoped()->query();
+        if (!OsPersonalSetting::managesTheSite()) {
+            // An editor or a member: their own processes, never the site's or a colleague's.
+            $query->where(ProcessResource::column('started_by'), Operator::Equals, (string) OsPersonalSetting::account());
+        }
         /** @var list<Process> $rows */
-        $rows = $this->scoped()->query()
+        $rows = $query
             ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
             ->limit(self::MAX_LISTED)
             ->fetchAllAs(Process::class, $this->mapperRegistry());
@@ -193,7 +206,7 @@ final class ProcessRegistry
         $now = new \DateTimeImmutable();
 
         return [
-            'id' => $this->producerId($p->getId()),
+            'id' => $this->producerId($p),
             'source' => $p->getSource(),
             'origin' => $p->getOrigin(),
             'title' => $p->getTitle(),
@@ -292,20 +305,29 @@ final class ProcessRegistry
      * every read is tenant-filtered, so two tenants reusing one deterministic
      * producer id ("tasks:today:<date>") would collide on insert AND be
      * invisible to each other's find() — prefixing keeps the producer contract
-     * ("my id, my namespace") true per tenant. 64 (tenant) + 1 + 128 (id) fits
-     * the 200-char column.
+     * ("my id, my namespace") true per tenant. The account that reports ('-'
+     * for the site's own) is the second part, so the contract also holds per
+     * person: a producer id reaches only the reporter's own process.
+     * 64 (tenant) + 1 + 64 (account) + 1 + 128 (id) fits the 260-char column.
      */
     private function storageKey(string $id): string
     {
-        return $this->currentTenantId() . '|' . $this->id($id);
+        return $this->currentTenantId() . '|' . (OsPersonalSetting::account() ?? '-') . '|' . $this->id($id);
     }
 
-    /** The producer-facing id — the storage key with the tenant prefix stripped. */
-    private function producerId(string $storageId): string
+    /**
+     * The producer-facing id — the storage key with its prefixes stripped. A
+     * row written before the account joined the key (`<tenant>|<id>`, no
+     * owner) keeps its id as it was.
+     */
+    private function producerId(Process $p): string
     {
-        $pos = strpos($storageId, '|');
+        $parts = explode('|', $p->getId(), 3);
+        if (count($parts) === 3 && $parts[1] === ($p->getStartedBy() ?? '-')) {
+            return $parts[2];
+        }
 
-        return $pos === false ? $storageId : substr($storageId, $pos + 1);
+        return count($parts) >= 2 ? substr($p->getId(), strlen($parts[0]) + 1) : $p->getId();
     }
 
     private function slug(string $source): string

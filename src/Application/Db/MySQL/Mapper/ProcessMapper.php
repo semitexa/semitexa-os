@@ -29,6 +29,7 @@ final class ProcessMapper implements ResourceModelMapperInterface
             progress: $resourceModel->progress,
             detail: $resourceModel->detail,
             completedAt: $resourceModel->completed_at,
+            startedBy: $resourceModel->started_by,
         );
     }
 
@@ -50,6 +51,7 @@ final class ProcessMapper implements ResourceModelMapperInterface
             progress: $domainModel->getProgress(),
             detail: $domainModel->getDetail(),
             completed_at: $domainModel->getCompletedAt(),
+            started_by: $domainModel->getStartedBy(),
         );
     }
 }

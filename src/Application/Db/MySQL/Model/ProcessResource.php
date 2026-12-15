@@ -35,6 +35,7 @@ use Semitexa\Orm\Metadata\HasRelationReferences;
 #[FromTable(name: 'os_process')]
 #[Index(columns: ['tenant_id', 'status'], name: 'idx_os_process_status')]
 #[Index(columns: ['tenant_id', 'updated_at'], name: 'idx_os_process_updated')]
+#[Index(columns: ['tenant_id', 'started_by', 'updated_at'], name: 'idx_os_process_started_by')]
 #[TenantScoped(strategy: 'same_storage', column: 'tenant_id')]
 final readonly class ProcessResource
 {
@@ -43,15 +44,18 @@ final readonly class ProcessResource
 
     public function __construct(
         /**
-         * Storage key: `<tenant_id>|<producer id>` — the registry prefixes the
-         * producer-chosen id with the ambient tenant because this PK is table-
-         * global while reads are tenant-filtered; two tenants using the same
-         * deterministic id ("tasks:today:<date>") must not collide. Producers
-         * and the wire only ever see the un-prefixed id (ProcessRegistry maps
-         * both directions).
+         * Storage key: `<tenant_id>|<account or ->|<producer id>` — the registry
+         * prefixes the producer-chosen id with the ambient tenant because this
+         * PK is table-global while reads are tenant-filtered; two tenants using
+         * the same deterministic id ("tasks:today:<date>") must not collide. The
+         * account that started it ('-' for the site's own) joins the prefix for
+         * the same reason: two editors running one app each have their process,
+         * and neither can report on the other's. Producers and the wire only
+         * ever see the un-prefixed id (ProcessRegistry maps both directions).
+         * 64 + 1 + 64 + 1 + 128 fits the 260.
          */
         #[PrimaryKey(strategy: 'manual')]
-        #[Column(type: MySqlType::Varchar, length: 200)]
+        #[Column(type: MySqlType::Varchar, length: 260)]
         public string $id,
 
         /** Owning tenant; the ORM gate filters every read by this. */
@@ -90,5 +94,8 @@ final readonly class ProcessResource
 
         #[Column(type: MySqlType::Datetime, nullable: true)]
         public ?\DateTimeImmutable $completed_at = null,
+        /** The account that started it; NULL for the site's own (desktop, a background producer), which only the site's managers see. */
+        #[Column(type: MySqlType::Varchar, length: 64, nullable: true)]
+        public ?string $started_by = null,
     ) {}
 }

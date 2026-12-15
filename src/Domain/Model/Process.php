@@ -28,6 +28,8 @@ final readonly class Process
         private ?int $progress = null,
         private ?string $detail = null,
         private ?\DateTimeImmutable $completedAt = null,
+        /** The account that started it; null for the site's own (desktop, a background producer). */
+        private ?string $startedBy = null,
     ) {}
 
     public function getId(): string
@@ -85,6 +87,11 @@ final readonly class Process
         return $this->completedAt;
     }
 
+    public function getStartedBy(): ?string
+    {
+        return $this->startedBy;
+    }
+
     /** The status as the OS understands it; anything unrecognised is still running. */
     public function statusEnum(): ProcessStatus
     {
@@ -129,6 +136,7 @@ final readonly class Process
             completedAt: array_key_exists('completedAt', $changes)
                 ? ($changes['completedAt'] instanceof \DateTimeImmutable ? $changes['completedAt'] : null)
                 : $this->completedAt,
+            startedBy: $this->startedBy,
         );
     }
 }
