@@ -44,9 +44,9 @@ final class ProcessPerAccountTest extends TestCase
     {
         $registry = $this->registry();
         $this->signIn('anna', UserRole::Editor);
-        $registry->begin('export:1', 'files-app', 'Anna exports');
+        $registry->ofTheReporter()->begin('export:1', 'files-app', 'Anna exports');
         $this->signIn('bohdan', UserRole::Member);
-        $registry->begin('export:1', 'files-app', 'Bohdan exports');
+        $registry->ofTheReporter()->begin('export:1', 'files-app', 'Bohdan exports');
         AuthContextStore::setUser(new OsDesktopPrincipal());
         $registry->begin('weave:run', 'weaver', 'Site weaving');
 
@@ -68,19 +68,20 @@ final class ProcessPerAccountTest extends TestCase
     {
         $registry = $this->registry();
         $this->signIn('anna', UserRole::Editor);
-        $registry->begin('export:1', 'files-app', 'Anna exports');
+        $registry->ofTheReporter()->begin('export:1', 'files-app', 'Anna exports');
 
         $this->signIn('bohdan', UserRole::Editor);
-        self::assertNull($registry->find('export:1'), 'another\'s process is missing, not forbidden');
-        self::assertNull($registry->progress('export:1', 50));
-        self::assertNull($registry->complete('export:1'));
-        self::assertNull($registry->fail('export:1'));
-        $own = $registry->begin('export:1', 'files-app', 'Bohdan exports');
+        $bohdan = $registry->ofTheReporter();
+        self::assertNull($bohdan->find('export:1'), 'another\'s process is missing, not forbidden');
+        self::assertNull($bohdan->progress('export:1', 50));
+        self::assertNull($bohdan->complete('export:1'));
+        self::assertNull($bohdan->fail('export:1'));
+        $own = $bohdan->begin('export:1', 'files-app', 'Bohdan exports');
         self::assertSame('Bohdan exports', $own->getTitle(), 'the same id is his own process, beside hers');
         self::assertSame('bohdan', $own->getStartedBy());
 
         $this->signIn('anna', UserRole::Editor);
-        $mine = $registry->find('export:1');
+        $mine = $registry->ofTheReporter()->find('export:1');
         self::assertSame(['Anna exports', 'running', null], [$mine?->getTitle(), $mine?->getStatus(), $mine?->getProgress()]);
         self::assertSame('anna', $mine?->getStartedBy());
     }
@@ -110,6 +111,70 @@ final class ProcessPerAccountTest extends TestCase
         self::assertSame([], self::listed($registry));
         $this->signIn('olena', UserRole::Owner);
         self::assertSame([['old:1', 'Old']], self::listed($registry));
+    }
+
+    /**
+     * A PHP producer is the site's, whoever's request it runs in: a person who
+     * ticks a task and the timer write one "Today's plan" (Fable).
+     */
+    #[Test]
+    public function a_php_producer_writes_the_site_s_process_in_anyone_s_request(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('anna', UserRole::Editor);
+        $registry->begin('tasks:today', 'tasks', 'Today: 1 of 3');
+        AuthContextStore::clear();
+        $registry->progress('tasks:today', 66, 'Today: 2 of 3');
+
+        $this->signIn('olena', UserRole::Admin);
+        self::assertSame([['tasks:today', 'Today: 1 of 3']], self::listed($registry));
+        self::assertSame([66, null], [$registry->all()[0]->getProgress(), $registry->all()[0]->getStartedBy()]);
+        $this->signIn('anna', UserRole::Editor);
+        self::assertSame([], self::listed($registry), 'the site\'s plan is not hers');
+    }
+
+    #[Test]
+    public function an_account_holds_a_bounded_number_of_live_processes(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('bohdan', UserRole::Member);
+        $bohdan = $registry->ofTheReporter();
+        for ($i = 1; $i <= ProcessRegistry::MAX_LIVE_PER_ACCOUNT + 3; $i++) {
+            $bohdan->begin('flood:' . $i, 'app', 'Flood ' . $i);
+        }
+        AuthContextStore::setUser(new OsDesktopPrincipal());
+        $registry->begin('weave:run', 'weaver', 'Site weaving');
+
+        $this->signIn('bohdan', UserRole::Member);
+        $statuses = array_count_values(array_map(static fn ($p): string => $p->getStatus(), $registry->all()));
+        self::assertSame(['running' => ProcessRegistry::MAX_LIVE_PER_ACCOUNT, 'failed' => 3], $statuses);
+        self::assertSame('running', $registry->find('weave:run')?->getStatus(), 'the site\'s are not his to push out');
+    }
+
+    #[Test]
+    public function nobody_the_console_knows_sees_nothing(): void
+    {
+        $registry = $this->registry();
+        AuthContextStore::setUser(new OsDesktopPrincipal());
+        $registry->begin('weave:run', 'weaver', 'Site weaving');
+
+        AuthContextStore::clear();
+        self::assertSame([], $registry->all());
+        self::assertCount(1, (function () use ($registry): array {
+            AuthContextStore::setUser(new OsDesktopPrincipal());
+
+            return $registry->all();
+        })());
+    }
+
+    #[Test]
+    public function a_manager_sees_whose_process_it_is(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('bohdan', UserRole::Member);
+        $p = $registry->ofTheReporter()->begin('updates', 'updates', 'Updating the site');
+
+        self::assertSame('bohdan', $registry->toArray($p)['started_by']);
     }
 
     private OrmManager $orm;

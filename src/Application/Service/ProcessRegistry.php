@@ -15,6 +15,9 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Repository\DomainRepository;
 use Semitexa\Orm\Query\Operator;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Os\Auth\OsDesktopPrincipal;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Os\Application\Db\MySQL\Model\ProcessResource;
 use Semitexa\Os\Domain\Model\Process;
 use Semitexa\Os\Domain\Enum\ProcessStatus;
@@ -35,8 +38,9 @@ use Semitexa\Os\Domain\Enum\ProcessStatus;
  *    to 'stalled' lazily on read (no extra timer), so a dead producer's bar
  *    stops pretending within one poll.
  *
- * Whose: a process belongs to the account that began it (started_by). A
- * person sees and reports on their own processes; the site's managers (owner,
+ * Whose: a process a person's app reports over the wire belongs to them
+ * (started_by, via ofTheReporter()); one a PHP producer begins is the site's.
+ * A person sees and reports on their own processes; the site's managers (owner,
  * admin, the desktop) see every one of the tenant's, and the site's own
  * (started by no account) only they see. Each account's ids are its own
  * namespace, so nobody can report on, or learn of, another's process by id.
@@ -57,6 +61,30 @@ final class ProcessRegistry
 
     /** Terminal rows older than this are purged opportunistically on report. */
     private const RETENTION_SECONDS = 86400;
+
+    /** Live (running or stalled) processes one account may hold; past it the oldest is failed. */
+    public const MAX_LIVE_PER_ACCOUNT = 20;
+
+    /**
+     * The account this registry reports for, or null for the site's own. Set
+     * only by {@see ofTheReporter()}: a PHP producer calling the registry is
+     * the site's (the task ticker and the request that touched a task write one
+     * "Today's plan"), and only a wire report belongs to the person sending it.
+     */
+    private ?string $reporter = null;
+
+    /**
+     * A copy that begins and reports processes as the signed-in account: what
+     * the report endpoint uses, so an app a person runs reports on their own
+     * processes, in their own id namespace.
+     */
+    public function ofTheReporter(): self
+    {
+        $bound = clone $this;
+        $bound->reporter = OsPersonalSetting::account();
+
+        return $bound;
+    }
 
     #[InjectAsReadonly]
     protected OrmManager $orm;
@@ -102,7 +130,7 @@ final class ProcessRegistry
         $process = new Process(
             id: $this->storageKey($id),
             tenantId: $this->currentTenantId(),
-            startedBy: OsPersonalSetting::account(),
+            startedBy: $this->reporter,
             source: $this->slug($source),
             origin: $this->origin($origin),
             title: $this->title($title),
@@ -114,6 +142,7 @@ final class ProcessRegistry
         );
         $this->scoped()->insert($process);
         $this->purgeExpired();
+        $this->keepLiveWithinTheCap();
 
         return $process;
     }
@@ -178,9 +207,12 @@ final class ProcessRegistry
     public function all(): array
     {
         $query = $this->scoped()->query();
-        if (!OsPersonalSetting::managesTheSite()) {
+        $viewer = AuthContextStore::getUser();
+        if ($viewer instanceof UserPrincipal && !$viewer->user->getRole()->canManageUsers()) {
             // An editor or a member: their own processes, never the site's or a colleague's.
-            $query->where(ProcessResource::column('started_by'), Operator::Equals, (string) OsPersonalSetting::account());
+            $query->where(ProcessResource::column('started_by'), Operator::Equals, $viewer->user->getId());
+        } elseif (!$viewer instanceof UserPrincipal && !$viewer instanceof OsDesktopPrincipal) {
+            return []; // fails closed: nobody the console knows is asking
         }
         /** @var list<Process> $rows */
         $rows = $query
@@ -199,7 +231,7 @@ final class ProcessRegistry
     }
 
     /**
-     * @return array{id:string,source:string,origin:string,title:string,status:string,status_label:string,progress:?int,detail:?string,started_at:string,updated_at:string,completed_at:?string}
+     * @return array{id:string,started_by:?string,source:string,origin:string,title:string,status:string,status_label:string,progress:?int,detail:?string,started_at:string,updated_at:string,completed_at:?string}
      */
     public function toArray(Process $p): array
     {
@@ -207,6 +239,7 @@ final class ProcessRegistry
 
         return [
             'id' => $this->producerId($p),
+            'started_by' => $p->getStartedBy(),
             'source' => $p->getSource(),
             'origin' => $p->getOrigin(),
             'title' => $p->getTitle(),
@@ -241,7 +274,34 @@ final class ProcessRegistry
     }
 
     /**
-     * Terminal rows past retention are deleted opportunistically when new work
+     * An account holds at most MAX_LIVE_PER_ACCOUNT live processes: past it
+     * the oldest is failed, so a member cannot fill the managers' panel (it
+     * lists the newest MAX_LISTED) or the table with abandoned bars (Fable,
+     * tk-os-editor-sees-own-processes). The site's own are not capped.
+     */
+    private function keepLiveWithinTheCap(): void
+    {
+        if ($this->reporter === null) {
+            return;
+        }
+        /** @var list<Process> $live */
+        $live = $this->scoped()->query()
+            ->where(ProcessResource::column('started_by'), Operator::Equals, $this->reporter)
+            ->whereIn(ProcessResource::column('status'), [ProcessStatus::Running->value, ProcessStatus::Stalled->value])
+            ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
+            ->fetchAllAs(Process::class, $this->mapperRegistry());
+        foreach (array_slice($live, self::MAX_LIVE_PER_ACCOUNT) as $old) {
+            $this->save($this->copy($old, [
+                'status' => ProcessStatus::Failed->value,
+                'detail' => 'Too many processes at once',
+                'updated_at' => new \DateTimeImmutable(),
+                'completed_at' => new \DateTimeImmutable(),
+            ]));
+        }
+    }
+
+    /**
+     * Terminal and stalled rows past retention are deleted opportunistically when new work
      * begins — the registry is a live panel, not an audit log (traces are).
      * Best-effort: a failure here must never break a producer's report.
      */
@@ -254,12 +314,13 @@ final class ProcessRegistry
             $this->orm()->getQueryAdapter()->execute(
                 'DELETE FROM `os_process`
                   WHERE tenant_id = :tenant_id
-                    AND status IN (:done, :failed)
+                    AND status IN (:done, :failed, :stalled)
                     AND updated_at < :cutoff',
                 [
                     'tenant_id' => $this->currentTenantId(),
                     'done' => ProcessStatus::Done->value,
                     'failed' => ProcessStatus::Failed->value,
+                    'stalled' => ProcessStatus::Stalled->value,
                     'cutoff' => $cutoff,
                 ],
             );
@@ -312,7 +373,7 @@ final class ProcessRegistry
      */
     private function storageKey(string $id): string
     {
-        return $this->currentTenantId() . '|' . (OsPersonalSetting::account() ?? '-') . '|' . $this->id($id);
+        return $this->currentTenantId() . '|' . ($this->reporter ?? '-') . '|' . $this->id($id);
     }
 
     /**

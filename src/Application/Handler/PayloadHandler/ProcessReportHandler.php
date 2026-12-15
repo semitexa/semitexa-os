@@ -27,9 +27,11 @@ final class ProcessReportHandler implements TypedHandlerInterface
     {
         $origin = $payload->getOrigin() === 'native' ? 'native' : 'external';
         $id = $payload->getId();
+        // A report is the sender's own: their processes, their id namespace.
+        $registry = $this->registry->ofTheReporter();
 
         $process = match ($payload->getAction()) {
-            'begin' => $this->registry->begin(
+            'begin' => $registry->begin(
                 id: $id,
                 source: $payload->getSource() !== '' ? $payload->getSource() : 'app',
                 title: $payload->getTitle(),
@@ -37,16 +39,16 @@ final class ProcessReportHandler implements TypedHandlerInterface
                 progress: $payload->progressOrNull(),
                 detail: $payload->detailOrNull(),
             ),
-            'progress' => $this->registry->progress($id, $payload->progressOrNull(), $payload->detailOrNull()),
-            'heartbeat' => $this->registry->heartbeat($id),
-            'complete' => $this->registry->complete($id, $payload->detailOrNull()),
-            'fail' => $this->registry->fail($id, $payload->detailOrNull()),
+            'progress' => $registry->progress($id, $payload->progressOrNull(), $payload->detailOrNull()),
+            'heartbeat' => $registry->heartbeat($id),
+            'complete' => $registry->complete($id, $payload->detailOrNull()),
+            'fail' => $registry->fail($id, $payload->detailOrNull()),
             default => null, // unreachable: validate() gates the action set
         };
 
         return $resource
             ->setContent((string) json_encode(
-                ['ok' => $process !== null, 'process' => $process !== null ? $this->registry->toArray($process) : null],
+                ['ok' => $process !== null, 'process' => $process !== null ? $registry->toArray($process) : null],
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ))
             ->setHeader('Content-Type', 'application/json');
