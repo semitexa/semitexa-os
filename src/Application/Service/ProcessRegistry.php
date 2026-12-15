@@ -220,28 +220,53 @@ final class ProcessRegistry
     }
 
     /**
-     * The registry view for the Processes panel, newest first, bounded:
-     * running (freshly stall-demoted where the heartbeat went silent) plus
-     * recently finished rows. The lazy demotion writes the row so every
+     * The registry view for the Processes panel, bounded: what is live
+     * (running, or freshly stall-demoted where the heartbeat went silent),
+     * newest first, then the newest finished rows in the room left. Finished
+     * rows never push a live one out. The lazy demotion writes the row so every
      * consumer — and the producer itself — sees the same verdict.
      *
      * @return list<Process>
      */
     public function all(): array
     {
-        $query = $this->scoped()->query();
         $viewer = AuthContextStore::getUser();
+        $ownOnly = null;
         if ($viewer instanceof UserPrincipal && !$viewer->user->getRole()->canManageUsers()) {
             // An editor or a member: their own processes, never the site's or a colleague's.
-            $query->where(ProcessResource::column('started_by'), Operator::Equals, $viewer->user->getId());
+            $ownOnly = $viewer->user->getId();
         } elseif (!$viewer instanceof UserPrincipal && !$viewer instanceof OsDesktopPrincipal) {
             return []; // fails closed: nobody the console knows is asking
         }
-        /** @var list<Process> $rows */
-        $rows = $query
-            ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
-            ->limit(self::MAX_LISTED)
-            ->fetchAllAs(Process::class, $this->mapperRegistry());
+        // The newest rows whose status is (Equals) or is none of (NotEquals) those given.
+        $newest = function (int $limit, Operator $operator, ProcessStatus ...$statuses) use ($ownOnly): array {
+            $query = $this->scoped()->query();
+            if ($ownOnly !== null) {
+                $query->where(ProcessResource::column('started_by'), Operator::Equals, $ownOnly);
+            }
+            foreach ($statuses as $status) {
+                $query->where(ProcessResource::column('status'), $operator, $status->value);
+            }
+
+            /** @var list<Process> */
+            return $query
+                ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
+                ->limit($limit)
+                ->fetchAllAs(Process::class, $this->mapperRegistry());
+        };
+        // What still runs is listed first, so finished rows, which pile up
+        // (every account's retained ones), never push a live one out.
+        $live = $newest(self::MAX_LISTED, Operator::NotEquals, ProcessStatus::Done, ProcessStatus::Failed);
+        $room = self::MAX_LISTED - count($live);
+        $finished = [];
+        if ($room > 0) {
+            foreach ([ProcessStatus::Done, ProcessStatus::Failed] as $status) {
+                $finished = [...$finished, ...$newest($room, Operator::Equals, $status)];
+            }
+            usort($finished, static fn (Process $a, Process $b): int => ($b->getUpdatedAt()?->getTimestamp() ?? 0) <=> ($a->getUpdatedAt()?->getTimestamp() ?? 0));
+            $finished = array_slice($finished, 0, $room);
+        }
+        $rows = [...$live, ...$finished];
 
         $deadline = (new \DateTimeImmutable())->getTimestamp() - self::STALL_TTL_SECONDS;
         foreach ($rows as $i => $p) {
