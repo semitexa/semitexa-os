@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
+use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * OS personalisation preferences — the assistant's name (defaults to Solomiia,
@@ -55,6 +58,13 @@ final class OsPreferences
      * chip opens it directly — until the user asks to change it.
      */
     private const KEY_CHILL_APPS = 'chill_apps';
+
+    /**
+     * What each person sets for themselves (tk-os-console-private-per-user):
+     * how they are called, their theme, language, time zone and leisure apps.
+     * The assistant's name stays the site's.
+     */
+    private const PERSONAL = [self::KEY_USER_NAME, self::KEY_THEME_MODE, self::KEY_TIMEZONE, self::KEY_LOCALE, self::KEY_CHILL_APPS];
     private const CHILL_ACTIVITIES = ['music', 'video', 'game'];
 
     #[InjectAsReadonly]
@@ -128,7 +138,7 @@ final class OsPreferences
         } else {
             $apps[$activity] = mb_substr($skill, 0, 80);
         }
-        $this->settings()->set(self::MODULE, self::KEY_CHILL_APPS, (string) json_encode($apps, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $this->write(self::KEY_CHILL_APPS, (string) json_encode($apps, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**
@@ -208,7 +218,7 @@ final class OsPreferences
                 'Locale must be one of: ' . implode(', ', $this->supportedLocales()) . ' (or empty to follow the request).',
             );
         }
-        $this->settings()->set(self::MODULE, self::KEY_LOCALE, $locale);
+        $this->write(self::KEY_LOCALE, $locale);
 
         return $this->all();
     }
@@ -244,7 +254,7 @@ final class OsPreferences
         if (!in_array($mode, self::THEME_MODES, true)) {
             throw new \InvalidArgumentException('Theme mode must be one of: ' . implode(', ', self::THEME_MODES) . '.');
         }
-        $this->settings()->set(self::MODULE, self::KEY_THEME_MODE, $mode);
+        $this->write(self::KEY_THEME_MODE, $mode);
 
         return $this->all();
     }
@@ -316,7 +326,7 @@ final class OsPreferences
         } catch (\Exception) {
             throw new \InvalidArgumentException('Unknown timezone identifier: ' . $timezone);
         }
-        $this->settings()->set(self::MODULE, self::KEY_TIMEZONE, $zone->getName());
+        $this->write(self::KEY_TIMEZONE, $zone->getName());
 
         return $this->all();
     }
@@ -357,14 +367,59 @@ final class OsPreferences
             throw new \InvalidArgumentException('A name of 1–' . self::MAX_NAME_LEN . ' characters is required.');
         }
 
-        $this->settings()->set(self::MODULE, $key, $clean);
+        $this->write($key, $clean);
     }
 
+    /**
+     * A personal preference is read from the signed-in person's own settings.
+     * The site's value, what everyone shared before preferences were per
+     * person, stays the owner's and the admins' default only: anyone else
+     * starts from the defaults, and does not see what was set before them.
+     */
     private function rawString(string $key): string
     {
+        $account = in_array($key, self::PERSONAL, true) ? self::account() : null;
+        if ($account !== null) {
+            $own = $this->settings()->getForUser(self::MODULE, $key, $account);
+            if (is_string($own) && $own !== '') {
+                return $own;
+            }
+            if (!self::managesTheSite()) {
+                return '';
+            }
+        }
         $value = $this->settings()->get(self::MODULE, $key);
 
         return is_string($value) ? $value : '';
+    }
+
+    /** A personal preference is written to the signed-in person's own settings; the site's stay as they were. */
+    private function write(string $key, string $value): void
+    {
+        $account = in_array($key, self::PERSONAL, true) ? self::account() : null;
+        if ($account === null) {
+            $this->settings()->set(self::MODULE, $key, $value);
+
+            return;
+        }
+        $this->settings()->setForUser(self::MODULE, $key, $value, $account);
+    }
+
+    /** The owner or an admin of the site; who set the site's preferences before they were per person. */
+    private static function managesTheSite(): bool
+    {
+        $principal = AuthContextStore::getUser();
+
+        return !$principal instanceof UserPrincipal || $principal->user->getRole()->canManageUsers();
+    }
+
+    /** The id of the person signed in on this request, or null for nobody. */
+    private static function account(): ?string
+    {
+        $principal = AuthContextStore::getUser();
+        $id = $principal instanceof AuthenticatableInterface ? $principal->getId() : '';
+
+        return $id !== '' ? $id : null;
     }
 
     /**

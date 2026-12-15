@@ -6,10 +6,10 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
+use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * The registry of OPEN dialog windows (UI-skills) for the session — the data
@@ -22,10 +22,10 @@ use Semitexa\Platform\User\Auth\UserPrincipal;
  * (ties to the Awakening State Snapshot) AND stays coherent across Swoole
  * workers. Best-effort — never let dialog bookkeeping break the loop.
  *
- * The staff of a site share one set, as they share one console. A member (a
- * signed-in person who is not staff) keeps their own, as a personal setting:
- * the shared set would show them which windows the staff have open, and the
- * staff theirs.
+ * Each signed-in person keeps their own set, as a personal setting: one
+ * shared set showed everyone which windows the others had open, and let them
+ * close those (tk-os-console-private-per-user). With nobody signed in (a
+ * desktop install whose sign-in is off) the site's one set is used.
  *
  * @phpstan-type Dialog array{id:string,skill:string,title:string,icon:?string,entry:?string,state:string,parentId:?string,order:int,openedAt:string}
  */
@@ -129,10 +129,10 @@ final class OpenDialogStore
      */
     private function read(): array
     {
-        $member = self::memberId();
-        $raw = $member === null
+        $account = self::accountId();
+        $raw = $account === null
             ? $this->settings()->get(self::MODULE, self::KEY)
-            : $this->settings()->getForUser(self::MODULE, self::KEY, $member);
+            : $this->settings()->getForUser(self::MODULE, self::KEY, $account);
         if (!is_string($raw) || $raw === '') {
             return [];
         }
@@ -147,23 +147,20 @@ final class OpenDialogStore
     private function write(array $dialogs): void
     {
         $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $member = self::memberId();
-        if ($member === null) {
+        $account = self::accountId();
+        if ($account === null) {
             $this->settings()->set(self::MODULE, self::KEY, $value);
 
             return;
         }
-        $this->settings()->setForUser(self::MODULE, self::KEY, $value, $member);
+        $this->settings()->setForUser(self::MODULE, self::KEY, $value, $account);
     }
 
-    /** The account id of a member signed in on this request; null for staff, and for nobody. */
-    private static function memberId(): ?string
+    /** The id of the person signed in on this request; null for nobody. */
+    private static function accountId(): ?string
     {
         $principal = AuthContextStore::getUser();
-        if (!$principal instanceof UserPrincipal || $principal->user->getRole()->isStaff()) {
-            return null;
-        }
-        $id = $principal->user->getId();
+        $id = $principal instanceof AuthenticatableInterface ? $principal->getId() : '';
 
         return $id === '' ? null : $id;
     }

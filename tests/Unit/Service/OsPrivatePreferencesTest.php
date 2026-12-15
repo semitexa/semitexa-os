@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Service;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * Each person's preferences are their own (tk-os-console-private-per-user):
+ * how they are called, theme, language, time zone, leisure apps. The site's
+ * value, what everyone shared before, is the default; the assistant's name
+ * stays the site's.
+ */
+final class OsPrivatePreferencesTest extends TestCase
+{
+    private ?AuthenticatableInterface $userBefore = null;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+    }
+
+    protected function tearDown(): void
+    {
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+    }
+
+    #[Test]
+    public function what_one_person_sets_the_other_does_not_see(): void
+    {
+        $prefs = self::prefs($settings = self::settings());
+
+        $this->signIn('anna');
+        $prefs->setUserName('Anna');
+        $prefs->setThemeMode('dark');
+        $prefs->setChillApp('music', 'Radio');
+        $prefs->setTimezone('Europe/Rome');
+
+        $this->signIn('bohdan');
+        $mine = $prefs->all();
+        self::assertSame('', $mine['user_name']);
+        self::assertSame('auto', $mine['theme_mode']);
+        self::assertSame([], $mine['chill_apps']);
+        self::assertSame('Europe/Kyiv', $mine['timezone']);
+
+        $this->signIn('anna');
+        $hers = $prefs->all();
+        self::assertSame('Anna', $hers['user_name']);
+        self::assertSame('dark', $hers['theme_mode']);
+        self::assertSame(['music' => 'Radio'], $hers['chill_apps']);
+        self::assertSame('Europe/Rome', $hers['timezone']);
+
+        self::assertNull($settings->get('os', 'theme_mode'), 'the site value is untouched');
+    }
+
+    /** What the site shared before stays the owner's and the admins' default; an editor or a member does not see it. */
+    #[Test]
+    public function the_shared_values_set_before_stay_with_the_owner_and_admins(): void
+    {
+        $settings = self::settings();
+        $settings->set('os', 'theme_mode', 'light');
+        $settings->set('os', 'user_name', 'Operator');
+        $prefs = self::prefs($settings);
+
+        $this->signIn('olena', UserRole::Admin);
+        self::assertSame('light', $prefs->themeMode());
+        self::assertSame('Operator', $prefs->userName());
+        $prefs->setThemeMode('dark');
+        self::assertSame('dark', $prefs->themeMode());
+        $this->signIn('oksana', UserRole::Owner);
+        self::assertSame('light', $prefs->themeMode(), 'still the site value for the owner');
+
+        foreach ([UserRole::Editor, UserRole::Member] as $role) {
+            $this->signIn('anna', $role);
+            self::assertSame('', $prefs->userName(), $role->value . ' is not greeted by the operator\'s name');
+            self::assertSame('auto', $prefs->themeMode());
+        }
+    }
+
+    #[Test]
+    public function the_assistant_s_name_stays_the_site_s(): void
+    {
+        $prefs = self::prefs(self::settings());
+        $this->signIn('anna');
+        $prefs->setAssistantName('Mira');
+
+        $this->signIn('bohdan');
+        self::assertSame('Mira', $prefs->assistantName());
+    }
+
+    #[Test]
+    public function with_nobody_signed_in_the_site_s_value_is_read_and_written(): void
+    {
+        $settings = self::settings();
+        $prefs = self::prefs($settings);
+        AuthContextStore::clear();
+        $prefs->setThemeMode('dark');
+
+        self::assertSame('dark', $settings->get('os', 'theme_mode'));
+        self::assertSame('dark', $prefs->themeMode());
+    }
+
+    private function signIn(string $id, UserRole $role = UserRole::Editor): void
+    {
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
+    }
+
+    private static function prefs(SettingsStoreInterface $settings): OsPreferences
+    {
+        $prefs = new OsPreferences();
+        (new \ReflectionProperty($prefs, 'settings'))->setValue($prefs, $settings);
+
+        return $prefs;
+    }
+
+    private static function settings(): SettingsStoreInterface
+    {
+        return new class implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $data = [];
+
+            public function get(string $moduleKey, string $key): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}"] ?? null;
+            }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null;
+            }
+
+            public function set(string $moduleKey, string $key, mixed $value): void
+            {
+                $this->data["{$moduleKey}/{$key}"] = $value;
+            }
+
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
+            {
+                $this->data["{$moduleKey}/{$key}@{$userId}"] = $value;
+            }
+
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
+            {
+                return false;
+            }
+
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array
+            {
+                return [];
+            }
+
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array
+            {
+                return [];
+            }
+
+            public function remove(string $moduleKey, string $key): void
+            {
+            }
+
+            public function removeForUser(string $moduleKey, string $key, string $userId): void
+            {
+            }
+
+            public function has(string $moduleKey, string $key): bool
+            {
+                return false;
+            }
+
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool
+            {
+                return false;
+            }
+        };
+    }
+}
