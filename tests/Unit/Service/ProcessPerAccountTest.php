@@ -183,9 +183,50 @@ final class ProcessPerAccountTest extends TestCase
         self::assertNotNull($read);
         $bohdan->complete('report');
 
-        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId());
+        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
 
         self::assertSame('done', $bohdan->find('report')?->getStatus());
+    }
+
+    /**
+     * The cap read a process, then its producer began it again before the
+     * cap's write: that is a new run, and it keeps running
+     * (bug-os-process-cap-fails-a-restarted-run, CodeRabbit os#46).
+     */
+    #[Test]
+    public function a_process_begun_again_after_the_cap_read_it_keeps_running(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('bohdan', UserRole::Member);
+        $bohdan = $registry->ofTheReporter();
+        $bohdan->begin('report', 'app', 'Report');
+        $this->orm->getAdapter()->execute("UPDATE os_process SET started_at = '2026-01-01 00:00:00', updated_at = '2026-01-01 00:00:00'");
+        $read = $bohdan->find('report');
+        self::assertNotNull($read);
+        $bohdan->begin('report', 'app', 'Report, again');
+
+        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
+
+        $after = $bohdan->find('report');
+        self::assertNotNull($after);
+        self::assertSame('running', $after->getStatus());
+        self::assertSame('Report, again', $after->getTitle());
+    }
+
+    /** The run the cap read, still live and never restarted, is the one it fails. */
+    #[Test]
+    public function the_run_the_cap_read_is_failed(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('bohdan', UserRole::Member);
+        $bohdan = $registry->ofTheReporter();
+        $bohdan->begin('report', 'app', 'Report');
+        $read = $bohdan->find('report');
+        self::assertNotNull($read);
+
+        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
+
+        self::assertSame('failed', $bohdan->find('report')?->getStatus());
     }
 
     /**
