@@ -216,6 +216,7 @@ final class OsSurfaceGateCoverageTest extends TestCase
                 self::assertFalse($this->servesRoutesFrom(self::packageNamespace($class)), $class . ' is gone from an installed package: remove it from UNDECLARED_IN_SIBLINGS');
                 continue;
             }
+            self::assertTrue($this->servesRoute($class), $class . ' serves no route now: remove it from UNDECLARED_IN_SIBLINGS');
             self::assertFalse(self::declaresAudience($class), $class . ' declares itself now: remove it from UNDECLARED_IN_SIBLINGS');
         }
     }
@@ -226,6 +227,18 @@ final class OsSurfaceGateCoverageTest extends TestCase
         $parts = explode('\\', $class);
 
         return $parts[0] . '\\' . ($parts[1] ?? '') . '\\';
+    }
+
+    /** Whether discovery found a route this class serves. */
+    private function servesRoute(string $class): bool
+    {
+        foreach ($this->routes as $route) {
+            if (($route['class'] ?? null) === $class) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether discovery found any route served by a class of this namespace: the package is installed. */
