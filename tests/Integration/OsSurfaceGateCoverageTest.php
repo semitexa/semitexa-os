@@ -12,6 +12,10 @@ use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\BootSeverity;
 use Semitexa\Core\Discovery\BootWarning;
+use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 
 /**
@@ -154,6 +158,71 @@ final class OsSurfaceGateCoverageTest extends TestCase
             . "PUBLIC_BY_DESIGN with the reason it is open:\n  - "
             . implode("\n  - ", $ungated),
         );
+    }
+
+    /**
+     * Console surfaces of the sibling app packages that do not yet say who
+     * they are for. They are closed to members all the same (a surface with
+     * no member marker is); each line goes when its package declares staff
+     * or member. A route NOT listed here that declares nothing fails.
+     *
+     * @var array<class-string, string>
+     */
+    private const UNDECLARED_IN_SIBLINGS = [
+        'Semitexa\\Files\\Application\\Payload\\Request\\FilesAppPayload' => 'the file manager is staff-only; semitexa/files declares it',
+        'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppsListPayload' => 'adding and opening web apps is staff-only; semitexa/webapps declares it',
+        'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppOpenPayload' => 'as above',
+        'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppRemovePayload' => 'as above',
+        'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppLaunchPayload' => 'as above',
+    ];
+
+    /**
+     * Members are strangers, so every console surface says who it is for:
+     * a route added without a word would otherwise be a decision nobody made.
+     */
+    #[Test]
+    public function every_console_surface_declares_staff_or_member(): void
+    {
+        $undeclared = [];
+        foreach ($this->routes as $route) {
+            $class = is_string($route['class'] ?? null) ? $route['class'] : '';
+            if ($class === '' || !class_exists($class) || !is_subclass_of($class, OsSurfacePayloadInterface::class)) {
+                continue;
+            }
+            if (array_key_exists($class, self::UNDECLARED_IN_SIBLINGS) || self::declaresAudience($class)) {
+                continue;
+            }
+            $undeclared[] = (is_string($route['path'] ?? null) ? $route['path'] : '') . '  [' . $class . ']';
+        }
+        $undeclared = array_values(array_unique($undeclared));
+        sort($undeclared);
+        self::assertSame(
+            [],
+            $undeclared,
+            "These console surfaces say neither staff nor member. Implement " . OsStaffSurfaceInterface::class
+            . " (or the content or operator marker) for staff, or " . OsMemberSurfaceInterface::class
+            . " if a member may open it:\n  - " . implode("\n  - ", $undeclared),
+        );
+    }
+
+    /** A line in the list above whose package has since declared it is stale. */
+    #[Test]
+    public function the_undeclared_list_names_only_undeclared_surfaces(): void
+    {
+        foreach (array_keys(self::UNDECLARED_IN_SIBLINGS) as $class) {
+            self::assertFalse(class_exists($class) && self::declaresAudience($class), $class . ' declares itself now: remove it from UNDECLARED_IN_SIBLINGS');
+        }
+    }
+
+    /** Whether a surface says it is for staff (staff, content, operator) or for members. */
+    private static function declaresAudience(string $class): bool
+    {
+        $implements = class_implements($class);
+
+        return $implements !== false && array_intersect(
+            [OsStaffSurfaceInterface::class, OsContentSurfaceInterface::class, OsOperatorSurfaceInterface::class, OsMemberSurfaceInterface::class],
+            $implements,
+        ) !== [];
     }
 
     /**

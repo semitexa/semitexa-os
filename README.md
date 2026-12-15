@@ -21,6 +21,7 @@ Who opens what, once sign-in is on:
 - An owner opens everything, on every site.
 - A site's admin opens the console on that site only, except the install's own apps: Terminal, Updates and Queues (and their skills) are an owner's. Prompts stay open to them: prompt overrides are kept per site.
 - A site's editor opens the chat, Notes, Calendar, Settings and the CMS on that site, and does not add or open web apps. Each person's launcher, chat suggestions and leisure chips list only the windows they can open.
+- A site's member (`user:add --role=member`, a signed-in person who is not on the site's staff) opens Settings, to change their own password, and nothing else yet. A window opens for a member only when its payload implements `OsMemberSurfaceInterface`; one that says nothing stays closed to them, and Terminal, Updates, Queues and Prompts never open for them. Every console surface declares who it is for (`OsStaffSurfaceInterface`, the content or operator marker, or the member one), and a test refuses one that declares neither.
 - A site's console is one shared workspace: its chat history and memory are common to everyone admitted to it.
 - A user of another site is shown the sign-in form.
 - Every account changes its own password in Settings. One whose password an operator set (`user:password --must-change`) opens nothing else until it does.

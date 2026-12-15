@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\RateLimit\RateLimitKey;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 
 /**
  * Change your own password.
@@ -34,7 +35,7 @@ use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
     consumes: ['application/json'],
     produces: ['application/json'],
 )]
-final class PasswordChangePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
+final class PasswordChangePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface, OsMemberSurfaceInterface
 {
     private string $currentPassword = '';
     private string $newPassword = '';
