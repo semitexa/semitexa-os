@@ -92,14 +92,30 @@ final class OsConsoleAccess
     }
 
     /**
+     * Whether the person of the running request is the site's staff. Sign-in
+     * off is the operator at their own machine. With sign-in required, a
+     * request whose user was not read (the shell is a public route, and an
+     * auth handler that throws leaves a guest) is not staff: it reads as a
+     * member, never as staff (Fable, app-audience).
+     */
+    public function isStaff(): bool
+    {
+        if (!isset($this->policy) || !$this->policy->isRequired()) {
+            return true;
+        }
+        $principal = AuthContextStore::getUser();
+
+        return $principal instanceof UserPrincipal && $principal->user->getRole()->isStaff();
+    }
+
+    /**
      * A member (signed in, not the site's staff) is offered only what says it
      * is for members too ({@see ToolAudience}). A skill with no class to ask,
      * a command, says nothing, and nothing said is staff.
      */
     private function refusesAudience(SkillEntry $skill): bool
     {
-        $principal = AuthContextStore::getUser();
-        if (!$principal instanceof UserPrincipal || $principal->user->getRole()->isStaff()) {
+        if ($this->isStaff()) {
             return false;
         }
 

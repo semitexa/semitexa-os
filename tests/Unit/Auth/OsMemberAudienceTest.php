@@ -17,6 +17,12 @@ use Semitexa\Assistant\Domain\Model\SkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Os\Application\Handler\PayloadHandler\OpenDialogHandler;
+use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
+use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Core\Pipeline\Exception\AccessDeniedException;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Tool\AsTool;
@@ -48,9 +54,9 @@ final class OsMemberAudienceTest extends TestCase
 {
     use BuildsContainerManagedObjects;
 
-    private mixed $userBefore = null;
+    private ?\Semitexa\Core\Auth\AuthenticatableInterface $userBefore = null;
 
-    private mixed $resultBefore = null;
+    private ?AuthResult $resultBefore = null;
 
     protected function setUp(): void
     {
@@ -111,6 +117,110 @@ final class OsMemberAudienceTest extends TestCase
 
         $this->signIn(UserRole::Editor);
         self::assertTrue($this->access()->offers(self::entry($manifest, 'Notes')), 'an editor keeps Notes');
+    }
+
+    /**
+     * Fable, app-audience: the shell is a public route, so a request whose
+     * user was not read (an auth handler that threw) still had the member's
+     * scope from the session, and every staff skill was listed to it.
+     */
+    #[Test]
+    public function a_request_whose_user_was_not_read_is_offered_what_a_member_is(): void
+    {
+        $manifest = $this->siteManifest();
+        AuthContextStore::clear();
+        self::assertSame(['Settings', 'audience-member-tool'], self::sorted(self::names($this->access()->narrow($manifest))));
+        self::assertFalse($this->access()->isStaff());
+    }
+
+    /**
+     * Fable, app-audience: a member was told 403 for a staff app and 422 for
+     * one that does not exist, which named the staff's apps; and a ref gave
+     * their Settings window the title of a staff page of the graph.
+     */
+    #[Test]
+    public function the_dialog_opener_tells_a_member_nothing_of_the_staff_s_apps_or_pages(): void
+    {
+        $member = new PlatformUser(id: 'm1', email: 'm1@example.test', passwordHash: 'x', tenantId: 'museum', role: UserRole::Member);
+        AuthContextStore::setUser(new UserPrincipal($member));
+        $handler = $this->dialogOpener($member);
+
+        $answers = [];
+        foreach (['Notes', 'No Such App'] as $skill) {
+            $payload = new OpenDialogPayload();
+            $payload->setSkill($skill);
+            $response = $handler->handle($payload, new ResourceResponse());
+            $answers[] = [$response->getStatusCode(), str_replace($skill, '?', (string) $response->getContent())];
+        }
+        self::assertSame(422, $answers[0][0]);
+        self::assertSame($answers[1], $answers[0], 'a staff app is answered as one that does not exist');
+
+        $payload = new OpenDialogPayload();
+        $payload->setSkill('Settings');
+        $payload->setRef('regmus:page:12');
+        $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($opened);
+        $dialog = $opened['dialog'] ?? null;
+        self::assertIsArray($dialog);
+        self::assertSame('Settings', $dialog['title'] ?? null);
+        self::assertSame('/os/app/settings', $dialog['entry'] ?? null, 'the entry carries no ref');
+    }
+
+    private function dialogOpener(PlatformUser $user): OpenDialogHandler
+    {
+        $users = new class ($user) implements PlatformUserRepositoryInterface {
+            public function __construct(private PlatformUser $user) {}
+            public function update(PlatformUser $user): void {}
+            public function save(PlatformUser $user): void {}
+            public function findById(string $id): ?PlatformUser { return $this->user->getId() === $id ? $this->user : null; }
+            public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return $this->user->getEmail() === $email ? $this->user : null; }
+            public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return [$this->user]; }
+            public function delete(string $id): void {}
+        };
+        $segment = new OsAdminSessionSegment();
+        $segment->signIn($user->getId());
+        $session = new class ($segment) implements SessionInterface {
+            public function __construct(private OsAdminSessionSegment $segment) {}
+            /**
+             * @template T of object
+             * @param class-string<T> $payloadClass
+             * @return T
+             */
+            public function getPayload(string $payloadClass): object
+            {
+                $payload = $payloadClass === OsAdminSessionSegment::class ? $this->segment : new $payloadClass();
+                \assert($payload instanceof $payloadClass);
+
+                return $payload;
+            }
+            public function setPayload(object $payload): void {}
+            public function regenerate(): void {}
+            public function get(string $key, mixed $default = null): mixed { return $default; }
+            public function set(string $key, mixed $value): void {}
+            public function has(string $key): bool { return false; }
+            public function remove(string $key): void {}
+            public function clear(): void {}
+            public function getId(): string { return 'sess'; }
+            public function flash(string $key, mixed $value): void {}
+            public function getFlash(string $key, mixed $default = null): mixed { return $default; }
+            public function save(): void {}
+        };
+
+        $handler = new OpenDialogHandler();
+        foreach ([
+            'session' => $session,
+            'skillScope' => $this->createWithDependencies(OsSkillScope::class, [
+                'policy' => $this->policy(),
+                'admins' => $this->createWithDependencies(OsAdminSession::class, ['users' => $users]),
+            ]),
+            'skills' => new TenantSkillScope(),
+            'access' => $this->access(),
+            'dialogs' => $this->createWithDependencies(OpenDialogStore::class, ['settings' => self::settings()]),
+        ] as $property => $value) {
+            (new \ReflectionProperty($handler, $property))->setValue($handler, $value);
+        }
+
+        return $handler;
     }
 
     /** POST /os/skill names a skill itself; the runner asks the narrowed manifest, so a staff skill does not run. */
@@ -317,11 +427,13 @@ final class OsMemberAudienceTest extends TestCase
                 return false;
             }
 
+            /** @return array<string, mixed> */
             public function getAll(string $moduleKey): array
             {
                 return [];
             }
 
+            /** @return array<string, mixed> */
             public function getAllForUser(string $moduleKey, string $userId): array
             {
                 return [];
