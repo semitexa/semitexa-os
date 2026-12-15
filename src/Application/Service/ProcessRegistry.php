@@ -317,13 +317,31 @@ final class ProcessRegistry
             ->fetchAllAs(Process::class, $this->mapperRegistry());
         $others = array_values(array_filter($live, static fn (Process $p): bool => $p->getId() !== $justBegun));
         foreach (array_slice($others, self::MAX_LIVE_PER_ACCOUNT - 1) as $old) {
-            $this->save($this->copy($old, [
-                'status' => ProcessStatus::Failed->value,
-                'detail' => 'Too many processes at once',
-                'updated_at' => new \DateTimeImmutable(),
-                'completed_at' => new \DateTimeImmutable(),
-            ]));
+            $this->failIfStillLive($old->getId());
         }
+    }
+
+    /**
+     * Fails a process the cap pushed out, only while it is still live: one
+     * that completed after the cap read it keeps its own end (CodeRabbit,
+     * os#46). One statement, so nothing lands between the check and the write.
+     */
+    private function failIfStillLive(string $storageKey): void
+    {
+        $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+        $this->orm()->getQueryAdapter()->execute(
+            'UPDATE `os_process` SET status = :failed, detail = :detail, updated_at = :now, completed_at = :now
+              WHERE tenant_id = :tenant_id AND id = :id AND status IN (:running, :stalled)',
+            [
+                'failed' => ProcessStatus::Failed->value,
+                'detail' => 'Too many processes at once',
+                'now' => $now,
+                'tenant_id' => $this->currentTenantId(),
+                'id' => $storageKey,
+                'running' => ProcessStatus::Running->value,
+                'stalled' => ProcessStatus::Stalled->value,
+            ],
+        );
     }
 
     /**
@@ -377,16 +395,6 @@ final class ProcessRegistry
         return $progress === null ? null : max(0, min(99, $progress));
     }
 
-    private function id(string $id): string
-    {
-        $id = trim($id);
-        if ($id === '') {
-            throw new \InvalidArgumentException('Process id must not be empty.');
-        }
-
-        return mb_substr($id, 0, 128);
-    }
-
     /**
      * The tenant-prefixed PK actually stored. The bare PK is table-global while
      * every read is tenant-filtered, so two tenants reusing one deterministic
@@ -399,7 +407,12 @@ final class ProcessRegistry
      */
     private function storageKey(string $id): string
     {
-        return $this->currentTenantId() . '|' . ($this->reporter ?? '-') . '|' . $this->id($id);
+        $id = trim($id);
+        if ($id === '') {
+            throw new \InvalidArgumentException('Process id must not be empty.');
+        }
+
+        return $this->currentTenantId() . '|' . ($this->reporter ?? '-') . '|' . mb_substr($id, 0, 128);
     }
 
     /**

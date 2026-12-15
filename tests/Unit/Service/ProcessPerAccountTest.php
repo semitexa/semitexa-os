@@ -169,6 +169,26 @@ final class ProcessPerAccountTest extends TestCase
     }
 
     /**
+     * The cap read a process as live, then it completed before the cap failed
+     * it: it stays done (CodeRabbit, os#46).
+     */
+    #[Test]
+    public function a_process_that_completed_after_the_cap_read_it_stays_done(): void
+    {
+        $registry = $this->registry();
+        $this->signIn('bohdan', UserRole::Member);
+        $bohdan = $registry->ofTheReporter();
+        $bohdan->begin('report', 'app', 'Report');
+        $read = $bohdan->find('report');
+        self::assertNotNull($read);
+        $bohdan->complete('report');
+
+        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId());
+
+        self::assertSame('done', $bohdan->find('report')?->getStatus());
+    }
+
+    /**
      * A row written before the account joined the key, under a producer id
      * shaped like '<account>|export', sits where that account's 'export'
      * would. It stays the site's (CodeRabbit, os#46).
