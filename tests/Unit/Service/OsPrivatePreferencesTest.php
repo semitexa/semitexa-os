@@ -7,6 +7,8 @@ namespace Semitexa\Os\Tests\Unit\Service;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsPreferences;
@@ -27,9 +29,18 @@ final class OsPrivatePreferencesTest extends TestCase
 {
     private ?AuthenticatableInterface $userBefore = null;
 
+    private ?AuthResult $resultBefore = null;
+
+    /** @var string[] */
+    private array $localesBefore = [];
+
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+        $this->localesBefore = LocaleContextStore::getSupportedLocales();
+        // The language tests must not hang on the install's LOCALE_SUPPORTED.
+        LocaleContextStore::setSupportedLocales(['en', 'uk']);
     }
 
     protected function tearDown(): void
@@ -38,6 +49,10 @@ final class OsPrivatePreferencesTest extends TestCase
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
         }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+        LocaleContextStore::setSupportedLocales($this->localesBefore);
     }
 
     #[Test]
@@ -165,11 +180,11 @@ final class OsPrivatePreferencesTest extends TestCase
 
         $this->signIn('bohdan');
         self::assertSame('', $skin->label());
-        self::assertNotContains('uk', $layouts->enabledCodes());
+        self::assertSame(['en'], $layouts->enabledCodes(), 'only the fallback, none of anna\'s');
 
         $this->signIn('anna');
         self::assertSame('Rose', $skin->label());
-        self::assertContains('uk', $layouts->enabledCodes());
+        self::assertSame(['en', 'uk'], $layouts->enabledCodes());
     }
 
     private function signIn(string $id, UserRole $role = UserRole::Editor): void
