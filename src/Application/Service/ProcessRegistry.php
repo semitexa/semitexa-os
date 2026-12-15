@@ -14,6 +14,10 @@ use Semitexa\Orm\Exception\DeadlockException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Repository\DomainRepository;
+use Semitexa\Orm\Query\Operator;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Os\Auth\OsDesktopPrincipal;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Os\Application\Db\MySQL\Model\ProcessResource;
 use Semitexa\Os\Domain\Model\Process;
 use Semitexa\Os\Domain\Enum\ProcessStatus;
@@ -34,6 +38,13 @@ use Semitexa\Os\Domain\Enum\ProcessStatus;
  *    to 'stalled' lazily on read (no extra timer), so a dead producer's bar
  *    stops pretending within one poll.
  *
+ * Whose: a process a person's app reports over the wire belongs to them
+ * (started_by, via ofTheReporter()); one a PHP producer begins is the site's.
+ * A person sees and reports on their own processes; the site's managers (owner,
+ * admin, the desktop) see every one of the tenant's, and the site's own
+ * (started by no account) only they see. Each account's ids are its own
+ * namespace, so nobody can report on, or learn of, another's process by id.
+ *
  * Persistence mirrors TaskStore (UUID-free manual ids, OrmManager, tenant-
  * scoped repository, readonly resource rebuilt via copy()).
  */
@@ -50,6 +61,30 @@ final class ProcessRegistry
 
     /** Terminal rows older than this are purged opportunistically on report. */
     private const RETENTION_SECONDS = 86400;
+
+    /** Live (running or stalled) processes one account may hold; past it the oldest is failed. */
+    public const MAX_LIVE_PER_ACCOUNT = 20;
+
+    /**
+     * The account this registry reports for, or null for the site's own. Set
+     * only by {@see ofTheReporter()}: a PHP producer calling the registry is
+     * the site's (the task ticker and the request that touched a task write one
+     * "Today's plan"), and only a wire report belongs to the person sending it.
+     */
+    private ?string $reporter = null;
+
+    /**
+     * A copy that begins and reports processes as the signed-in account: what
+     * the report endpoint uses, so an app a person runs reports on their own
+     * processes, in their own id namespace.
+     */
+    public function ofTheReporter(): self
+    {
+        $bound = clone $this;
+        $bound->reporter = OsPersonalSetting::account();
+
+        return $bound;
+    }
 
     #[InjectAsReadonly]
     protected OrmManager $orm;
@@ -74,12 +109,17 @@ final class ProcessRegistry
         ?string $detail = null,
     ): Process {
         $now = new \DateTimeImmutable();
-        $existing = $this->find($id);
+        $existing = $this->keyed($id);
+        if ($existing !== null && !$this->owns($existing)) {
+            // Only a row written before the account joined the key can sit
+            // under another's key; it stays theirs (CodeRabbit, os#46).
+            throw new \DomainException('This process id is taken.');
+        }
         if ($existing !== null) {
             // Re-begin: same producer restarting its unit of work — reset the
             // row instead of failing (idempotent upsert, no read-first needed
             // by callers).
-            return $this->save($this->copy($existing, [
+            $restarted = $this->save($this->copy($existing, [
                 'source' => $this->slug($source),
                 'origin' => $this->origin($origin),
                 'title' => $this->title($title),
@@ -90,11 +130,15 @@ final class ProcessRegistry
                 'updated_at' => $now,
                 'completed_at' => null,
             ]));
+            $this->keepLiveWithinTheCap($restarted->getId());
+
+            return $restarted;
         }
 
         $process = new Process(
             id: $this->storageKey($id),
             tenantId: $this->currentTenantId(),
+            startedBy: $this->reporter,
             source: $this->slug($source),
             origin: $this->origin($origin),
             title: $this->title($title),
@@ -106,6 +150,7 @@ final class ProcessRegistry
         );
         $this->scoped()->insert($process);
         $this->purgeExpired();
+        $this->keepLiveWithinTheCap($process->getId());
 
         return $process;
     }
@@ -154,9 +199,24 @@ final class ProcessRegistry
         return $this->finish($id, ProcessStatus::Failed, $detail, progress: null);
     }
 
+    /** The reporter's own process under $id; another's, or the site's to a person, is missing. */
     public function find(string $id): ?Process
     {
-        return $this->scoped()->findById($this->storageKey($id));
+        $p = $this->keyed($id);
+
+        return $p !== null && $this->owns($p) ? $p : null;
+    }
+
+    private function keyed(string $id): ?Process
+    {
+        $p = $this->scoped()->findById($this->storageKey($id));
+
+        return $p instanceof Process ? $p : null;
+    }
+
+    private function owns(Process $p): bool
+    {
+        return $p->getStartedBy() === $this->reporter;
     }
 
     /**
@@ -169,8 +229,16 @@ final class ProcessRegistry
      */
     public function all(): array
     {
+        $query = $this->scoped()->query();
+        $viewer = AuthContextStore::getUser();
+        if ($viewer instanceof UserPrincipal && !$viewer->user->getRole()->canManageUsers()) {
+            // An editor or a member: their own processes, never the site's or a colleague's.
+            $query->where(ProcessResource::column('started_by'), Operator::Equals, $viewer->user->getId());
+        } elseif (!$viewer instanceof UserPrincipal && !$viewer instanceof OsDesktopPrincipal) {
+            return []; // fails closed: nobody the console knows is asking
+        }
         /** @var list<Process> $rows */
-        $rows = $this->scoped()->query()
+        $rows = $query
             ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
             ->limit(self::MAX_LISTED)
             ->fetchAllAs(Process::class, $this->mapperRegistry());
@@ -186,14 +254,15 @@ final class ProcessRegistry
     }
 
     /**
-     * @return array{id:string,source:string,origin:string,title:string,status:string,status_label:string,progress:?int,detail:?string,started_at:string,updated_at:string,completed_at:?string}
+     * @return array{id:string,started_by:?string,source:string,origin:string,title:string,status:string,status_label:string,progress:?int,detail:?string,started_at:string,updated_at:string,completed_at:?string}
      */
     public function toArray(Process $p): array
     {
         $now = new \DateTimeImmutable();
 
         return [
-            'id' => $this->producerId($p->getId()),
+            'id' => $this->producerId($p),
+            'started_by' => $p->getStartedBy(),
             'source' => $p->getSource(),
             'origin' => $p->getOrigin(),
             'title' => $p->getTitle(),
@@ -228,7 +297,58 @@ final class ProcessRegistry
     }
 
     /**
-     * Terminal rows past retention are deleted opportunistically when new work
+     * An account holds at most MAX_LIVE_PER_ACCOUNT live processes: past it
+     * the oldest is failed, so a member cannot fill the managers' panel (it
+     * lists the newest MAX_LISTED) or the table with abandoned bars (Fable,
+     * tk-os-editor-sees-own-processes). The site's own are not capped.
+     */
+    private function keepLiveWithinTheCap(string $justBegun): void
+    {
+        if ($this->reporter === null) {
+            return;
+        }
+        // The process just begun is never the one to give way, so begin()
+        // returns what storage holds (CodeRabbit, os#46).
+        /** @var list<Process> $live */
+        $live = $this->scoped()->query()
+            ->where(ProcessResource::column('started_by'), Operator::Equals, $this->reporter)
+            ->whereIn(ProcessResource::column('status'), [ProcessStatus::Running->value, ProcessStatus::Stalled->value])
+            ->orderBy(ProcessResource::column('updated_at'), Direction::Desc)
+            ->fetchAllAs(Process::class, $this->mapperRegistry());
+        $others = array_values(array_filter($live, static fn (Process $p): bool => $p->getId() !== $justBegun));
+        foreach (array_slice($others, self::MAX_LIVE_PER_ACCOUNT - 1) as $old) {
+            $this->failIfStillLive($old->getId());
+        }
+    }
+
+    /**
+     * Fails a process the cap pushed out, only while it is still live: one
+     * that completed after the cap read it keeps its own end (CodeRabbit,
+     * os#46). One statement, so nothing lands between the check and the write.
+     * Every placeholder is named once: only the recorded MySQL path expands a
+     * repeated one, and inside a transaction PDO refuses it (HY093).
+     */
+    private function failIfStillLive(string $storageKey): void
+    {
+        $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+        $this->orm()->getQueryAdapter()->execute(
+            'UPDATE `os_process` SET status = :failed, detail = :detail, updated_at = :updated_at, completed_at = :completed_at
+              WHERE tenant_id = :tenant_id AND id = :id AND status IN (:running, :stalled)',
+            [
+                'failed' => ProcessStatus::Failed->value,
+                'detail' => 'Too many processes at once',
+                'updated_at' => $now,
+                'completed_at' => $now,
+                'tenant_id' => $this->currentTenantId(),
+                'id' => $storageKey,
+                'running' => ProcessStatus::Running->value,
+                'stalled' => ProcessStatus::Stalled->value,
+            ],
+        );
+    }
+
+    /**
+     * Terminal and stalled rows past retention are deleted opportunistically when new work
      * begins — the registry is a live panel, not an audit log (traces are).
      * Best-effort: a failure here must never break a producer's report.
      */
@@ -241,12 +361,13 @@ final class ProcessRegistry
             $this->orm()->getQueryAdapter()->execute(
                 'DELETE FROM `os_process`
                   WHERE tenant_id = :tenant_id
-                    AND status IN (:done, :failed)
+                    AND status IN (:done, :failed, :stalled)
                     AND updated_at < :cutoff',
                 [
                     'tenant_id' => $this->currentTenantId(),
                     'done' => ProcessStatus::Done->value,
                     'failed' => ProcessStatus::Failed->value,
+                    'stalled' => ProcessStatus::Stalled->value,
                     'cutoff' => $cutoff,
                 ],
             );
@@ -277,35 +398,39 @@ final class ProcessRegistry
         return $progress === null ? null : max(0, min(99, $progress));
     }
 
-    private function id(string $id): string
+    /**
+     * The tenant-prefixed PK actually stored. The bare PK is table-global while
+     * every read is tenant-filtered, so two tenants reusing one deterministic
+     * producer id ("tasks:today:<date>") would collide on insert AND be
+     * invisible to each other's find() — prefixing keeps the producer contract
+     * ("my id, my namespace") true per tenant. The account that reports ('-'
+     * for the site's own) is the second part, so the contract also holds per
+     * person: a producer id reaches only the reporter's own process.
+     * 64 (tenant) + 1 + 64 (account) + 1 + 128 (id) fits the 260-char column.
+     */
+    private function storageKey(string $id): string
     {
         $id = trim($id);
         if ($id === '') {
             throw new \InvalidArgumentException('Process id must not be empty.');
         }
 
-        return mb_substr($id, 0, 128);
+        return $this->currentTenantId() . '|' . ($this->reporter ?? '-') . '|' . mb_substr($id, 0, 128);
     }
 
     /**
-     * The tenant-prefixed PK actually stored. The bare PK is table-global while
-     * every read is tenant-filtered, so two tenants reusing one deterministic
-     * producer id ("tasks:today:<date>") would collide on insert AND be
-     * invisible to each other's find() — prefixing keeps the producer contract
-     * ("my id, my namespace") true per tenant. 64 (tenant) + 1 + 128 (id) fits
-     * the 200-char column.
+     * The producer-facing id — the storage key with its prefixes stripped. A
+     * row written before the account joined the key (`<tenant>|<id>`, no
+     * owner) keeps its id as it was.
      */
-    private function storageKey(string $id): string
+    private function producerId(Process $p): string
     {
-        return $this->currentTenantId() . '|' . $this->id($id);
-    }
+        $parts = explode('|', $p->getId(), 3);
+        if (count($parts) === 3 && $parts[1] === ($p->getStartedBy() ?? '-')) {
+            return $parts[2];
+        }
 
-    /** The producer-facing id — the storage key with the tenant prefix stripped. */
-    private function producerId(string $storageId): string
-    {
-        $pos = strpos($storageId, '|');
-
-        return $pos === false ? $storageId : substr($storageId, $pos + 1);
+        return count($parts) >= 2 ? substr($p->getId(), strlen($parts[0]) + 1) : $p->getId();
     }
 
     private function slug(string $source): string

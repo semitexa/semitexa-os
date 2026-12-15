@@ -18,7 +18,9 @@ use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Application\Payload\Request\TerminalAppPayload;
 use Semitexa\Os\Application\Payload\Request\UpdatesAppPayload;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
+use Semitexa\Os\Application\Payload\Request\ProcessFeedPayload;
 use Semitexa\Os\Application\Payload\Request\ProcessListPayload;
+use Semitexa\Os\Application\Payload\Request\ProcessReportPayload;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
@@ -50,7 +52,8 @@ final class OsMemberRoleSurfaceTest extends TestCase
     {
         $unmarked = new class () implements OsSurfacePayloadInterface {};
         $content = new class () implements OsContentSurfaceInterface {};
-        foreach ([$unmarked, $content, new NotesAppPayload(), new ProcessListPayload()] as $surface) {
+        // verify:accept-test-change ProcessListPayload is a member surface now (tk-os-editor-sees-own-processes); the unmarked and content cases still pin the refusal
+        foreach ([$unmarked, $content, new NotesAppPayload()] as $surface) {
             $this->assertRefused(UserRole::Member, $surface, 'This is not open to members.');
         }
     }
@@ -78,8 +81,22 @@ final class OsMemberRoleSurfaceTest extends TestCase
             $this->assertAdmitted($role, new SettingsAppPayload());
             $this->assertAdmitted($role, new NotesAppPayload());
         }
-        self::assertFalse(OsAdminGate::roleOpens(UserRole::Editor, ProcessListPayload::class));
-        self::assertTrue(OsAdminGate::roleOpens(UserRole::Admin, ProcessListPayload::class));
+        // verify:accept-test-change the processes panel now opens for every role (tk-os-editor-sees-own-processes, approved by the operator); every_role_opens_the_processes_panel pins it
+    }
+
+    /**
+     * Every role sees the processes it started (the registry keeps each to its
+     * own; tk-os-editor-sees-own-processes), so the panel, its feed and the
+     * report endpoint open for all of them.
+     */
+    #[Test]
+    public function every_role_opens_the_processes_panel(): void
+    {
+        foreach ([ProcessListPayload::class, ProcessFeedPayload::class, ProcessReportPayload::class] as $surface) {
+            foreach ([UserRole::Owner, UserRole::Admin, UserRole::Editor, UserRole::Member] as $role) {
+                self::assertTrue(OsAdminGate::roleOpens($role, $surface), $role->value . ' opens ' . $surface);
+            }
+        }
     }
 
     #[Test]

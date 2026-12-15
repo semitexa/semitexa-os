@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
-use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 
 /**
@@ -18,6 +19,6 @@ use Semitexa\Core\Http\Response\ResourceResponse;
     responseWith: ResourceResponse::class,
     produces: ['application/json'],
 )]
-final class ProcessListPayload implements OsStaffSurfaceInterface
+final class ProcessListPayload implements OsContentSurfaceInterface, OsMemberSurfaceInterface
 {
 }
