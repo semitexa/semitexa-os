@@ -59,6 +59,14 @@ final class OsAuthPolicy
     #[Config(env: 'SEMITEXA_OS_LOGOUT_PATH', default: '/os/login/out')]
     protected string $logoutPath;
 
+    /**
+     * Writes (anything but GET, HEAD and OPTIONS) a member may send to the
+     * console's routes per minute, counted per account; 0 turns the limit off.
+     * The site's staff are not limited by it.
+     */
+    #[Config(env: 'SEMITEXA_OS_MEMBER_WRITES_PER_MINUTE', default: 60)]
+    protected int $memberWritesPerMinute;
+
     #[Config(env: 'SEMITEXA_OS_DESKTOP_CLIENTS', default: '')]
     protected string $desktopClients;
 
@@ -186,5 +194,11 @@ final class OsAuthPolicy
         }
 
         return rtrim($path, '/') === '' ? '/' : rtrim($path, '/');
+    }
+
+    /** Writes a member may send per minute; 0 when the limit is off. */
+    public function memberWritesPerMinute(): int
+    {
+        return max(0, $this->memberWritesPerMinute ?? 60);
     }
 }
