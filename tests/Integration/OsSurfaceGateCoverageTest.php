@@ -210,8 +210,34 @@ final class OsSurfaceGateCoverageTest extends TestCase
     public function the_undeclared_list_names_only_undeclared_surfaces(): void
     {
         foreach (array_keys(self::UNDECLARED_IN_SIBLINGS) as $class) {
-            self::assertFalse(class_exists($class) && self::declaresAudience($class), $class . ' declares itself now: remove it from UNDECLARED_IN_SIBLINGS');
+            if (!class_exists($class)) {
+                // Absent with its package is fine; absent while its package
+                // serves routes means it was renamed or removed: a stale line.
+                self::assertFalse($this->servesRoutesFrom(self::packageNamespace($class)), $class . ' is gone from an installed package: remove it from UNDECLARED_IN_SIBLINGS');
+                continue;
+            }
+            self::assertFalse(self::declaresAudience($class), $class . ' declares itself now: remove it from UNDECLARED_IN_SIBLINGS');
         }
+    }
+
+    /** "Semitexa\\Files\\Application\\..." -> "Semitexa\\Files\\": the package a class belongs to. */
+    private static function packageNamespace(string $class): string
+    {
+        $parts = explode('\\', $class);
+
+        return $parts[0] . '\\' . ($parts[1] ?? '') . '\\';
+    }
+
+    /** Whether discovery found any route served by a class of this namespace: the package is installed. */
+    private function servesRoutesFrom(string $namespace): bool
+    {
+        foreach ($this->routes as $route) {
+            if (is_string($route['class'] ?? null) && str_starts_with($route['class'], $namespace)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether a surface says it is for staff (staff, content, operator) or for members. */
