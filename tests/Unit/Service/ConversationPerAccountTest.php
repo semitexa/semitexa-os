@@ -148,7 +148,9 @@ final class ConversationPerAccountTest extends TestCase
     #[Test]
     public function no_two_accounts_share_a_summary_id(): void
     {
-        self::assertNotSame(ConversationSummary::idFor('a:b', 'c'), ConversationSummary::idFor('a', 'b:c'));
+        // The tenant's length leads, so a ':' in either part cannot make two pairs one id.
+        self::assertSame('3:a:b:c', ConversationSummary::idFor('a:b', 'c'));
+        self::assertSame('1:a:b:c', ConversationSummary::idFor('a', 'b:c'));
         // The longest pair (64 + 64) is '64:' + 64 + ':' + 64 = 132, inside the 140 of the id column.
         self::assertSame('64:' . str_repeat('t', 64) . ':' . str_repeat('o', 64), ConversationSummary::idFor(str_repeat('t', 64), str_repeat('o', 64)));
     }
