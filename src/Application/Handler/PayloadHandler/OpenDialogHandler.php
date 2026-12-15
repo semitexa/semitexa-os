@@ -64,9 +64,10 @@ final class OpenDialogHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
-        // Its window would refuse this person (an editor and Prompts): say so
-        // here rather than open a window that answers 403.
-        if (isset($this->access) && !$this->access->opensEntry((string) $entry->entry)) {
+        // Its window would refuse this person (an editor and Prompts), or it is
+        // not for them at all (a member and a staff app): say so here rather
+        // than open a window that answers 403.
+        if (isset($this->access) && !$this->access->offers($entry)) {
             return $resource
                 ->setStatusCode(403)
                 ->setContent((string) json_encode(['error' => "{$entry->name} is not open to your account."], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

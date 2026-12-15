@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Tool\AsApp;
+use Semitexa\Core\Tool\ToolAudience;
 
 /**
  * The Settings UI-skill: a dialog for personalising the OS (v0: rename the
@@ -19,6 +20,9 @@ use Semitexa\Core\Tool\AsApp;
     icon: 'settings',
     summary: 'Open Settings to personalise the OS — rename the assistant and more.',
     useWhen: 'The user wants to open settings or preferences, or to personalise/configure the OS.',
+    // A member changes their own password here; what else Settings shows is
+    // the handler's to narrow (the install's names are staff's).
+    audience: ToolAudience::Members,
 )]
 final class SettingsSkill
 {

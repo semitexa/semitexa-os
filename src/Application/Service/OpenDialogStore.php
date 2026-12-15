@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * The registry of OPEN dialog windows (UI-skills) for the session — the data
@@ -19,6 +21,11 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
  * {@see SkinStore}/{@see OsSessionStore}) so the running set survives restarts
  * (ties to the Awakening State Snapshot) AND stays coherent across Swoole
  * workers. Best-effort — never let dialog bookkeeping break the loop.
+ *
+ * The staff of a site share one set, as they share one console. A member (a
+ * signed-in person who is not staff) keeps their own, as a personal setting:
+ * the shared set would show them which windows the staff have open, and the
+ * staff theirs.
  *
  * @phpstan-type Dialog array{id:string,skill:string,title:string,icon:?string,entry:?string,state:string,parentId:?string,order:int,openedAt:string}
  */
@@ -122,7 +129,10 @@ final class OpenDialogStore
      */
     private function read(): array
     {
-        $raw = $this->settings()->get(self::MODULE, self::KEY);
+        $member = self::memberId();
+        $raw = $member === null
+            ? $this->settings()->get(self::MODULE, self::KEY)
+            : $this->settings()->getForUser(self::MODULE, self::KEY, $member);
         if (!is_string($raw) || $raw === '') {
             return [];
         }
@@ -136,10 +146,26 @@ final class OpenDialogStore
      */
     private function write(array $dialogs): void
     {
-        $this->settings()->set(self::MODULE, self::KEY, (string) json_encode(
-            ['dialogs' => $dialogs],
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
-        ));
+        $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $member = self::memberId();
+        if ($member === null) {
+            $this->settings()->set(self::MODULE, self::KEY, $value);
+
+            return;
+        }
+        $this->settings()->setForUser(self::MODULE, self::KEY, $value, $member);
+    }
+
+    /** The account id of a member signed in on this request; null for staff, and for nobody. */
+    private static function memberId(): ?string
+    {
+        $principal = AuthContextStore::getUser();
+        if (!$principal instanceof UserPrincipal || $principal->user->getRole()->isStaff()) {
+            return null;
+        }
+        $id = $principal->user->getId();
+
+        return $id === '' ? null : $id;
     }
 
     private function settings(): SettingsStoreInterface

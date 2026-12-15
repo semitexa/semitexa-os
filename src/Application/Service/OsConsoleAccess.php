@@ -8,6 +8,7 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Discovery\AttributeDiscovery;
+use Semitexa\Core\Tool\ToolAudience;
 use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillEntry;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
@@ -74,7 +75,35 @@ final class OsConsoleAccess
             return $manifest;
         }
 
-        return $manifest->without(fn (SkillEntry $skill): bool => $this->refusesWindow($skill) || $this->refusesSurface($skill));
+        return $manifest->without(fn (SkillEntry $skill): bool => !$this->offers($skill));
+    }
+
+    /**
+     * Whether $skill is one this person is offered: the one rule behind
+     * {@see narrow()}, for code that holds a single skill (the dialog opener).
+     */
+    public function offers(SkillEntry $skill): bool
+    {
+        if (!isset($this->policy) || !$this->policy->isRequired()) {
+            return true;
+        }
+
+        return !$this->refusesAudience($skill) && !$this->refusesWindow($skill) && !$this->refusesSurface($skill);
+    }
+
+    /**
+     * A member (signed in, not the site's staff) is offered only what says it
+     * is for members too ({@see ToolAudience}). A skill with no class to ask,
+     * a command, says nothing, and nothing said is staff.
+     */
+    private function refusesAudience(SkillEntry $skill): bool
+    {
+        $principal = AuthContextStore::getUser();
+        if (!$principal instanceof UserPrincipal || $principal->user->getRole()->isStaff()) {
+            return false;
+        }
+
+        return !is_string($skill->skillClass) || ToolAudience::of($skill->skillClass) !== ToolAudience::Members;
     }
 
     private function refusesWindow(SkillEntry $skill): bool
