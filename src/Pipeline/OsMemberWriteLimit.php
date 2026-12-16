@@ -40,6 +40,10 @@ use Semitexa\Ssr\Application\Service\UiEvent\SignedContext;
  * counted (the endpoint refuses it anyway), and a grid sort, a draft keystroke
  * or a component redraw is not a write (Fable, bug-os-member-hug-form-writes-skip-write-limit).
  *
+ * The budget is the account's, not the console's: the same signed form posted
+ * from any page of the site counts, so the limit cannot be stepped around by
+ * submitting the console's form elsewhere (CodeRabbit, os#54).
+ *
  * After the signed-context binding too ({@see self::PRIORITY}): a context the
  * page minted carries its session and tenant, and verifies only once the
  * request's binding is set.

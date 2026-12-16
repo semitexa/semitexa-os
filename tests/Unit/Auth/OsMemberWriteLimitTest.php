@@ -6,6 +6,8 @@ namespace Semitexa\Os\Tests\Unit\Auth;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Lifecycle\CarriedContext;
+use Semitexa\Core\Queue\QueuedOrigin;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Exception\RateLimitException;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
@@ -209,6 +211,12 @@ final class OsMemberWriteLimitTest extends TestCase
         $binding = SignedContextBinding::snapshot();
         $catalog = new \ReflectionProperty(UiComponentRegistry::class, 'catalog');
         $previous = $catalog->getValue();
+        // bind() also registers a carried key and a queued-origin exporter in
+        // process-wide registries: restored too (CodeRabbit, os#54).
+        $carried = new \ReflectionProperty(CarriedContext::class, 'keys');
+        $exporters = new \ReflectionProperty(QueuedOrigin::class, 'exporters');
+        $carriedBefore = $carried->getValue();
+        $exportersBefore = $exporters->getValue();
         putenv('APP_SECRET=os-write-limit-test-secret');
         // Bound as a real request is: the page's contexts carry its session and tenant.
         SignedContextBinding::bind('session-m1', 'museum');
@@ -220,6 +228,8 @@ final class OsMemberWriteLimitTest extends TestCase
             $test();
         } finally {
             $catalog->setValue(null, $previous);
+            $carried->setValue(null, $carriedBefore);
+            $exporters->setValue(null, $exportersBefore);
             SignedContextBinding::restore($binding);
             putenv($secret === false ? 'APP_SECRET' : 'APP_SECRET=' . $secret);
         }
