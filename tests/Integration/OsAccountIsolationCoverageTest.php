@@ -165,8 +165,12 @@ final class OsAccountIsolationCoverageTest extends TestCase
     {
         $stale = [];
         foreach (array_keys(self::STATE) as $class) {
-            // A sibling package that is not installed: its rows wait for it.
-            if (class_exists($class) && !array_key_exists($class, $this->surfaces)) {
+            if (array_key_exists($class, $this->surfaces)) {
+                continue;
+            }
+            // A row of a sibling package that is not installed waits for it;
+            // any other row without a route is left from a route that is gone.
+            if (self::packageInstalled($class)) {
                 $stale[] = $class;
             }
         }
@@ -231,12 +235,16 @@ final class OsAccountIsolationCoverageTest extends TestCase
             if (!$file instanceof \SplFileInfo || $file->getExtension() !== 'php') {
                 continue;
             }
-            $code = (string) file_get_contents($file->getPathname());
-            // A settings store's own write: ->set(<module>, <key>, ...).
-            if (preg_match('/(?:settings\(\)|\$settings|->settings)->set\(/', $code) === 1) {
+            $code = file_get_contents($file->getPathname());
+            self::assertIsString($code, 'could not read ' . $file->getPathname());
+            // A file that holds a settings store and calls ->set( on anything:
+            // read as tokens, so spacing, line breaks or a local variable
+            // holding the store do not hide the write.
+            if (preg_match('/\bSettingsStore(?:Interface)?\b/', $code) === 1 && self::callsSet($code)) {
                 $writers[] = substr($file->getPathname(), strlen($src) + 1);
             }
         }
+        self::assertNotEmpty($writers, 'the scan read the sources');
         sort($writers);
         $listed = array_keys(self::SHARED_SETTINGS);
         sort($listed);
@@ -259,5 +267,37 @@ final class OsAccountIsolationCoverageTest extends TestCase
         self::assertIsArray($personal);
 
         self::assertSame(['assistant_name'], array_values(array_diff($keys, $personal)));
+    }
+
+    /** Whether the code calls a method named set (`->set(`, whatever the spacing). */
+    private static function callsSet(string $code): bool
+    {
+        $tokens = array_values(array_filter(
+            token_get_all($code),
+            static fn (array|string $t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true),
+        ));
+        foreach ($tokens as $i => $token) {
+            if (is_array($token) && in_array($token[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)
+                && is_array($tokens[$i + 1] ?? null) && $tokens[$i + 1][0] === T_STRING && strtolower($tokens[$i + 1][1]) === 'set'
+                && ($tokens[$i + 2] ?? null) === '(') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the package a row's class belongs to is installed: this
+     * package always is; a sibling (Semitexa\<Name>\...) is semitexa/<name>.
+     */
+    private static function packageInstalled(string $class): bool
+    {
+        if (str_starts_with($class, 'Semitexa\\Os\\')) {
+            return true;
+        }
+        $segment = explode('\\', $class)[1] ?? '';
+
+        return $segment !== '' && \Composer\InstalledVersions::isInstalled('semitexa/' . strtolower($segment));
     }
 }
