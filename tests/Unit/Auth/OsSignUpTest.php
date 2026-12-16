@@ -148,6 +148,8 @@ final class OsSignUpTest extends TestCase
         foreach ([
             'http://museum.example.com/os/signup/confirm?token={token}' => 'go over plain http to museum.example.com',
             'https://museum.example.com/signup/verify?token={token}' => 'open /signup/verify, but this site confirms at /os/signup/confirm',
+            'https://museum.example.com/os/signup/confirm/?token={token}' => 'open /os/signup/confirm/, but this site confirms at /os/signup/confirm',
+            'https://museum.example.com/os/signup/confirm?x=1#token={token}' => 'do not carry the token as ?token={token}',
         ] as $url => $why) {
             $this->verifyUrl = $url;
             $body = json_decode((string) $this->toggle(true)->getContent(), true);

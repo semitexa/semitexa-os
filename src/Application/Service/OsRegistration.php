@@ -132,9 +132,15 @@ class OsRegistration
         if ($scheme !== 'https' && !$local) {
             return sprintf('the confirmation links go over plain %s to %s, and they lead to setting a password: PLATFORM_USER_VERIFY_URL must be https', $scheme === '' ? 'text' : $scheme, $host);
         }
+        // Exactly: the router matches a literal path, so /confirm/ never reaches /confirm (review, os#58).
         $path = (string) parse_url($verifyUrl, PHP_URL_PATH);
-        if (rtrim($path, '/') !== rtrim($confirmPath, '/')) {
+        if ($path !== $confirmPath) {
             return sprintf('the confirmation links open %s, but this site confirms at %s', $path === '' ? '/' : $path, $confirmPath);
+        }
+        // In the query, where the page reads it: a browser never sends a #fragment.
+        parse_str((string) parse_url($verifyUrl, PHP_URL_QUERY), $query);
+        if (($query['token'] ?? null) !== '{token}') {
+            return 'the confirmation links do not carry the token as ?token={token}, where the confirmation page reads it';
         }
 
         return null;
