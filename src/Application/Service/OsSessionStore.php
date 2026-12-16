@@ -113,24 +113,24 @@ final class OsSessionStore
     }
 
     /**
-     * What this person is shown: their own log and, while they manage the
-     * site, the site's log from before it was per person. The site's entries
-     * are read here, under the current role, and never copied into anyone's
-     * own log: an owner later made an editor no longer sees them (CodeRabbit,
-     * os#51).
+     * This person's history: their own log once they have one. Until then a
+     * site manager is shown the site's log from before it was per person,
+     * read here under the current role and never copied into their own log
+     * (an owner later made an editor no longer sees it; CodeRabbit, os#51).
+     * Never the two merged: the snapshot says "your last visit" and the
+     * suggestions "you asked this before", so a site entry beside the
+     * person's own would be passed off as theirs (CodeRabbit, os#52).
      *
      * @return list<array<string, mixed>>
      */
     private function read(): array
     {
         $own = $this->own();
-        if (OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
+        if ($own !== [] || OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
             return $own;
         }
-        $events = [...self::decode($this->settings()->get(self::MODULE, self::KEY)), ...$own];
-        usort($events, static fn (array $a, array $b): int => strcmp(self::at($a), self::at($b)));
 
-        return array_slice($events, -self::MAX_EVENTS);
+        return self::decode($this->settings()->get(self::MODULE, self::KEY));
     }
 
     /**
@@ -164,12 +164,6 @@ final class OsSessionStore
         }
 
         return $events;
-    }
-
-    /** @param array<mixed> $event */
-    private static function at(array $event): string
-    {
-        return is_string($event['at'] ?? null) ? $event['at'] : '';
     }
 
     /**

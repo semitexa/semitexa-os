@@ -95,11 +95,15 @@ final class OsPrivateSessionTest extends TestCase
         $session = self::session($settings);
 
         $this->signIn('olena', UserRole::Admin);
+        self::assertSame(['the operator\'s question'], self::intents($session), 'an admin with no history of her own is shown the site\'s');
         $session->record(new IntentOutcome('my own question', IntentDecision::Answer));
-        self::assertSame(['the operator\'s question', 'my own question'], self::intents($session), 'an admin sees both');
+        self::assertSame(['my own question'], self::intents($session), 'once she has her own, it alone is "her" history (CodeRabbit, os#52)');
+        self::assertSame('my own question', $session->snapshot()['last_intent'], 'and her last visit is hers');
 
         $this->signIn('olena', UserRole::Editor);
         self::assertSame(['my own question'], self::intents($session), 'made an editor, she keeps only her own');
+        $this->signIn('ivan', UserRole::Editor);
+        self::assertSame([], self::intents($session), 'an editor is never shown the site\'s log');
     }
 
     #[Test]
