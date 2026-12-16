@@ -57,7 +57,9 @@ final class OsPrivateSessionTest extends TestCase
         $session->record(new IntentOutcome('what is the weather', IntentDecision::Answer));
 
         self::assertSame(['what is the weather'], self::intents($session));
-        self::assertNull($session->snapshot()['last_skill'] ?? null, 'anna\'s skill is not his last one');
+        $his = $session->snapshot();
+        self::assertArrayHasKey('last_skill', $his);
+        self::assertNull($his['last_skill'], 'anna\'s skill is not his last one');
         $this->signIn('anna');
         self::assertSame(['open my tax report'], self::intents($session));
         self::assertSame('open-app', $session->snapshot()['last_skill'] ?? null);
