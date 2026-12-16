@@ -1,0 +1,59 @@
+import { expect, type Page } from '@playwright/test';
+
+/** What the shell specs share: signing in, a clean window list, the assistant's state. */
+const EMAIL = process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test';
+const PASSWORD = process.env.CMS_E2E_PASSWORD ?? 'walkthrough-2026';
+
+export async function signIn(page: Page): Promise<void> {
+    await page.goto('/os/login', { waitUntil: 'domcontentloaded' });
+    await page.locator('input[name="email"]').fill(EMAIL);
+    await page.locator('input[name="password"]').fill(PASSWORD);
+    await Promise.all([
+        page.waitForLoadState('domcontentloaded'),
+        page.locator('form button[type="submit"], form input[type="submit"]').first().click(),
+    ]);
+}
+
+/**
+ * Windows are kept per account across visits, restored after the first paint
+ * and possibly minimized (hidden): close every kept one through the API the
+ * shell itself uses, before the shell is opened, so the spec starts from none.
+ */
+export async function closeKeptWindows(page: Page): Promise<void> {
+    const left = await page.evaluate(async () => {
+        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+        const list = async () => ((await (await fetch('/os/dialogs', { headers: { Accept: 'application/json' } })).json()).dialogs ?? []) as { id: string }[];
+        for (const d of await list()) {
+            await fetch('/os/dialog/close', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token },
+                body: JSON.stringify({ id: d.id }),
+            });
+        }
+        return (await list()).length;
+    });
+    expect(left, 'every kept window is closed before the shell opens').toBe(0);
+}
+
+export async function assistantIsOff(page: Page): Promise<boolean> {
+    return page.evaluate(() => {
+        const boot = JSON.parse(document.getElementById('os-boot')?.textContent || '{}');
+        return boot.features?.assistant === false;
+    });
+}
+
+/** The launcher on screen, whether the assistant is off (it is home) or on (wake it, go to Focus). */
+export async function openLauncher(page: Page): Promise<void> {
+    if (await assistantIsOff(page)) {
+        await expect(page.locator('#launcher-input')).toBeVisible();
+        return;
+    }
+    const awaken = page.locator('[data-act="awaken"]');
+    if (await awaken.count()) await awaken.click();
+    const resume = page.locator('[data-act="enter-continue"], [data-act="enter-fresh"]').first();
+    await expect(resume.or(page.locator('.os-modebtn').first())).toBeVisible({ timeout: 10_000 });
+    if (await resume.isVisible()) await resume.click();
+    await page.locator('.os-modebtn[data-mode="focus"]').click();
+    await expect(page.locator('#launcher-input')).toBeVisible();
+}
