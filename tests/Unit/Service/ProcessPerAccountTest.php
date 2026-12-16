@@ -169,6 +169,59 @@ final class ProcessPerAccountTest extends TestCase
     }
 
     /**
+     * Members' finished rows pile up, and a list of the newest hundred hid an
+     * older live process of the site from its managers
+     * (bug-os-processes-list-hides-site-rows-behind-member-rows).
+     */
+    #[Test]
+    public function finished_rows_never_push_a_live_one_out_of_the_list(): void
+    {
+        $registry = $this->registry();
+        AuthContextStore::setUser(new OsDesktopPrincipal());
+        $registry->begin('weave:run', 'weaver', 'Site weaving');
+        $this->signIn('bohdan', UserRole::Member);
+        $bohdan = $registry->ofTheReporter();
+        for ($i = 1; $i <= 101; $i++) {
+            $bohdan->begin('job:' . $i, 'app', 'Job ' . $i);
+            $bohdan->complete('job:' . $i);
+        }
+        $bohdan->begin('job:failed', 'app', 'Job failed');
+        $bohdan->fail('job:failed');
+        $bohdan->begin('job:live', 'app', 'Job live');
+        // The site's process is the oldest row by far; the members' are newer,
+        // each a minute apart (all of them were written in the same second).
+        $this->orm->getAdapter()->execute("UPDATE os_process SET updated_at = '2000-01-01 00:00:00' WHERE title = 'Site weaving'");
+        for ($i = 1; $i <= 101; $i++) {
+            $at = (new \DateTimeImmutable('2020-01-01 00:00:00'))->modify("+{$i} minutes")->format('Y-m-d H:i:s');
+            $this->orm->getAdapter()->execute("UPDATE os_process SET updated_at = '{$at}' WHERE title = 'Job {$i}'");
+        }
+
+        $this->signIn('olena', UserRole::Admin);
+        $listed = $registry->all();
+        self::assertCount(100, $listed, 'still bounded');
+        // verify:accept-test-change two exact-list assertSame replace four partial checks (contains, not-contains, first item); each list pins more than they did (CodeRabbit os#50)
+        // The live ones first, newest first; then the newest finished, a failed
+        // one included, in the room left: the oldest finished make the room.
+        self::assertSame(
+            ['Job live', 'Site weaving', 'Job failed', ...self::jobsDownTo(5)],
+            array_map(static fn ($p): string => $p->getTitle(), $listed),
+        );
+
+        $this->signIn('bohdan', UserRole::Member);
+        self::assertSame(
+            ['Job live', 'Job failed', ...self::jobsDownTo(4)],
+            array_map(static fn ($p): string => $p->getTitle(), $bohdan->all()),
+            'his own only, live first',
+        );
+    }
+
+    /** @return list<string> 'Job 101', 'Job 100', … down to 'Job $last' */
+    private static function jobsDownTo(int $last): array
+    {
+        return array_map(static fn (int $i): string => 'Job ' . $i, range(101, $last));
+    }
+
+    /**
      * The cap read a process as live, then it completed before the cap failed
      * it: it stays done (CodeRabbit, os#46).
      */
