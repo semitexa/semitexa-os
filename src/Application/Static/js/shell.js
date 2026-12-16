@@ -1810,7 +1810,7 @@
                     // Clear ALL inline geometry: inline styles would beat .max's inset:0/auto.
                     node.style.left = ''; node.style.top = ''; node.style.width = ''; node.style.height = '';
                 } else {
-                    if (!S.pos[d.id]) S.pos[d.id] = { x: 90 + cascade * 30, y: 90 + cascade * 30 };
+                    if (!S.pos[d.id]) S.pos[d.id] = { x: 90 + cascade * 30, y: 142 + cascade * 30 }; // where they opened when the layer began 52px lower
                     const p = S.pos[d.id];
                     node.style.left = p.x + 'px'; node.style.top = p.y + 'px';
                     node.style.width = p.w ? p.w + 'px' : ''; node.style.height = p.h ? p.h + 'px' : '';

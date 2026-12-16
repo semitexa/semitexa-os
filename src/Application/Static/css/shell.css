@@ -16,6 +16,7 @@ body {
 }
 :root {
   color-scheme: dark;
+  --os-topbar-h: 60px; /* the topbar, and the top of the window layer below it */
   --accent: #37b7ff;
   --accent-rgb: 55, 183, 255;
   --os-surface-rgb: 15, 23, 42;
@@ -127,7 +128,7 @@ body {
 
 /* ---------- OS layout ---------- */
 .os-shell { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.os-topbar { height: 60px; flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 0 22px;
+.os-topbar { height: var(--os-topbar-h); flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 0 22px;
     border-bottom: 1px solid rgba(var(--os-line-rgb),.16); background: rgba(var(--os-surface-rgb),.5); backdrop-filter: blur(14px); position: relative; z-index: 60; }
 .os-topbar__brand { font-family: var(--font-display); font-weight: 800; letter-spacing: -.03em; font-size: 20px; color: var(--os-text); white-space: nowrap; }
 .os-topbar__clock { display: inline-flex; align-items: center; gap: 10px; padding: 4px 12px 4px 8px; border-radius: 12px; border: 1px solid transparent; background: transparent; cursor: pointer; white-space: nowrap; transition: background .2s, border-color .2s; }
@@ -457,7 +458,10 @@ body {
 .os-launcher-empty b { color: var(--os-text); font-weight: 600; }
 
 /* ---------- Persistent window layer (#wm-layer) ---------- */
-#wm-layer { position: fixed; inset: 112px 0 0 0; pointer-events: none; z-index: 50; }
+/* Starts right under the topbar: a window may cover the launcher's search
+   row, which is part of the desktop, not the screen's edge. It started 112px
+   down and windows stopped over the search row as if it were the top. */
+#wm-layer { position: fixed; inset: var(--os-topbar-h) 0 0 0; pointer-events: none; z-index: 50; }
 #wm-layer[hidden] { display: none; }
 /* Canonical Semitexa dialog frame — kept IDENTICAL to the native semitexa-wm
    frame drawn in OS mode (semitexa-wm.c): navy titlebar #143a5e + 2px cyan

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { assistantIsOff, closeKeptWindows, signIn } from './support/shell';
 
 /**
  * tk-osbase-shell-without-assistant: with SEMITEXA_OS_ASSISTANT off (or auto
@@ -9,48 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
  * checks that the launcher is there with no interaction and that nothing of
  * the assistant is rendered or asked.
  */
-const EMAIL = process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test';
-const PASSWORD = process.env.CMS_E2E_PASSWORD ?? 'walkthrough-2026';
 const ASSISTANT_ROUTE = /\/os\/(intent|skill|suggestions|proactive|conversation)(\/|\?|$)/;
-
-async function signIn(page: Page): Promise<void> {
-    await page.goto('/os/login', { waitUntil: 'domcontentloaded' });
-    await page.locator('input[name="email"]').fill(EMAIL);
-    await page.locator('input[name="password"]').fill(PASSWORD);
-    await Promise.all([
-        page.waitForLoadState('domcontentloaded'),
-        page.locator('form button[type="submit"], form input[type="submit"]').first().click(),
-    ]);
-}
-
-/**
- * Windows are kept per account across visits, restored after the first paint
- * and possibly minimized (hidden): close every kept one through the API the
- * shell itself uses, before the shell is opened, so the spec starts from none.
- */
-async function closeKeptWindows(page: Page): Promise<void> {
-    const left = await page.evaluate(async () => {
-        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
-        const list = async () => ((await (await fetch('/os/dialogs', { headers: { Accept: 'application/json' } })).json()).dialogs ?? []) as { id: string }[];
-        for (const d of await list()) {
-            await fetch('/os/dialog/close', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token },
-                body: JSON.stringify({ id: d.id }),
-            });
-        }
-        return (await list()).length;
-    });
-    expect(left, 'every kept window is closed before the shell opens').toBe(0);
-}
-
-async function assistantIsOff(page: Page): Promise<boolean> {
-    return page.evaluate(() => {
-        const boot = JSON.parse(document.getElementById('os-boot')?.textContent || '{}');
-        return boot.features?.assistant === false;
-    });
-}
 
 test('every app opens from its launcher tile, and with the assistant off the launcher is home', async ({ page }) => {
     const asked: string[] = [];
