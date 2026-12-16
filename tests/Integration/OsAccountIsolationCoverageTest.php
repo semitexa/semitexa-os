@@ -114,6 +114,21 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\TicTacToe\\Application\\Payload\\Request\\TicTacToeMovePayload' => [self::STATELESS, 'a move is answered from the board the page sends'],
     ];
 
+    /**
+     * The settings the OS keeps for the whole site, written straight to the
+     * store: everything else goes through OsPersonalSetting, which writes the
+     * signed-in account's own value. File => the keys it writes, and why they
+     * are the site's.
+     *
+     * @var array<string, string>
+     */
+    private const SHARED_SETTINGS = [
+        'Application/Service/OsPreferences.php' => 'assistant_name: the assistant is the site\'s and has one name (every other preference is in OsPreferences::PERSONAL)',
+        'Application/Service/Weaver.php' => 'weave.cursor: how far the weaver has read the turn log, one log for the site',
+        'Application/Service/OsGraph.php' => 'graph.self_node_id: the centre node of the site\'s workspace graph',
+        'Application/Service/OsPersonalSetting.php' => 'the site\'s value itself, written only when nobody is signed in (a desktop install)',
+    ];
+
     /** @var array<class-string, string> payload class => its route, for the messages */
     private array $surfaces = [];
 
@@ -200,5 +215,49 @@ final class OsAccountIsolationCoverageTest extends TestCase
         self::assertGreaterThan(0, $members, 'discovery found the surfaces members open');
 
         self::assertSame([], $shared, "A member opens these, but they are not their own:\n  - " . implode("\n  - ", $shared));
+    }
+
+    /**
+     * No other shared store: a write straight to the settings store, outside
+     * the files above, is a value one person sets for everyone.
+     */
+    #[Test]
+    public function only_the_listed_files_write_a_setting_for_the_whole_site(): void
+    {
+        $src = dirname(__DIR__, 2) . '/src';
+        $writers = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($src, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            if (!$file instanceof \SplFileInfo || $file->getExtension() !== 'php') {
+                continue;
+            }
+            $code = (string) file_get_contents($file->getPathname());
+            // A settings store's own write: ->set(<module>, <key>, ...).
+            if (preg_match('/(?:settings\(\)|\$settings|->settings)->set\(/', $code) === 1) {
+                $writers[] = substr($file->getPathname(), strlen($src) + 1);
+            }
+        }
+        sort($writers);
+        $listed = array_keys(self::SHARED_SETTINGS);
+        sort($listed);
+
+        self::assertSame($listed, $writers, 'A setting written for the whole site is listed in SHARED_SETTINGS with why; a person\'s own goes through OsPersonalSetting::write.');
+    }
+
+    /** OsPreferences keeps one key for the site, the assistant's name; the rest are a person's own. */
+    #[Test]
+    public function the_one_preference_kept_for_the_site_is_the_assistant_s_name(): void
+    {
+        $prefs = new \ReflectionClass(\Semitexa\Os\Application\Service\OsPreferences::class);
+        $keys = [];
+        foreach ($prefs->getReflectionConstants() as $constant) {
+            if (str_starts_with($constant->getName(), 'KEY_') && is_string($constant->getValue())) {
+                $keys[] = $constant->getValue();
+            }
+        }
+        $personal = $prefs->getConstant('PERSONAL');
+        self::assertIsArray($personal);
+
+        self::assertSame(['assistant_name'], array_values(array_diff($keys, $personal)));
     }
 }
