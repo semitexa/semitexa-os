@@ -59,7 +59,7 @@ function flush(){
   var text=wanted; inflight=true;
   post(text,true)
     .then(function(r){return r.json().catch(function(){return {ok:false};});})
-    .then(function(b){stored=b.ok?text:null;})
+    .then(function(b){stored=b.ok?text:null;if(b.ok&&afterSaved){afterSaved();afterSaved=null;}})
     .catch(function(){stored=null;})
     .finally(function(){inflight=false;pump();});
 }
