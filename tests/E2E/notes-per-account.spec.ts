@@ -63,17 +63,27 @@ test('a text typed back is saved, whether the other save was on its way or its a
     }, { times: 1 });
     await note.fill('B');
     await page.waitForTimeout(700);
-    // Typed back and the page hidden at once, inside the half second: the
-    // pending edit must not be dropped because it equals what was stored.
+    // Typed back and the page hidden at once, inside the half second, while B
+    // is on its way: the close-time save waits (none goes beside B), and the
+    // edit must not be dropped because it equals what was stored before.
     await note.fill('A');
     await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         document.dispatchEvent(new Event('visibilitychange'));
     });
-    saved = posted();
+    // Both answers are awaited from before the release: A's may come quickly.
+    const both = new Promise<void>((resolve) => {
+        let seen = 0;
+        const onResponse = (r: import('@playwright/test').Response) => {
+            if (r.url().endsWith('/os/notes') && r.request().method() === 'POST' && ++seen === 2) {
+                page.off('response', onResponse);
+                resolve();
+            }
+        };
+        page.on('response', onResponse);
+    });
     release();
-    await saved; // B lands
-    await posted(); // and A follows it
+    await both; // B lands, and A follows it
     expect(await serverText()).toBe('A');
 
     // C is written by the server but its answer never reaches the page.
@@ -83,6 +93,9 @@ test('a text typed back is saved, whether the other save was on its way or its a
     }, { times: 1 });
     await note.fill('C');
     await expect(page.locator('#saved')).toContainText('not saved');
+    // The server did keep C: the page's own copy of the note says so.
+    const onServer = await (await page.request.get('/os/app/notes')).text();
+    expect(onServer).toContain('"text":"C"');
     saved = posted();
     await note.fill('A');
     expect((await saved).status()).toBe(200);

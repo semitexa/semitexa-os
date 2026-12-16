@@ -3,7 +3,7 @@
 // localStorage, readable by whoever signed in next on the device; that text is
 // taken only when the server says this person may (the site's owner or an
 // admin, or the desktop, with no note yet), and removed once saved.
-var t=document.getElementById('n'), s=document.getElementById('saved'), K='semitexa-os-notes', tm, st;
+var t=document.getElementById('n'), s=document.getElementById('saved'), K='semitexa-os-notes', tm, st, rt;
 var D=JSON.parse(document.getElementById('notes-data').textContent);
 // Saves go one at a time, so they reach the server in the order they were
 // sent. `wanted` is the text the person last left; `stored` the text the
@@ -17,8 +17,9 @@ function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/)
 function flash(text,ok){s.textContent=text;s.style.color=ok?'':'#f87171';s.classList.add('show');clearTimeout(tm);tm=setTimeout(function(){s.classList.remove('show')},ok?900:4000);}
 function post(text,keepalive){
   var body=JSON.stringify({text:text});
-  // A keepalive request may carry at most 64 KiB; a longer note goes as a plain one.
-  return fetch('/os/notes',{method:'POST',keepalive:!!keepalive&&body.length<60000,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body});
+  // A keepalive request may carry at most 64 KiB (bytes, not characters: a
+  // Cyrillic letter is two); a longer note goes as a plain one.
+  return fetch('/os/notes',{method:'POST',keepalive:!!keepalive&&new TextEncoder().encode(body).length<60000,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body});
 }
 async function pump(){
   if(inflight||wanted===stored) return;
@@ -31,8 +32,9 @@ async function pump(){
     else{stored=null;flash(b.error||('not saved ('+r.status+')'),false);}
   }catch(e){stored=null;flash('not saved: offline',false);}
   finally{inflight=false;}
-  // A failed save waits for the next edit, the close, or the page shown again.
-  if(ok) pump();
+  // After a failed save, try again in a few seconds (or at the next edit, the
+  // close, or the page shown again): the box must not stay out of step.
+  if(ok) pump(); else{clearTimeout(rt);rt=setTimeout(pump,5000);}
 }
 function want(text){wanted=text;pump();}
 t.value=stored;
