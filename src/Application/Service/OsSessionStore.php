@@ -52,7 +52,7 @@ final class OsSessionStore
         ];
 
         try {
-            $events = $this->read();
+            $events = $this->own();
             $events[] = $event;
             if (count($events) > self::MAX_EVENTS) {
                 $events = array_slice($events, -self::MAX_EVENTS);
@@ -113,20 +113,63 @@ final class OsSessionStore
     }
 
     /**
+     * What this person is shown: their own log and, while they manage the
+     * site, the site's log from before it was per person. The site's entries
+     * are read here, under the current role, and never copied into anyone's
+     * own log: an owner later made an editor no longer sees them (CodeRabbit,
+     * os#51).
+     *
      * @return list<array<string, mixed>>
      */
     private function read(): array
     {
-        // Each person's own log: what they asked is not a colleague's to see
-        // or to be suggested. The site's log from before it was per person
-        // stays the owner's and the admins' (OsPersonalSetting).
-        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
+        $own = $this->own();
+        if (OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
+            return $own;
+        }
+        $events = [...self::decode($this->settings()->get(self::MODULE, self::KEY)), ...$own];
+        usort($events, static fn (array $a, array $b): int => strcmp(self::at($a), self::at($b)));
+
+        return array_slice($events, -self::MAX_EVENTS);
+    }
+
+    /**
+     * Each person's own log: what they asked is not a colleague's to see or to
+     * be suggested. With no account (the desktop) it is the site's log.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function own(): array
+    {
+        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function decode(mixed $raw): array
+    {
         if (!is_string($raw) || $raw === '') {
             return [];
         }
         $data = json_decode($raw, true);
+        if (!is_array($data) || !is_array($data['events'] ?? null)) {
+            return [];
+        }
 
-        return is_array($data['events'] ?? null) ? array_values($data['events']) : [];
+        $events = [];
+        foreach ($data['events'] as $event) {
+            if (is_array($event)) {
+                /** @var array<string, mixed> $event */
+                $events[] = $event;
+            }
+        }
+
+        return $events;
+    }
+
+    /** @param array<mixed> $event */
+    private static function at(array $event): string
+    {
+        return is_string($event['at'] ?? null) ? $event['at'] : '';
     }
 
     /**
