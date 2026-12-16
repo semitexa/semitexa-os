@@ -15,8 +15,8 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
  * Durable, OS-owned session log — the substrate for the Awakening "State
  * Snapshot" (concept §2). A small ring buffer of recent meaningful actions
  * persisted in the DB-backed settings store (module 'os', key 'session', like
- * {@see SkinStore}/{@see OsPreferences}) so "continue where you were" survives
- * restarts AND stays coherent across Swoole workers. No semitexa-dev trace
+ * {@see SkinStore}/{@see OsPreferences}), one per account, so "continue where
+ * you were" survives restarts AND stays coherent across Swoole workers. No semitexa-dev trace
  * dependency (that store is agent epic/task traces, not the OS session).
  */
 #[AsService]
@@ -117,7 +117,10 @@ final class OsSessionStore
      */
     private function read(): array
     {
-        $raw = $this->settings()->get(self::MODULE, self::KEY);
+        // Each person's own log: what they asked is not a colleague's to see
+        // or to be suggested. The site's log from before it was per person
+        // stays the owner's and the admins' (OsPersonalSetting).
+        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
         if (!is_string($raw) || $raw === '') {
             return [];
         }
@@ -131,7 +134,7 @@ final class OsSessionStore
      */
     private function write(array $events): void
     {
-        $this->settings()->set(self::MODULE, self::KEY, (string) json_encode(
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, (string) json_encode(
             ['events' => $events],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ));
