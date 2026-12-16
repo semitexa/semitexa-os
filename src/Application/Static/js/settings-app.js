@@ -82,7 +82,8 @@ if(reg){
     try{
       var r=await fetch('/os/registration',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({open:want})});
       var d=await r.json().catch(function(){return {};});
-      reg.checked=!!d.open;
+      // An answer with no saved state (a proxy's 503) keeps the box as it was, so the click can be retried.
+      reg.checked=typeof d.open==='boolean'?d.open:!want;
       if(!r.ok||!d.ok){ rhint.textContent=d.error||'Could not change registration.'; rhint.className='hint err'; }
       else if(d.open&&d.why){ rhint.textContent='Opened, but it does not work here: '+d.why+'.'; rhint.className='hint err'; }
       else { rhint.textContent=d.open?'Open: the sign-in page links to the sign-up form.':'Closed.'; rhint.className='hint ok'; }
