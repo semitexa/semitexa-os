@@ -1,0 +1,260 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Service;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Os\Application\Handler\PayloadHandler\NotesAppHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\NotesSaveHandler;
+use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
+use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
+use Semitexa\Os\Application\Service\NotesStore;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * A note is the person's own (tk-osbase-isolation-suite). It used to sit in
+ * the browser under one key, so the next account to sign in on the device
+ * read it.
+ */
+final class NotesPerAccountTest extends TestCase
+{
+    private ?AuthenticatableInterface $userBefore = null;
+
+    private ?AuthResult $resultBefore = null;
+
+    private NotesStore $notes;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+        $this->notes = new NotesStore();
+        (new \ReflectionProperty($this->notes, 'settings'))->setValue($this->notes, self::settings());
+    }
+
+    protected function tearDown(): void
+    {
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+    }
+
+    #[Test]
+    public function each_account_reads_only_the_note_it_saved(): void
+    {
+        $this->signIn('anna');
+        $this->save('anna\'s plans');
+
+        $this->signIn('bohdan');
+        self::assertNull($this->notes->read(), 'bohdan never saved one');
+        self::assertStringNotContainsString('anna', $this->page());
+        $this->save('bohdan\'s list');
+
+        $this->signIn('anna');
+        self::assertSame('anna\'s plans', $this->notes->read());
+        self::assertStringContainsString('anna\'s plans', $this->page());
+    }
+
+    #[Test]
+    public function an_owner_s_note_is_not_the_site_s_default_for_anyone_else(): void
+    {
+        $this->signIn('olena', UserRole::Owner);
+        $this->save('owner only');
+
+        foreach ([UserRole::Admin, UserRole::Editor, UserRole::Member] as $role) {
+            $this->signIn('someone-' . $role->value, $role);
+            self::assertNull($this->notes->read(), $role->value . ' sees no note of the owner\'s');
+        }
+    }
+
+    #[Test]
+    public function with_nobody_signed_in_the_desktop_keeps_one_note(): void
+    {
+        AuthContextStore::clear();
+        $this->save('desktop note');
+
+        self::assertSame('desktop note', $this->notes->read());
+        $this->signIn('anna');
+        self::assertNull($this->notes->read(), 'an account does not inherit the desktop\'s note');
+    }
+
+    /** The text an older version left in the browser belongs to whoever the console served then. */
+    #[Test]
+    public function only_a_manager_with_no_note_of_their_own_takes_the_device_s_old_note(): void
+    {
+        $this->signIn('olena', UserRole::Owner);
+        self::assertTrue($this->notes->mayAdoptDeviceNote());
+        self::assertTrue($this->pageData()['adoptDeviceNote']);
+        $this->save('mine now');
+        self::assertFalse($this->notes->mayAdoptDeviceNote(), 'not once they have a note');
+
+        $this->signIn('ivan', UserRole::Admin);
+        self::assertTrue($this->notes->mayAdoptDeviceNote());
+
+        foreach ([UserRole::Editor, UserRole::Member] as $role) {
+            $this->signIn('someone-' . $role->value, $role);
+            self::assertFalse($this->notes->mayAdoptDeviceNote(), $role->value . ' never takes it');
+            self::assertFalse($this->pageData()['adoptDeviceNote']);
+        }
+
+        AuthContextStore::clear();
+        self::assertTrue($this->notes->mayAdoptDeviceNote(), 'the desktop takes its own browser\'s note');
+    }
+
+    #[Test]
+    public function a_note_longer_than_the_cap_is_refused_and_the_saved_one_is_kept(): void
+    {
+        $this->signIn('anna');
+        $this->save('kept');
+
+        $resource = $this->saveHandler()->handle(self::payload(str_repeat('x', NotesStore::MAX_BYTES + 1)), new ResourceResponse());
+
+        self::assertSame(422, $resource->getStatusCode());
+        self::assertFalse(self::body($resource)['ok']);
+        self::assertSame('kept', $this->notes->read());
+    }
+
+    #[Test]
+    public function a_note_cannot_end_the_data_block_it_is_handed_over_in(): void
+    {
+        $this->signIn('anna');
+        $this->save('</script><script>alert(1)</script>');
+
+        $page = $this->page();
+
+        // The theme sync, the data block and the app: the note adds no tag.
+        self::assertSame(3, substr_count($page, '<script'));
+        self::assertSame(3, substr_count($page, '</script>'));
+        self::assertSame('</script><script>alert(1)</script>', $this->pageData()['text']);
+    }
+
+    private function save(string $text): void
+    {
+        $resource = $this->saveHandler()->handle(self::payload($text), new ResourceResponse());
+        self::assertTrue(self::body($resource)['ok'], 'saved');
+    }
+
+    private function saveHandler(): NotesSaveHandler
+    {
+        $handler = new NotesSaveHandler();
+        (new \ReflectionProperty($handler, 'notes'))->setValue($handler, $this->notes);
+
+        return $handler;
+    }
+
+    private function page(): string
+    {
+        $handler = new NotesAppHandler();
+        (new \ReflectionProperty($handler, 'notes'))->setValue($handler, $this->notes);
+
+        return $handler->handle(new NotesAppPayload(), new ResourceResponse())->getContent();
+    }
+
+    /** @return array{text: string, adoptDeviceNote: bool} */
+    private function pageData(): array
+    {
+        self::assertSame(1, preg_match('~<script type="application/json" id="notes-data"[^>]*>(.*?)</script>~s', $this->page(), $m));
+        /** @var array{text: string, adoptDeviceNote: bool} $data */
+        $data = json_decode($m[1], true, flags: JSON_THROW_ON_ERROR);
+
+        return $data;
+    }
+
+    /** @return array{ok: bool, error?: string} */
+    private static function body(ResourceResponse $resource): array
+    {
+        /** @var array{ok: bool, error?: string} $body */
+        $body = json_decode($resource->getContent(), true, flags: JSON_THROW_ON_ERROR);
+
+        return $body;
+    }
+
+    private static function payload(string $text): NotesSavePayload
+    {
+        $payload = new NotesSavePayload();
+        $payload->setText($text);
+
+        return $payload;
+    }
+
+    private function signIn(string $id, UserRole $role = UserRole::Editor): void
+    {
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
+    }
+
+    private static function settings(): SettingsStoreInterface
+    {
+        return new class implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $data = [];
+
+            public function get(string $moduleKey, string $key): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}"] ?? null;
+            }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null;
+            }
+
+            public function set(string $moduleKey, string $key, mixed $value): void
+            {
+                $this->data["{$moduleKey}/{$key}"] = $value;
+            }
+
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
+            {
+                $this->data["{$moduleKey}/{$key}@{$userId}"] = $value;
+            }
+
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
+            {
+                return false;
+            }
+
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array
+            {
+                return [];
+            }
+
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array
+            {
+                return [];
+            }
+
+            public function remove(string $moduleKey, string $key): void
+            {
+            }
+
+            public function removeForUser(string $moduleKey, string $key, string $userId): void
+            {
+            }
+
+            public function has(string $moduleKey, string $key): bool
+            {
+                return false;
+            }
+
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool
+            {
+                return false;
+            }
+        };
+    }
+}
