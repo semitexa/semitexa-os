@@ -5,22 +5,34 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
 use Semitexa\Core\Attribute\AsPayloadHandler;
+use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
+use Semitexa\Os\Application\Service\NotesStore;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
  * Renders the Notes dialog body — a self-contained, interactive notes editor
- * (textarea persisted to localStorage) hosted inside the Notes dialog surface.
- * Standalone HTML because the Focus zone embeds it as an iframe.
+ * hosted inside the Notes dialog surface. Standalone HTML because the Focus
+ * zone embeds it as an iframe. The note is the signed-in person's own
+ * ({@see NotesStore}), handed to the page in a JSON block and saved back
+ * through POST /os/notes.
  */
 #[AsPayloadHandler(payload: NotesAppPayload::class, resource: ResourceResponse::class)]
 final class NotesAppHandler implements TypedHandlerInterface
 {
+    #[InjectAsReadonly]
+    protected NotesStore $notes;
+
     public function handle(NotesAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        // JSON_HEX_TAG: a note holding "</script>" must not end the data block.
+        $data = (string) json_encode(
+            ['text' => $this->notes->read() ?? '', 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE,
+        );
         $html = <<<'HTML'
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,8 +53,9 @@ final class NotesAppHandler implements TypedHandlerInterface
 </style><script src="__THEME_SYNC_JS__"></script>
 </head>
 <body>
-  <div class="bar">📝 <b>Notes</b> · local to this device <span class="saved" id="saved">saved</span></div>
+  <div class="bar">📝 <b>Notes</b> · yours only <span class="saved" id="saved">saved</span></div>
   <textarea id="n" placeholder="Write something…"></textarea>
+<script type="application/json" id="notes-data">__NOTES_DATA__</script>
 <script src="__NOTES_APP_JS__"></script>
 </body></html>
 HTML;
@@ -51,7 +64,10 @@ HTML;
             ->setContent(CspNonce::stamp(strtr($html, [
                 '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
                 '__NOTES_APP_JS__' => AssetManager::getUrl('js/notes-app.js', 'os'),
+                '__NOTES_DATA__' => $data,
             ])))
-            ->setHeader('Content-Type', 'text/html; charset=utf-8');
+            ->setHeader('Content-Type', 'text/html; charset=utf-8')
+            // The page carries the person's note: no cache keeps a copy.
+            ->setHeader('Cache-Control', 'no-store');
     }
 }
