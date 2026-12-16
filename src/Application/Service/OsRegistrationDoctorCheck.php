@@ -20,12 +20,18 @@ final class OsRegistrationDoctorCheck implements DoctorCheckInterface
 {
     public function run(): DoctorResult
     {
-        return self::verdict((string) Environment::getEnvValue('PLATFORM_USER_VERIFY_URL'));
+        $confirmPath = (string) Environment::getEnvValue('SEMITEXA_OS_SIGNUP_CONFIRM_PATH');
+
+        return self::verdict((string) Environment::getEnvValue('PLATFORM_USER_VERIFY_URL'), $confirmPath === '' ? '/os/signup/confirm' : $confirmPath);
     }
 
-    public static function verdict(string $verifyUrl): DoctorResult
+    public static function verdict(string $verifyUrl, string $confirmPath = '/os/signup/confirm'): DoctorResult
     {
         if (MailPasswordResetMailer::validTemplate($verifyUrl)) {
+            $problem = OsRegistration::linkProblem($verifyUrl, $confirmPath);
+            if ($problem !== null) {
+                return DoctorResult::warn('No site can open self-registration: ' . $problem . '.');
+            }
             $host = (string) parse_url($verifyUrl, PHP_URL_HOST);
 
             // One URL for the install, so one site: another would mail its people a link to this one.

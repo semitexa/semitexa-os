@@ -41,7 +41,7 @@ final class OsSignUpConfirmSubmitHandler extends OsSignUpPages implements TypedH
             return $refused;
         }
 
-        return match ($this->signUp->verify($payload->getToken(), $payload->getPassword())->outcome) {
+        return match ($this->signUp->verify($payload->getToken(), $payload->getPassword(), null, $this->registration->site())->outcome) {
             SignUpOutcome::Verified => $this->page($resource, OsSignUpResource::DONE, ''),
             SignUpOutcome::PasswordMismatch => $again('That is not the password you signed up with.'),
             default => $this

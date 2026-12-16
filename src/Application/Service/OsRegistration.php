@@ -108,8 +108,36 @@ class OsRegistration
                 $this->linkHost() ?? 'nowhere',
                 $this->host() === '' ? 'no host' : $this->host(),
             ),
-            default => null,
+            default => self::linkProblem($this->verifyUrl, $this->confirmPath),
         };
+    }
+
+    /**
+     * What is wrong with the mailed link itself, if anything (review, os#58):
+     * it carries the way to set a password, so plain http only on a local
+     * development host; and it has to open this package's confirmation page,
+     * or every mail sent would land on a 404 no later fix can reach. A
+     * project's own mailer (no URL) is its own business.
+     */
+    public static function linkProblem(string $verifyUrl, string $confirmPath): ?string
+    {
+        $host = parse_url($verifyUrl, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return null;
+        }
+        $host = strtolower($host);
+        $scheme = strtolower((string) parse_url($verifyUrl, PHP_URL_SCHEME));
+        $local = in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)
+            || str_ends_with($host, '.test') || str_ends_with($host, '.localhost');
+        if ($scheme !== 'https' && !$local) {
+            return sprintf('the confirmation links go over plain %s to %s, and they lead to setting a password: PLATFORM_USER_VERIFY_URL must be https', $scheme === '' ? 'text' : $scheme, $host);
+        }
+        $path = (string) parse_url($verifyUrl, PHP_URL_PATH);
+        if (rtrim($path, '/') !== rtrim($confirmPath, '/')) {
+            return sprintf('the confirmation links open %s, but this site confirms at %s', $path === '' ? '/' : $path, $confirmPath);
+        }
+
+        return null;
     }
 
     /**

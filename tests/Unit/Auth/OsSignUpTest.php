@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\Event\EventDispatcherInterface;
 use Semitexa\Core\Http\PayloadHydrator;
+use Semitexa\Core\Support\DoctorStatus;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Core\RateLimit\InMemoryRateLimitStore;
 use Semitexa\Core\RateLimit\RateLimiter;
@@ -73,6 +74,7 @@ final class OsSignUpTest extends TestCase
     private array $mails = [];
     private bool $mailerConfigured = true;
     private ?string $site = self::SITE;
+    private string $verifyUrl = 'https://museum.example.test/os/signup/confirm?token={token}';
     private string $host = 'museum.example.test';
 
     protected function setUp(): void
@@ -132,6 +134,54 @@ final class OsSignUpTest extends TestCase
 
         self::assertNull($this->signInPage($session)->getRenderContext()['signUpPath'] ?? null);
         self::assertSame(404, $this->handler(new OsSignUpHandler(), $session)->handle(new OsSignUpPayload(), new OsSignUpResource())->getStatusCode());
+    }
+
+    /**
+     * The link leads to setting a password: https, unless the host is a local
+     * development one; and it must open this site's confirmation page, or
+     * every mail sent lands on a 404 (review, os#58).
+     */
+    #[Test]
+    public function the_mailed_link_must_be_https_and_open_this_site_s_confirmation_page(): void
+    {
+        $this->host = 'museum.example.com';
+        foreach ([
+            'http://museum.example.com/os/signup/confirm?token={token}' => 'go over plain http to museum.example.com',
+            'https://museum.example.com/signup/verify?token={token}' => 'open /signup/verify, but this site confirms at /os/signup/confirm',
+        ] as $url => $why) {
+            $this->verifyUrl = $url;
+            $body = json_decode((string) $this->toggle(true)->getContent(), true);
+            self::assertIsArray($body);
+            self::assertStringContainsString($why, self::text($body['error'] ?? null), $url);
+            self::assertSame(DoctorStatus::Warn, OsRegistrationDoctorCheck::verdict($url)->status, $url);
+        }
+        self::assertNull($this->settings->get('os', 'registration.open'));
+
+        // Plain http on a local development host is fine.
+        $this->host = 'museum.test';
+        $this->verifyUrl = 'http://museum.test/os/signup/confirm?token={token}';
+        self::assertSame(['ok' => true, 'open' => true, 'why' => null], json_decode((string) $this->toggle(true)->getContent(), true));
+    }
+
+    /**
+     * A link of another site's member is no link here, though both sites run
+     * the confirmation page: the page passes its site (review, os#58).
+     */
+    #[Test]
+    public function a_link_of_another_site_s_member_activates_nothing_here(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $this->handler(new OsSignUpSubmitHandler(), $session)->handle($this->signUp('anna@example.test', self::formToken($session)), new OsSignUpResource());
+        $anna = array_values($this->rows)[0];
+        $link = $this->mails[0]['token'];
+
+        $this->site = 'clinic';
+        $this->open();
+        $there = $this->handler(new OsSignUpConfirmSubmitHandler(), $session)->handle($this->confirm($link, self::PASSWORD, self::formToken($session)), new OsSignUpResource());
+
+        self::assertSame('This link no longer works. Sign up again for a new one.', $there->getRenderContext()['error'] ?? null);
+        self::assertSame(UserStatus::Pending, $this->rows[$anna->getId()]->getStatus());
     }
 
     #[Test]
@@ -315,20 +365,24 @@ final class OsSignUpTest extends TestCase
     public function the_pages_read_what_the_link_and_the_forms_send(): void
     {
         $link = PayloadHydrator::hydrate(new OsSignUpConfirmPayload(), new Request('GET', '/os/signup/confirm?token=abc123', [], ['token' => 'abc123'], [], [], []));
+        self::assertInstanceOf(OsSignUpConfirmPayload::class, $link);
         self::assertSame('abc123', $link->getToken());
 
         $form = PayloadHydrator::hydrate(new OsSignUpSubmitPayload(), new Request('POST', '/os/signup', ['Content-Type' => 'application/x-www-form-urlencoded'], [], [
             'name' => 'Anna', 'email' => 'anna@example.test', 'password' => self::PASSWORD, 'password_confirm' => self::PASSWORD, 'csrf_token' => 'tok',
         ], [], []));
+        self::assertInstanceOf(OsSignUpSubmitPayload::class, $form);
         self::assertSame(['Anna', 'anna@example.test', self::PASSWORD, self::PASSWORD, 'tok'], [$form->getName(), $form->getEmail(), $form->getPassword(), $form->getPasswordConfirm(), $form->getCsrfToken()]);
 
         $confirm = PayloadHydrator::hydrate(new OsSignUpConfirmSubmitPayload(), new Request('POST', '/os/signup/confirm', ['Content-Type' => 'application/x-www-form-urlencoded'], [], [
             'token' => 'abc123', 'password' => self::PASSWORD, 'csrf_token' => 'tok',
         ], [], []));
+        self::assertInstanceOf(OsSignUpConfirmSubmitPayload::class, $confirm);
         self::assertSame(['abc123', self::PASSWORD, 'tok'], [$confirm->getToken(), $confirm->getPassword(), $confirm->getCsrfToken()]);
 
         // The password never from the URL: the confirmation form's stays body-only.
         $leaked = PayloadHydrator::hydrate(new OsSignUpConfirmSubmitPayload(), new Request('POST', '/os/signup/confirm?password=x', [], ['password' => 'from-the-url'], [], [], []));
+        self::assertInstanceOf(OsSignUpConfirmSubmitPayload::class, $leaked);
         self::assertSame('', $leaked->getPassword());
     }
 
@@ -390,7 +444,7 @@ final class OsSignUpTest extends TestCase
         $registration = new OsRegistration();
         $site = $this->site;
         self::set($registration, 'settings', $this->settings);
-        self::set($registration, 'verifyUrl', 'https://museum.example.test/os/signup/confirm?token={token}');
+        self::set($registration, 'verifyUrl', $this->verifyUrl);
         self::set($registration, 'request', new Request('GET', '/os/signup', ['Host' => $this->host], [], [], [], []));
         self::set($registration, 'signUp', $this->signUpService());
         self::set($registration, 'tenants', new class ($site) implements TenantContextStoreInterface {
