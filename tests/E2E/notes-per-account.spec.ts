@@ -33,3 +33,58 @@ test('the owner takes the device note once, and the note then lives with the acc
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.locator('#n')).toHaveValue('kept with the account');
 });
+
+/**
+ * The save queue (CodeRabbit and an independent review on os#56): a text typed
+ * back to the stored one, with the page hidden at once, while a different save
+ * is on its way is still sent; and so is one typed back after a save whose
+ * answer was lost although the server wrote it.
+ */
+test('a text typed back is saved, whether the other save was on its way or its answer was lost', async ({ page }) => {
+    await signIn(page);
+    const note = page.locator('#n');
+    const posted = () => page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
+    const serverText = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        return note.inputValue();
+    };
+
+    await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
+    let saved = posted();
+    await note.fill('A');
+    await saved;
+
+    // B's save is held on the wire; meanwhile the person types A back.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/os/notes', async (route) => {
+        await held;
+        await route.continue();
+    }, { times: 1 });
+    await note.fill('B');
+    await page.waitForTimeout(700);
+    // Typed back and the page hidden at once, inside the half second: the
+    // pending edit must not be dropped because it equals what was stored.
+    await note.fill('A');
+    await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    saved = posted();
+    release();
+    await saved; // B lands
+    await posted(); // and A follows it
+    expect(await serverText()).toBe('A');
+
+    // C is written by the server but its answer never reaches the page.
+    await page.route('**/os/notes', async (route) => {
+        await route.fetch();
+        await route.abort('connectionreset');
+    }, { times: 1 });
+    await note.fill('C');
+    await expect(page.locator('#saved')).toContainText('not saved');
+    saved = posted();
+    await note.fill('A');
+    expect((await saved).status()).toBe(200);
+    expect(await serverText()).toBe('A');
+});

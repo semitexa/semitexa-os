@@ -23,9 +23,8 @@ final class NotesSaveHandler implements TypedHandlerInterface
     public function handle(NotesSavePayload $payload, ResourceResponse $resource): ResourceResponse
     {
         try {
-            // A dropped save is not an error: a newer one from the same page is kept.
-            $kept = $this->notes->write($payload->getText(), $payload->getPage(), $payload->getSeq());
-            $body = ['ok' => true, 'stale' => !$kept];
+            $this->notes->write($payload->getText());
+            $body = ['ok' => true];
         } catch (\InvalidArgumentException $e) {
             $resource->setStatusCode(422);
             $body = ['ok' => false, 'error' => $e->getMessage()];
