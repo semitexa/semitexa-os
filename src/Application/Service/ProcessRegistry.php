@@ -258,19 +258,24 @@ final class ProcessRegistry
         // (every account's retained ones), never push a live one out.
         $live = $newest(self::MAX_LISTED, Operator::NotEquals, ProcessStatus::Done, ProcessStatus::Failed);
         $room = self::MAX_LISTED - count($live);
-        $finished = [];
+        $read = $live;
         if ($room > 0) {
             foreach ([ProcessStatus::Done, ProcessStatus::Failed] as $status) {
-                $finished = [...$finished, ...$newest($room, Operator::Equals, $status)];
+                $read = [...$read, ...$newest($room, Operator::Equals, $status)];
             }
-            usort($finished, static fn (Process $a, Process $b): int => ($b->getUpdatedAt()?->getTimestamp() ?? 0) <=> ($a->getUpdatedAt()?->getTimestamp() ?? 0));
-            $finished = array_slice($finished, 0, $room);
         }
-        // The reads are separate statements: a process that finished between
-        // them comes back from both. The later read is the newer state.
-        $finishedIds = array_flip(array_map(static fn (Process $p): string => $p->getId(), $finished));
-        $live = array_filter($live, static fn (Process $p): bool => !isset($finishedIds[$p->getId()]));
-        $rows = [...array_values($live), ...$finished];
+        // The reads are separate statements: a process whose status changed
+        // between them comes back from more than one. The later read is the
+        // newer state, so it is the one kept.
+        $once = [];
+        foreach ($read as $p) {
+            $once[$p->getId()] = $p;
+        }
+        $isFinished = static fn (Process $p): bool => in_array($p->statusEnum(), [ProcessStatus::Done, ProcessStatus::Failed], true);
+        $live = array_values(array_filter($once, static fn (Process $p): bool => !$isFinished($p)));
+        $finished = array_values(array_filter($once, $isFinished));
+        usort($finished, static fn (Process $a, Process $b): int => ($b->getUpdatedAt()?->getTimestamp() ?? 0) <=> ($a->getUpdatedAt()?->getTimestamp() ?? 0));
+        $rows = [...$live, ...array_slice($finished, 0, max(0, self::MAX_LISTED - count($live)))];
 
         $deadline = (new \DateTimeImmutable())->getTimestamp() - self::STALL_TTL_SECONDS;
         foreach ($rows as $i => $p) {
