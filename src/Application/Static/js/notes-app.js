@@ -49,12 +49,19 @@ if(D.adoptDeviceNote&&local&&!t.value){
 }
 t.addEventListener('input',function(){clearTimeout(st);st=setTimeout(function(){want(t.value);},500);});
 // Closing the window within the half second would lose the last edit: send it
-// with keepalive, which outlives the page. Never beside a save on its way, so
-// two saves never overlap; that one's own follow-up sends the edit if the
-// page is still there.
+// with keepalive, which outlives the page. It takes its place in the queue
+// like any save: never beside one on its way (that one's follow-up sends the
+// edit if the page is still there), and a page shown again before it lands
+// waits for it, so a later save never goes out beside it.
 function flush(){
   clearTimeout(st); wanted=t.value;
-  if(!inflight&&wanted!==stored){post(wanted,true).catch(function(){});}
+  if(inflight||wanted===stored) return;
+  var text=wanted; inflight=true;
+  post(text,true)
+    .then(function(r){return r.json().catch(function(){return {ok:false};});})
+    .then(function(b){stored=b.ok?text:null;})
+    .catch(function(){stored=null;})
+    .finally(function(){inflight=false;pump();});
 }
 window.addEventListener('pagehide',flush);
 document.addEventListener('visibilitychange',function(){

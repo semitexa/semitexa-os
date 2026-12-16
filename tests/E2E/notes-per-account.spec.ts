@@ -49,9 +49,12 @@ test('a text typed back is saved, whether the other save was on its way or its a
         return note.inputValue();
     };
 
+    // Texts of this run only: a second run on the same database must still post.
+    const run = Date.now().toString(36);
+    const [A, B, C] = ['A', 'B', 'C'].map((x) => `${x}-${run}`);
     await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
     let saved = posted();
-    await note.fill('A');
+    await note.fill(A);
     await saved;
 
     // B's save is held on the wire; meanwhile the person types A back.
@@ -61,12 +64,12 @@ test('a text typed back is saved, whether the other save was on its way or its a
         await held;
         await route.continue();
     }, { times: 1 });
-    await note.fill('B');
+    await note.fill(B);
     await page.waitForTimeout(700);
     // Typed back and the page hidden at once, inside the half second, while B
     // is on its way: the close-time save waits (none goes beside B), and the
     // edit must not be dropped because it equals what was stored before.
-    await note.fill('A');
+    await note.fill(A);
     await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -84,20 +87,62 @@ test('a text typed back is saved, whether the other save was on its way or its a
     });
     release();
     await both; // B lands, and A follows it
-    expect(await serverText()).toBe('A');
+    expect(await serverText()).toBe(A);
 
     // C is written by the server but its answer never reaches the page.
     await page.route('**/os/notes', async (route) => {
         await route.fetch();
         await route.abort('connectionreset');
     }, { times: 1 });
-    await note.fill('C');
+    await note.fill(C);
     await expect(page.locator('#saved')).toContainText('not saved');
     // The server did keep C: the page's own copy of the note says so.
     const onServer = await (await page.request.get('/os/app/notes')).text();
-    expect(onServer).toContain('"text":"C"');
+    expect(onServer).toContain(`"text":"${C}"`);
     saved = posted();
-    await note.fill('A');
+    await note.fill(A);
     expect((await saved).status()).toBe(200);
-    expect(await serverText()).toBe('A');
+    expect(await serverText()).toBe(A);
+});
+
+/**
+ * CodeRabbit on os#56: a save sent as the page hides must keep its place in
+ * the queue. Shown again before it lands, the page must not send a later save
+ * beside it, or the late one could overwrite the newer text.
+ */
+test('a save sent on hide holds the queue until it lands', async ({ page }) => {
+    await signIn(page);
+    const note = page.locator('#n');
+    const run = Date.now().toString(36);
+    const [B, C] = ['B', 'C'].map((x) => `${x}-${run}`);
+    await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
+
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/os/notes', async (route) => {
+        await held;
+        await route.continue();
+    }, { times: 1 });
+    const setVisibility = (state: 'hidden' | 'visible') => page.evaluate((v) => {
+        Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+
+    const posts: string[] = [];
+    page.on('request', (r) => {
+        if (r.url().endsWith('/os/notes') && r.method() === 'POST') posts.push(JSON.parse(r.postData() ?? '{}').text);
+    });
+    await note.fill(B);
+    await setVisibility('hidden'); // B goes at once, held on the wire
+    await setVisibility('visible');
+    await note.fill(C);
+    await page.waitForTimeout(800); // the debounce has fired: C must still wait for B
+    expect(posts, 'nothing goes beside the held save').toEqual([B]);
+
+    const landed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().postDataJSON()?.text === C);
+    release();
+    expect((await landed).status()).toBe(200);
+    expect(posts).toEqual([B, C]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(note).toHaveValue(C);
 });
