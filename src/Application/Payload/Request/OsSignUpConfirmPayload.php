@@ -29,7 +29,13 @@ final class OsSignUpConfirmPayload
         return $this->token;
     }
 
-    public function setToken(#[\SensitiveParameter] string $token): void
+    /**
+     * Not #[\SensitiveParameter]: the hydrator takes a sensitive value from a
+     * body only, and this one comes in the mailed link's query, so the page
+     * answered 404 to every link (review, os#58). The link works once, the page
+     * sends no Referer, and the form posts the token in its body.
+     */
+    public function setToken(string $token): void
     {
         $this->token = $token;
     }

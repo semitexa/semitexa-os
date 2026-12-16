@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\Event\EventDispatcherInterface;
+use Semitexa\Core\Http\PayloadHydrator;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Core\RateLimit\InMemoryRateLimitStore;
 use Semitexa\Core\RateLimit\RateLimiter;
@@ -285,10 +286,50 @@ final class OsSignUpTest extends TestCase
     #[Test]
     public function an_admin_opens_and_closes_it(): void
     {
-        self::assertSame(['ok' => true, 'open' => true], json_decode((string) $this->toggle(true)->getContent(), true));
+        self::assertSame(['ok' => true, 'open' => true, 'why' => null], json_decode((string) $this->toggle(true)->getContent(), true));
         self::assertSame('1', $this->settings->get('os', 'registration.open'));
-        self::assertSame(['ok' => true, 'open' => false], json_decode((string) $this->toggle(false)->getContent(), true));
+        self::assertSame(['ok' => true, 'open' => false, 'why' => null], json_decode((string) $this->toggle(false)->getContent(), true));
         self::assertSame('0', $this->settings->get('os', 'registration.open'));
+    }
+
+    /**
+     * Opened, then the mailer went away: Settings must still show it opened and
+     * let it be closed, or it reopens by itself when the mailer is back (review, os#58).
+     */
+    #[Test]
+    public function a_site_opened_before_its_mailer_went_away_can_still_close_it(): void
+    {
+        $this->open();
+        $this->mailerConfigured = false;
+
+        self::assertSame(['ok' => true, 'open' => false, 'why' => 'no mailer is configured, so no confirmation link would reach anyone'], json_decode((string) $this->toggle(false)->getContent(), true));
+        self::assertSame('0', $this->settings->get('os', 'registration.open'));
+    }
+
+    /**
+     * Through the hydrator, as a request arrives: the link's token comes in the
+     * query, and core takes a #[\SensitiveParameter] value from a body only, so
+     * every mailed link answered 404 (review, os#58). The forms' own field names too.
+     */
+    #[Test]
+    public function the_pages_read_what_the_link_and_the_forms_send(): void
+    {
+        $link = PayloadHydrator::hydrate(new OsSignUpConfirmPayload(), new Request('GET', '/os/signup/confirm?token=abc123', [], ['token' => 'abc123'], [], [], []));
+        self::assertSame('abc123', $link->getToken());
+
+        $form = PayloadHydrator::hydrate(new OsSignUpSubmitPayload(), new Request('POST', '/os/signup', ['Content-Type' => 'application/x-www-form-urlencoded'], [], [
+            'name' => 'Anna', 'email' => 'anna@example.test', 'password' => self::PASSWORD, 'password_confirm' => self::PASSWORD, 'csrf_token' => 'tok',
+        ], [], []));
+        self::assertSame(['Anna', 'anna@example.test', self::PASSWORD, self::PASSWORD, 'tok'], [$form->getName(), $form->getEmail(), $form->getPassword(), $form->getPasswordConfirm(), $form->getCsrfToken()]);
+
+        $confirm = PayloadHydrator::hydrate(new OsSignUpConfirmSubmitPayload(), new Request('POST', '/os/signup/confirm', ['Content-Type' => 'application/x-www-form-urlencoded'], [], [
+            'token' => 'abc123', 'password' => self::PASSWORD, 'csrf_token' => 'tok',
+        ], [], []));
+        self::assertSame(['abc123', self::PASSWORD, 'tok'], [$confirm->getToken(), $confirm->getPassword(), $confirm->getCsrfToken()]);
+
+        // The password never from the URL: the confirmation form's stays body-only.
+        $leaked = PayloadHydrator::hydrate(new OsSignUpConfirmSubmitPayload(), new Request('POST', '/os/signup/confirm?password=x', [], ['password' => 'from-the-url'], [], [], []));
+        self::assertSame('', $leaked->getPassword());
     }
 
     private function open(): void

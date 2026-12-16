@@ -27,10 +27,11 @@ final class RegistrationUpdateHandler implements TypedHandlerInterface
         try {
             $this->registration->setOpen($payload->isOpen());
             $status = 200;
-            $body = ['ok' => true, 'open' => $this->registration->isOpen()];
+            // What the site chose, and why it does not work here when it does not.
+            $body = ['ok' => true, 'open' => $this->registration->openedBySite(), 'why' => $this->registration->whyClosed()];
         } catch (\RuntimeException $e) {
             $status = 422;
-            $body = ['ok' => false, 'open' => false, 'error' => $e->getMessage()];
+            $body = ['ok' => false, 'open' => $this->registration->openedBySite(), 'error' => $e->getMessage()];
         }
 
         return $resource

@@ -154,12 +154,16 @@ HTML;
         if (!isset($this->registration) || ($role !== UserRole::Owner && $role !== UserRole::Admin)) {
             return '';
         }
-        $open = $this->registration->isOpen();
-        $why = $open ? null : $this->registration->whyClosed();
+        // The switch shows what the site chose, the hint whether it can work: shown
+        // from isOpen(), a site opened before its mailer went away read as closed and
+        // could not be closed, then opened again by itself once the mailer was back
+        // (review, os#58).
+        $opened = $this->registration->openedBySite();
+        $why = $this->registration->whyClosed();
 
         return strtr(self::REGISTRATION_SECTION, [
-            '%CHECKED%' => $open ? ' checked' : '',
-            '%WHY%' => $why === null ? '' : $enc('Cannot open here: ' . $why . '.'),
+            '%CHECKED%' => $opened ? ' checked' : '',
+            '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
         ]);
     }
 

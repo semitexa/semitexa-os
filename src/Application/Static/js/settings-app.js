@@ -84,6 +84,7 @@ if(reg){
       var d=await r.json().catch(function(){return {};});
       reg.checked=!!d.open;
       if(!r.ok||!d.ok){ rhint.textContent=d.error||'Could not change registration.'; rhint.className='hint err'; }
+      else if(d.open&&d.why){ rhint.textContent='Opened, but it does not work here: '+d.why+'.'; rhint.className='hint err'; }
       else { rhint.textContent=d.open?'Open: the sign-in page links to the sign-up form.':'Closed.'; rhint.className='hint ok'; }
     }catch(err){ reg.checked=!want; rhint.textContent=err.message||'Could not change registration.'; rhint.className='hint err'; }
     reg.disabled=false;

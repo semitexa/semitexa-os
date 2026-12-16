@@ -126,7 +126,7 @@
     text-align: center;
 }
 
-.os-login__alt a {
+.os-login__alt a:not(.os-login__submit) {
     color: var(--os-text-2, #cdd9ee);
 }
 
