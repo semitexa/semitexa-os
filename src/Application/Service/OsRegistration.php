@@ -139,9 +139,12 @@ class OsRegistration
         }
         // In the query, where the page reads it, after the mailer's substitution: a browser never
         // sends a #fragment, and an encoded %7Btoken%7D is no placeholder the mailer fills (review, os#58).
-        parse_str((string) parse_url(str_replace('{token}', 'probe-token-1', $verifyUrl), PHP_URL_QUERY), $query);
-        if (($query['token'] ?? null) !== 'probe-token-1') {
-            return 'the confirmation links do not carry the token as ?token={token}, where the confirmation page reads it';
+        // Two probes: a literal token=probe in the URL round-trips one, never both.
+        foreach (['probe-token-1', 'probe-token-2'] as $probe) {
+            parse_str((string) parse_url(str_replace('{token}', $probe, $verifyUrl), PHP_URL_QUERY), $query);
+            if (($query['token'] ?? null) !== $probe) {
+                return 'the confirmation links do not carry the token as ?token={token}, where the confirmation page reads it';
+            }
         }
 
         return null;
