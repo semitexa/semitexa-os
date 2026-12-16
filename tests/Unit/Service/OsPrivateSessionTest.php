@@ -1,0 +1,180 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Service;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Os\Application\Service\OsSessionStore;
+use Semitexa\Os\Domain\Enum\IntentDecision;
+use Semitexa\Os\Domain\Model\IntentOutcome;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * The session log, what a person asked the assistant and what ran, is their
+ * own (tk-osbase-isolation-suite): it feeds "continue where you were" and the
+ * suggestions, and a colleague is shown neither. The site's log from before it
+ * was per person stays the owner's and the admins'.
+ */
+final class OsPrivateSessionTest extends TestCase
+{
+    private ?AuthenticatableInterface $userBefore = null;
+
+    private ?AuthResult $resultBefore = null;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+    }
+
+    protected function tearDown(): void
+    {
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+    }
+
+    #[Test]
+    public function what_one_person_asked_the_other_is_not_shown(): void
+    {
+        $session = self::session($settings = self::settings());
+
+        $this->signIn('anna');
+        $session->record(new IntentOutcome('open my tax report', IntentDecision::Executed, skill: 'open-app'));
+        $this->signIn('bohdan');
+        $session->record(new IntentOutcome('what is the weather', IntentDecision::Answer));
+
+        self::assertSame(['what is the weather'], self::intents($session));
+        $his = $session->snapshot();
+        self::assertArrayHasKey('last_skill', $his);
+        self::assertNull($his['last_skill'], 'anna\'s skill is not his last one');
+        $this->signIn('anna');
+        self::assertSame(['open my tax report'], self::intents($session));
+        self::assertSame('open-app', $session->snapshot()['last_skill'] ?? null);
+        self::assertNull($settings->get('os', 'session'), 'the site log is untouched');
+    }
+
+    #[Test]
+    public function the_shared_log_from_before_stays_with_the_owner_and_admins(): void
+    {
+        $settings = self::settings();
+        $settings->set('os', 'session', (string) json_encode(['events' => [['intent' => 'the operator\'s question', 'decision' => 'answer']]]));
+        $session = self::session($settings);
+
+        foreach ([UserRole::Owner, UserRole::Admin] as $role) {
+            $this->signIn('olena', $role);
+            self::assertSame(['the operator\'s question'], self::intents($session), $role->value);
+        }
+        foreach ([UserRole::Editor, UserRole::Member] as $role) {
+            $this->signIn('anna', $role);
+            self::assertSame([], self::intents($session), $role->value . ' is not shown the operator\'s questions');
+        }
+    }
+
+    #[Test]
+    public function with_nobody_signed_in_the_site_s_log_is_read_and_written(): void
+    {
+        $settings = self::settings();
+        $session = self::session($settings);
+        AuthContextStore::clear();
+        $session->record(new IntentOutcome('from the desktop', IntentDecision::Answer));
+
+        self::assertSame(['from the desktop'], self::intents($session));
+        self::assertIsString($settings->get('os', 'session'));
+        self::assertStringContainsString('from the desktop', $settings->get('os', 'session'));
+    }
+
+    /** @return list<string> */
+    private static function intents(OsSessionStore $session): array
+    {
+        return array_map(static fn (array $e): string => is_string($e['intent'] ?? null) ? $e['intent'] : '', $session->events());
+    }
+
+    private function signIn(string $id, UserRole $role = UserRole::Editor): void
+    {
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
+    }
+
+    private static function session(SettingsStoreInterface $settings): OsSessionStore
+    {
+        $session = new OsSessionStore();
+        (new \ReflectionProperty($session, 'settings'))->setValue($session, $settings);
+
+        return $session;
+    }
+
+    private static function settings(): SettingsStoreInterface
+    {
+        return new class implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $data = [];
+
+            public function get(string $moduleKey, string $key): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}"] ?? null;
+            }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null;
+            }
+
+            public function set(string $moduleKey, string $key, mixed $value): void
+            {
+                $this->data["{$moduleKey}/{$key}"] = $value;
+            }
+
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
+            {
+                $this->data["{$moduleKey}/{$key}@{$userId}"] = $value;
+            }
+
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
+            {
+                return false;
+            }
+
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array
+            {
+                return [];
+            }
+
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array
+            {
+                return [];
+            }
+
+            public function remove(string $moduleKey, string $key): void
+            {
+            }
+
+            public function removeForUser(string $moduleKey, string $key, string $userId): void
+            {
+            }
+
+            public function has(string $moduleKey, string $key): bool
+            {
+                return false;
+            }
+
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool
+            {
+                return false;
+            }
+        };
+    }
+}
