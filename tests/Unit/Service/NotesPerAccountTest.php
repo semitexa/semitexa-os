@@ -60,6 +60,7 @@ final class NotesPerAccountTest extends TestCase
 
         $this->signIn('bohdan');
         self::assertNull($this->notes->read(), 'bohdan never saved one');
+        self::assertSame('', $this->pageData()['text'], 'his page carries a note block, and it is empty');
         self::assertStringNotContainsString('anna', $this->page());
         $this->save('bohdan\'s list');
 
@@ -161,6 +162,67 @@ final class NotesPerAccountTest extends TestCase
         self::assertSame('', $this->notes->read(), 'cleared, and not null: the note was written empty');
     }
 
+    /**
+     * A page numbers its saves: the window closing sends the last edit with
+     * keepalive while an earlier save may still be on its way, and whichever
+     * lands last must not be the older text.
+     */
+    #[Test]
+    public function an_older_save_from_the_same_page_never_overwrites_a_newer_one(): void
+    {
+        $this->signIn('anna');
+
+        self::assertTrue($this->notes->write('B, typed last', 'page-1', 2));
+        self::assertFalse($this->notes->write('A, sent first, landed last', 'page-1', 1), 'dropped');
+        self::assertFalse($this->notes->write('the same number again', 'page-1', 2), 'dropped');
+        self::assertSame('B, typed last', $this->notes->read());
+
+        self::assertTrue($this->notes->write('from another tab', 'page-2', 1), 'another page is newer by arrival');
+        self::assertSame('from another tab', $this->notes->read());
+        self::assertTrue($this->notes->write('no page at all'), 'a save with no page always lands');
+        self::assertSame('no page at all', $this->notes->read());
+    }
+
+    #[Test]
+    public function a_dropped_save_answers_ok_and_says_it_was_stale(): void
+    {
+        $this->signIn('anna');
+        $this->notes->write('newer', 'page-1', 5);
+
+        $payload = self::payload('older');
+        $payload->setPage('page-1');
+        $payload->setSeq(4);
+        $body = self::body($this->saveHandler()->handle($payload, new ResourceResponse()));
+
+        self::assertTrue($body['ok']);
+        self::assertTrue($body['stale'] ?? null);
+        self::assertSame('newer', $this->notes->read());
+    }
+
+    /** The ordering compares with the person's own note, not with the site's they fall back to. */
+    #[Test]
+    public function a_manager_s_first_save_is_not_held_back_by_the_site_s_note(): void
+    {
+        AuthContextStore::clear();
+        $this->notes->write('desktop', 'page-1', 9);
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertTrue($this->notes->write('olena\'s first', 'page-1', 1));
+        self::assertSame('olena\'s first', $this->notes->read());
+    }
+
+    #[Test]
+    public function a_page_id_or_number_out_of_shape_is_refused(): void
+    {
+        $payload = self::payload('x');
+        $payload->setPage('<script>');
+        self::assertArrayHasKey('page', $payload->validate());
+
+        $payload = self::payload('x');
+        $payload->setSeq(-1);
+        self::assertArrayHasKey('seq', $payload->validate());
+    }
+
     /** A request with no text must not wipe the note; "" is how it is cleared. */
     #[Test]
     public function a_save_that_names_no_text_is_refused(): void
@@ -225,10 +287,10 @@ final class NotesPerAccountTest extends TestCase
         return $data;
     }
 
-    /** @return array{ok: bool, error?: string} */
+    /** @return array{ok: bool, stale?: bool, error?: string} */
     private static function body(ResourceResponse $resource): array
     {
-        /** @var array{ok: bool, error?: string} $body */
+        /** @var array{ok: bool, stale?: bool, error?: string} $body */
         $body = json_decode($resource->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         return $body;
