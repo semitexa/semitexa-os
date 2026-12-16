@@ -21,19 +21,20 @@ use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 )]
 final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
 {
-    private string $text = '';
+    /** Null when the request named no text: '' clears the note, a missing field must not. */
+    private ?string $text = null;
 
     /**
      * @return array<string, list<string>>
      */
     public function validate(): array
     {
-        return [];
+        return $this->text === null ? ['text' => ['The note\'s text is required; send "" to clear it.']] : [];
     }
 
     public function getText(): string
     {
-        return $this->text;
+        return $this->text ?? '';
     }
 
     public function setText(string $text): void

@@ -88,7 +88,25 @@ final class NotesPerAccountTest extends TestCase
 
         self::assertSame('desktop note', $this->notes->read());
         $this->signIn('anna');
-        self::assertNull($this->notes->read(), 'an account does not inherit the desktop\'s note');
+        self::assertNull($this->notes->read(), 'an editor does not inherit the desktop\'s note');
+        $this->signIn('member', UserRole::Member);
+        self::assertNull($this->notes->read(), 'nor does a member');
+    }
+
+    /** Turning sign-in on does not lose the desktop's note: whoever the console served then still reads it. */
+    #[Test]
+    public function the_owner_keeps_the_desktop_s_note_once_sign_in_is_on(): void
+    {
+        AuthContextStore::clear();
+        $this->save('desktop note');
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame('desktop note', $this->notes->read());
+        self::assertFalse($this->notes->mayAdoptDeviceNote(), 'the desktop note is theirs; no browser text is taken over it');
+
+        $this->save('olena\'s own');
+        AuthContextStore::clear();
+        self::assertSame('desktop note', $this->notes->read(), 'the owner\'s own note never lands in the site\'s');
     }
 
     /** The text an older version left in the browser belongs to whoever the console served then. */
@@ -125,6 +143,40 @@ final class NotesPerAccountTest extends TestCase
         self::assertSame(422, $resource->getStatusCode());
         self::assertFalse(self::body($resource)['ok']);
         self::assertSame('kept', $this->notes->read());
+    }
+
+    #[Test]
+    public function a_note_at_the_cap_multibyte_or_empty_is_kept_as_written(): void
+    {
+        $this->signIn('anna');
+
+        $this->save(str_repeat('x', NotesStore::MAX_BYTES));
+        self::assertSame(NotesStore::MAX_BYTES, strlen((string) $this->notes->read()));
+
+        $this->save('нотатка 📝');
+        self::assertSame('нотатка 📝', $this->notes->read());
+        self::assertSame('нотатка 📝', $this->pageData()['text']);
+
+        $this->save('');
+        self::assertSame('', $this->notes->read(), 'cleared, and not null: the note was written empty');
+    }
+
+    /** A request with no text must not wipe the note; "" is how it is cleared. */
+    #[Test]
+    public function a_save_that_names_no_text_is_refused(): void
+    {
+        self::assertArrayHasKey('text', (new NotesSavePayload())->validate());
+        self::assertSame([], self::payload('')->validate());
+    }
+
+    #[Test]
+    public function the_page_carrying_the_note_is_never_cached(): void
+    {
+        $this->signIn('anna');
+        $handler = new NotesAppHandler();
+        (new \ReflectionProperty($handler, 'notes'))->setValue($handler, $this->notes);
+
+        self::assertSame('no-store', $handler->handle(new NotesAppPayload(), new ResourceResponse())->getHeaders()['Cache-Control'] ?? null);
     }
 
     #[Test]

@@ -15,8 +15,10 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
  * It was kept in the browser's localStorage under one key, so whoever signed
  * in next on the same device read the note of whoever wrote it. Now it is a
  * personal setting ({@see OsPersonalSetting}): each account has its own, and a
- * desktop whose sign-in is off keeps the site's. It never falls back to the
- * site's value: a note is what a person typed.
+ * desktop whose sign-in is off keeps the site's. Only whoever the console
+ * served before (the owner or an admin) falls back to that site note, so the
+ * desktop's note is still theirs once sign-in is turned on; an editor or a
+ * member never sees it.
  */
 #[AsService]
 final class NotesStore
@@ -33,7 +35,7 @@ final class NotesStore
     /** The current person's note; null when they never saved one. */
     public function read(): ?string
     {
-        $value = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false);
+        $value = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
 
         return is_string($value) ? $value : null;
     }
@@ -51,7 +53,7 @@ final class NotesStore
      * Whether the Notes app may take the text an older version left in this
      * browser: only for whoever the console served before notes were a
      * person's own (the site's owner or an admin, or the desktop), and only
-     * while they have no note of their own. An editor or a member never takes
+     * while they have no note, their own or the site's. An editor or a member never takes
      * it: on a shared device it is somebody else's.
      */
     public function mayAdoptDeviceNote(): bool

@@ -66,6 +66,8 @@ HTML;
                 '__NOTES_APP_JS__' => AssetManager::getUrl('js/notes-app.js', 'os'),
                 '__NOTES_DATA__' => $data,
             ])))
-            ->setHeader('Content-Type', 'text/html; charset=utf-8');
+            ->setHeader('Content-Type', 'text/html; charset=utf-8')
+            // The page carries the person's note: no cache keeps a copy.
+            ->setHeader('Cache-Control', 'no-store');
     }
 }
