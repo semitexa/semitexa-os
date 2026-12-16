@@ -199,15 +199,26 @@ final class ProcessPerAccountTest extends TestCase
         $this->signIn('olena', UserRole::Admin);
         $listed = $registry->all();
         self::assertCount(100, $listed, 'still bounded');
-        $titles = array_map(static fn ($p): string => $p->getTitle(), $listed);
-        self::assertSame(['Job live', 'Site weaving'], array_slice($titles, 0, 2), 'the live ones first, newest first');
-        self::assertContains('Job failed', $titles, 'a failed row is finished too, and the newest finished are listed');
-        self::assertNotContains('Job 2', $titles, 'the oldest finished make the room');
+        // verify:accept-test-change two exact-list assertSame replace four partial checks (contains, not-contains, first item); each list pins more than they did (CodeRabbit os#50)
+        // The live ones first, newest first; then the newest finished, a failed
+        // one included, in the room left: the oldest finished make the room.
+        self::assertSame(
+            ['Job live', 'Site weaving', 'Job failed', ...self::jobsDownTo(5)],
+            array_map(static fn ($p): string => $p->getTitle(), $listed),
+        );
 
         $this->signIn('bohdan', UserRole::Member);
-        $his = array_map(static fn ($p): string => $p->getTitle(), $bohdan->all());
-        self::assertSame('Job live', $his[0], 'his own live one first');
-        self::assertNotContains('Site weaving', $his);
+        self::assertSame(
+            ['Job live', 'Job failed', ...self::jobsDownTo(4)],
+            array_map(static fn ($p): string => $p->getTitle(), $bohdan->all()),
+            'his own only, live first',
+        );
+    }
+
+    /** @return list<string> 'Job 101', 'Job 100', … down to 'Job $last' */
+    private static function jobsDownTo(int $last): array
+    {
+        return array_map(static fn (int $i): string => 'Job ' . $i, range(101, $last));
     }
 
     /**

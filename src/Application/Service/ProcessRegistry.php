@@ -266,7 +266,11 @@ final class ProcessRegistry
             usort($finished, static fn (Process $a, Process $b): int => ($b->getUpdatedAt()?->getTimestamp() ?? 0) <=> ($a->getUpdatedAt()?->getTimestamp() ?? 0));
             $finished = array_slice($finished, 0, $room);
         }
-        $rows = [...$live, ...$finished];
+        // The reads are separate statements: a process that finished between
+        // them comes back from both. The later read is the newer state.
+        $finishedIds = array_flip(array_map(static fn (Process $p): string => $p->getId(), $finished));
+        $live = array_filter($live, static fn (Process $p): bool => !isset($finishedIds[$p->getId()]));
+        $rows = [...array_values($live), ...$finished];
 
         $deadline = (new \DateTimeImmutable())->getTimestamp() - self::STALL_TTL_SECONDS;
         foreach ($rows as $i => $p) {
