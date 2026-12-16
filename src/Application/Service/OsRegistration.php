@@ -137,9 +137,10 @@ class OsRegistration
         if ($path !== $confirmPath) {
             return sprintf('the confirmation links open %s, but this site confirms at %s', $path === '' ? '/' : $path, $confirmPath);
         }
-        // In the query, where the page reads it: a browser never sends a #fragment.
-        parse_str((string) parse_url($verifyUrl, PHP_URL_QUERY), $query);
-        if (($query['token'] ?? null) !== '{token}') {
+        // In the query, where the page reads it, after the mailer's substitution: a browser never
+        // sends a #fragment, and an encoded %7Btoken%7D is no placeholder the mailer fills (review, os#58).
+        parse_str((string) parse_url(str_replace('{token}', 'probe-token-1', $verifyUrl), PHP_URL_QUERY), $query);
+        if (($query['token'] ?? null) !== 'probe-token-1') {
             return 'the confirmation links do not carry the token as ?token={token}, where the confirmation page reads it';
         }
 
