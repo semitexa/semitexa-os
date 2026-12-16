@@ -52,7 +52,7 @@ final class OsSessionStore
         ];
 
         try {
-            $events = $this->read();
+            $events = $this->own();
             $events[] = $event;
             if (count($events) > self::MAX_EVENTS) {
                 $events = array_slice($events, -self::MAX_EVENTS);
@@ -113,20 +113,57 @@ final class OsSessionStore
     }
 
     /**
+     * This person's history: their own log once they have one. Until then a
+     * site manager is shown the site's log from before it was per person,
+     * read here under the current role and never copied into their own log
+     * (an owner later made an editor no longer sees it; CodeRabbit, os#51).
+     * Never the two merged: the snapshot says "your last visit" and the
+     * suggestions "you asked this before", so a site entry beside the
+     * person's own would be passed off as theirs (CodeRabbit, os#52).
+     *
      * @return list<array<string, mixed>>
      */
     private function read(): array
     {
-        // Each person's own log: what they asked is not a colleague's to see
-        // or to be suggested. The site's log from before it was per person
-        // stays the owner's and the admins' (OsPersonalSetting).
-        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
+        $own = $this->own();
+        if ($own !== [] || OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
+            return $own;
+        }
+
+        return self::decode($this->settings()->get(self::MODULE, self::KEY));
+    }
+
+    /**
+     * Each person's own log: what they asked is not a colleague's to see or to
+     * be suggested. With no account (the desktop) it is the site's log.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function own(): array
+    {
+        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function decode(mixed $raw): array
+    {
         if (!is_string($raw) || $raw === '') {
             return [];
         }
         $data = json_decode($raw, true);
+        if (!is_array($data) || !is_array($data['events'] ?? null)) {
+            return [];
+        }
 
-        return is_array($data['events'] ?? null) ? array_values($data['events']) : [];
+        $events = [];
+        foreach ($data['events'] as $event) {
+            if (is_array($event)) {
+                /** @var array<string, mixed> $event */
+                $events[] = $event;
+            }
+        }
+
+        return $events;
     }
 
     /**

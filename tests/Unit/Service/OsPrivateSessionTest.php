@@ -83,6 +83,29 @@ final class OsPrivateSessionTest extends TestCase
         }
     }
 
+    /**
+     * The site's log is shown to a manager, never copied into their own: once
+     * they are made an editor they see only what they asked (CodeRabbit, os#51).
+     */
+    #[Test]
+    public function a_manager_s_own_log_never_takes_a_copy_of_the_site_s(): void
+    {
+        $settings = self::settings();
+        $settings->set('os', 'session', (string) json_encode(['events' => [['at' => '2026-12-01T10:00:00+00:00', 'intent' => 'the operator\'s question', 'decision' => 'answer']]]));
+        $session = self::session($settings);
+
+        $this->signIn('olena', UserRole::Admin);
+        self::assertSame(['the operator\'s question'], self::intents($session), 'an admin with no history of her own is shown the site\'s');
+        $session->record(new IntentOutcome('my own question', IntentDecision::Answer));
+        self::assertSame(['my own question'], self::intents($session), 'once she has her own, it alone is "her" history (CodeRabbit, os#52)');
+        self::assertSame('my own question', $session->snapshot()['last_intent'], 'and her last visit is hers');
+
+        $this->signIn('olena', UserRole::Editor);
+        self::assertSame(['my own question'], self::intents($session), 'made an editor, she keeps only her own');
+        $this->signIn('ivan', UserRole::Editor);
+        self::assertSame([], self::intents($session), 'an editor is never shown the site\'s log');
+    }
+
     #[Test]
     public function with_nobody_signed_in_the_site_s_log_is_read_and_written(): void
     {
