@@ -117,3 +117,20 @@
         transition: filter 120ms ease;
     }
 }
+
+/* A line under the form: "Create an account", "Back to sign in". */
+.os-login__alt {
+    margin: 18px 0 0;
+    font-size: 13px;
+    color: var(--os-text-mute, #8d9bb8);
+    text-align: center;
+}
+
+.os-login__alt a:not(.os-login__submit) {
+    color: var(--os-text-2, #cdd9ee);
+}
+
+.os-login__alt a.os-login__submit {
+    display: inline-block;
+    text-decoration: none;
+}

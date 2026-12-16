@@ -37,6 +37,9 @@
 
             <button class="os-login__submit" type="submit">Sign in</button>
         </form>
+        {% if signUpPath|default(null) %}
+            <p class="os-login__alt">New here? <a href="{{ signUpPath }}">Create an account</a></p>
+        {% endif %}
     </main>
 </body>
 </html>

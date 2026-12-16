@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Payload\Request\OsLoginSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
 use Semitexa\Platform\User\Domain\Service\SiteAccess;
 
@@ -45,6 +46,11 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
 
     #[InjectAsReadonly]
     protected OsAuthPolicy $policy;
+
+    /** Unset where the handler is built by hand (tests): no sign-up link then. */
+    /** Mutable: it reads the request's host. */
+    #[InjectAsMutable]
+    protected OsRegistration $registration;
 
     #[InjectAsReadonly]
     protected UserAuthenticator $authenticator;
@@ -150,7 +156,8 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
             )
             ->withEmail($email)
             ->withError($error)
-            ->withNotice(null);
+            ->withNotice(null)
+            ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 
     private function csrfHolds(string $submitted): bool

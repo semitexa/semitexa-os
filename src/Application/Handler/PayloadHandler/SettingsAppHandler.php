@@ -14,6 +14,8 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -38,6 +40,11 @@ final class SettingsAppHandler implements TypedHandlerInterface
     #[InjectAsMutable]
     protected SessionInterface $session;
 
+    /** Unset where the handler is built by hand (tests): no registration section then. */
+    /** Mutable: it reads the request's host. */
+    #[InjectAsMutable]
+    protected OsRegistration $registration;
+
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         // A signed-in account changes its own password here (POST /os/password).
@@ -57,6 +64,7 @@ final class SettingsAppHandler implements TypedHandlerInterface
         );
         $mustChange = $user !== null && $user->isPasswordIssuedByOperator();
         $passwordSection = $user === null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
+        $registrationSection = $this->registrationSection($user?->getRole(), $enc);
         $notice = $mustChange
             ? '<div class="notice">Your password was set by your operator. Choose your own to use the console.</div>'
             : '';
@@ -82,6 +90,8 @@ final class SettingsAppHandler implements TypedHandlerInterface
   .ok{color:var(--ok)} .err{color:var(--err)}
   .note{margin-top:20px;font-size:11px;color:var(--faint);line-height:1.5}
   .notice{margin-bottom:20px;padding:11px 13px;border-radius:9px;border:1px solid var(--accent);color:var(--strong);font-size:13px}
+  .check{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text);margin-bottom:8px}
+  .check input{width:auto;margin:0}
   h3{margin:28px 0 14px;font-size:14px;font-weight:600;color:var(--strong)}
   :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
     --accent:#37b7ff;--btn-text:#04121f;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
@@ -95,6 +105,7 @@ final class SettingsAppHandler implements TypedHandlerInterface
   %NOTICE%
   %NAMES_SECTION%
   %PASSWORD_SECTION%
+  %REGISTRATION_SECTION%
 <script type="application/json" id="settings-names">%NAMES_JSON%</script>
 <script src="__SETTINGS_APP_JS__"></script>
 </body></html>
@@ -122,6 +133,7 @@ HTML;
             '%NAMES_JSON%' => $namesJson,
             '%NOTICE%' => $notice,
             '%PASSWORD_SECTION%' => $passwordSection,
+            '%REGISTRATION_SECTION%' => $registrationSection,
             '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
             '__SETTINGS_APP_JS__' => AssetManager::getUrl('js/settings-app.js', 'os'),
         ]);
@@ -130,6 +142,36 @@ HTML;
             ->setContent(CspNonce::stamp($html))
             ->setHeader('Content-Type', 'text/html; charset=utf-8');
     }
+
+    /**
+     * Whether strangers may make their own account here: the site's owner or
+     * admin decides, an editor and a member are not shown it.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function registrationSection(?UserRole $role, \Closure $enc): string
+    {
+        if (!isset($this->registration) || ($role !== UserRole::Owner && $role !== UserRole::Admin)) {
+            return '';
+        }
+        // The switch shows what the site chose, the hint whether it can work: shown
+        // from isOpen(), a site opened before its mailer went away read as closed and
+        // could not be closed, then opened again by itself once the mailer was back
+        // (review, os#58).
+        $opened = $this->registration->openedBySite();
+        $why = $this->registration->whyClosed();
+
+        return strtr(self::REGISTRATION_SECTION, [
+            '%CHECKED%' => $opened ? ' checked' : '',
+            '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
+        ]);
+    }
+
+    private const REGISTRATION_SECTION = <<<'HTML'
+<h3>Registration</h3>
+  <label class="check" for="registration-open"><input id="registration-open" type="checkbox"%CHECKED%> People can make their own member account on this site</label>
+  <div class="hint" id="registration-hint">%WHY%</div>
+HTML;
 
     private const PASSWORD_SECTION = <<<'HTML'
 <h3>Password</h3>

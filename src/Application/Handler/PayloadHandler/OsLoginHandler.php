@@ -14,6 +14,7 @@ use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsRegistration;
 
 /**
  * Renders the sign-in form — or gets out of the way when there is nothing to
@@ -31,6 +32,11 @@ final class OsLoginHandler implements TypedHandlerInterface
 
     #[InjectAsReadonly]
     protected OsAuthPolicy $policy;
+
+    /** Unset where the handler is built by hand (tests): no sign-up link then. */
+    /** Mutable: it reads the request's host. */
+    #[InjectAsMutable]
+    protected OsRegistration $registration;
 
 
     public function handle(OsLoginPayload $payload, OsLoginResource $resource): OsLoginResource
@@ -52,7 +58,8 @@ final class OsLoginHandler implements TypedHandlerInterface
             )
             ->withEmail('')
             ->withError(null)
-            ->withNotice(null);
+            ->withNotice(null)
+            ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 
     private function sessionOrNull(): ?\Semitexa\Core\Session\SessionInterface
