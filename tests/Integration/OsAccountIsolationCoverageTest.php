@@ -62,6 +62,8 @@ final class OsAccountIsolationCoverageTest extends TestCase
         // Preferences, the skin and the Settings window (the assistant's name stays the site's).
         'Semitexa\\Os\\Application\\Payload\\Request\\PreferencesPayload' => [self::OWN, self::PREFERENCES],
         'Semitexa\\Os\\Application\\Payload\\Request\\PreferencesUpdatePayload' => [self::OWN, self::PREFERENCES],
+        // Whether strangers may sign up is the site's decision, made by its staff.
+        'Semitexa\\Os\\Application\\Payload\\Request\\RegistrationUpdatePayload' => [self::SHARED, 'whether the site takes new accounts is the site\'s, set by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\SettingsAppPayload' => [self::OWN, self::PREFERENCES],
         'Semitexa\\Os\\Application\\Payload\\Request\\SkinPayload' => [self::OWN, 'Semitexa\\Os\\Tests\\Unit\\Service\\OsPrivatePreferencesTest::the_skin_and_keyboard_layouts_are_a_person_s_own'],
         // Open windows.
@@ -126,6 +128,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Application/Service/OsPreferences.php' => 'assistant_name: the assistant is the site\'s and has one name (every other preference is in OsPreferences::PERSONAL)',
         'Application/Service/Weaver.php' => 'weave.cursor: how far the weaver has read the turn log, one log for the site',
         'Application/Service/OsGraph.php' => 'graph.self_node_id: the centre node of the site\'s workspace graph',
+        'Application/Service/OsRegistration.php' => 'registration.open: whether the site takes new accounts, set by its owner or admin',
         'Application/Service/OsPersonalSetting.php' => 'the site\'s value itself, written only when nobody is signed in (a desktop install)',
     ];
 

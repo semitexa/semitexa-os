@@ -42,6 +42,12 @@ final class OsLoginResource extends HtmlResponse implements ResourceInterface
         return $this->with('error', $error);
     }
 
+    /** Where "Create an account" leads; null while the site has not opened registration. */
+    public function withSignUp(?string $path): static
+    {
+        return $this->with('signUpPath', $path);
+    }
+
     public function withNotice(?string $notice): static
     {
         return $this->with('notice', $notice);

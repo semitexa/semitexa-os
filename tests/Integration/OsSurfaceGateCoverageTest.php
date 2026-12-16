@@ -277,6 +277,11 @@ final class OsSurfaceGateCoverageTest extends TestCase
         \Semitexa\Os\Application\Payload\Request\OsLoginPayload::class => 'the sign-in form',
         \Semitexa\Os\Application\Payload\Request\OsLoginSubmitPayload::class => 'its submit',
         \Semitexa\Os\Application\Payload\Request\OsLogoutPayload::class => 'signing out',
+        // Self-registration: a visitor without an account. 404 until the site opens it.
+        \Semitexa\Os\Application\Payload\Request\OsSignUpPayload::class => 'the sign-up form',
+        \Semitexa\Os\Application\Payload\Request\OsSignUpSubmitPayload::class => 'its submit',
+        \Semitexa\Os\Application\Payload\Request\OsSignUpConfirmPayload::class => 'the page the mailed link opens',
+        \Semitexa\Os\Application\Payload\Request\OsSignUpConfirmSubmitPayload::class => 'its submit',
     ];
 
     #[Test]

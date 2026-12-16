@@ -71,3 +71,21 @@ if(pform){
     pbtn.disabled=false;
   });
 }
+
+// Registration (owner or admin only): POST /os/registration. Opening is
+// refused with the reason (422 {error}) while it could not work.
+var reg=document.getElementById('registration-open');
+if(reg){
+  var rhint=document.getElementById('registration-hint');
+  reg.addEventListener('change', async function(){
+    var want=reg.checked; reg.disabled=true; rhint.textContent=''; rhint.className='hint';
+    try{
+      var r=await fetch('/os/registration',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({open:want})});
+      var d=await r.json().catch(function(){return {};});
+      reg.checked=!!d.open;
+      if(!r.ok||!d.ok){ rhint.textContent=d.error||'Could not change registration.'; rhint.className='hint err'; }
+      else { rhint.textContent=d.open?'Open: the sign-in page links to the sign-up form.':'Closed.'; rhint.className='hint ok'; }
+    }catch(err){ reg.checked=!want; rhint.textContent=err.message||'Could not change registration.'; rhint.className='hint err'; }
+    reg.disabled=false;
+  });
+}

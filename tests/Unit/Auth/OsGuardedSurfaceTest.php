@@ -35,6 +35,11 @@ final class OsGuardedSurfaceTest extends TestCase
         'OsLoginSubmitPayload.php',
         'OsLogoutPayload.php',
         'OsShellPayload.php',
+        // Self-registration, for a visitor without an account; 404 until the site opens it.
+        'OsSignUpConfirmPayload.php',
+        'OsSignUpConfirmSubmitPayload.php',
+        'OsSignUpPayload.php',
+        'OsSignUpSubmitPayload.php',
     ];
 
     #[Test]
