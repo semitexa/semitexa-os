@@ -13,7 +13,9 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Handler\PayloadHandler\SettingsAppHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SiteSkinUpdateHandler;
 use Semitexa\Os\Application\Payload\Request\SiteSkinUpdatePayload;
+use Semitexa\Os\Application\Payload\Request\SkinPayload;
 use Semitexa\Os\Application\Service\SkinStore;
+use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -61,11 +63,14 @@ final class OsSiteSkinTest extends TestCase
 
         $this->signIn('olena', UserRole::Owner);
         $skin->set(self::SEA, [], 'Sea');
-        self::assertSame([200, ['ok' => true, 'label' => 'Sea']], $this->send('share'));
+        self::assertSame([200, ['ok' => true, 'label' => 'Shared']], $this->send('share'));
 
         $this->signIn('maria', UserRole::Member);
         self::assertSame(":root{\n  --accent: #0a7ea4;\n  --os-bg: #04131a;\n}\n", $skin->css(), 'the site\'s look');
-        self::assertSame('Sea', $skin->label());
+        self::assertSame('', $skin->label(), 'the colours, never the author\'s label (a generated skin\'s is its prompt)');
+        self::assertIsString($this->data['os/site_skin'] ?? null);
+        self::assertStringContainsString('#0a7ea4', $this->data['os/site_skin'], 'the site\'s look holds the colours');
+        self::assertStringNotContainsString('Sea', $this->data['os/site_skin']);
 
         $skin->set(self::SAND, [], 'Sand');
         self::assertSame(":root{\n  --accent: #c2853d;\n}\n", $skin->css(), 'her own skin is hers');
@@ -115,6 +120,13 @@ final class OsSiteSkinTest extends TestCase
         self::assertStringContainsString('#c2853d', $skin->css(), 'a member wears the site\'s look');
         unset($this->data['os/site_skin']);
         self::assertSame('', $skin->css(), 'and never the old shared one');
+    }
+
+    #[Test]
+    public function a_member_may_fetch_the_skin_the_shell_wears(): void
+    {
+        self::assertTrue(OsAdminGate::roleOpens(UserRole::Member, SkinPayload::class), 'without it the site\'s look never reaches a member');
+        self::assertFalse(OsAdminGate::roleOpens(UserRole::Member, SiteSkinUpdatePayload::class), 'sharing stays the staff\'s');
     }
 
     #[Test]

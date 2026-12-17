@@ -129,8 +129,9 @@ final class SkinStore
 
     /**
      * The site's look (tk-osbase-product-branding): this person's own skin, copied by the site's
-     * owner or admin, shown to everyone who has not picked one (or reset theirs). False when the
-     * one sharing has no skin of their own: there is nothing to share then.
+     * owner or admin, shown to everyone who has not picked one (or reset theirs). Its colours
+     * only: the label of a generated skin is the prompt its author typed, and a member reads the
+     * site's look (review, os#66). False when the one sharing has no skin of their own.
      */
     public function shareAsSiteDefault(): bool
     {
@@ -139,7 +140,7 @@ final class SkinStore
             return false;
         }
         $this->settings()->set(self::MODULE, self::SITE_KEY, (string) json_encode(
-            ['dark' => $this->clean(self::vars(is_array($own['dark'] ?? null) ? $own['dark'] : ($own['vars'] ?? null))), 'light' => $this->clean(self::vars($own['light'] ?? null)), 'label' => $this->sanitize(is_string($own['label'] ?? null) ? $own['label'] : '')],
+            ['dark' => $this->clean(self::vars(is_array($own['dark'] ?? null) ? $own['dark'] : ($own['vars'] ?? null))), 'light' => $this->clean(self::vars($own['light'] ?? null)), 'label' => ''],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ));
 
@@ -151,7 +152,7 @@ final class SkinStore
         $this->settings()->remove(self::MODULE, self::SITE_KEY);
     }
 
-    /** The site's look by its label ('Custom' when it has none), or null when the site has none. */
+    /** 'Shared' when the site has a look (or the label of one stored around the setter), null when none. */
     public function siteDefaultLabel(): ?string
     {
         $site = self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
@@ -160,7 +161,7 @@ final class SkinStore
         }
         $label = is_string($site['label'] ?? null) ? $site['label'] : '';
 
-        return $label !== '' ? $label : 'Custom';
+        return $label !== '' ? $label : 'Shared';
     }
 
     /**
