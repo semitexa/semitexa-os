@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Payload\Request\OsShellPayload;
 use Semitexa\Os\Application\Resource\Response\OsShellResource;
 use Semitexa\Assistant\Domain\Model\SkillManifest;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Os\Application\Service\OsSkillText;
 use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsAdminSession;
@@ -97,7 +98,11 @@ final class OsShellHandler implements TypedHandlerInterface
 
         // A user of another site counts as nobody: the shell rendered for
         // them, with a manifest and a launcher every route behind refused.
-        if ($this->authPolicy->isRequired() && $this->admins->currentHere($session) === null) {
+        // Resolved once and reused below: every resolution is a sign-in registry query, and a
+        // second one answering null (a blip, or the row ended meanwhile) read as "staff" further
+        // down, showing a member the assistant's set-up (Fable review, account-security).
+        $here = $this->admins->currentHere($session);
+        if ($this->authPolicy->isRequired() && $here === null) {
             if ($session !== null) {
                 $this->admins->rememberIntendedPath($session, $this->authPolicy->shellPath());
             }
@@ -132,7 +137,7 @@ final class OsShellHandler implements TypedHandlerInterface
 
         // A member (not staff) is not shown the install's assistant set-up:
         // which provider and model it runs, or the name it calls its operator.
-        $staff = $this->admins->currentHere($session)?->getRole()->isStaff() ?? true;
+        $staff = $here?->getRole()->isStaff() ?? true;
 
         // No assistant: no provider is asked about, not even its health dot.
         $assistant = OsAssistant::isOn() && $staff;
@@ -149,7 +154,7 @@ final class OsShellHandler implements TypedHandlerInterface
 
         return $resource
             ->withSkills($skills)
-            ->withFeatures($this->features($session))
+            ->withFeatures($this->features($here))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())
             ->withUserName($staff ? $this->prefs->userName() : '')
@@ -203,9 +208,9 @@ final class OsShellHandler implements TypedHandlerInterface
     }
 
     /** @return array<string, bool> */
-    private function features(?SessionInterface $session): array
+    private function features(?PlatformUser $here): array
     {
-        $role = $this->admins->currentHere($session)?->getRole();
+        $role = $here?->getRole();
 
         return [
             // A console surface beyond content: an editor's launcher asked

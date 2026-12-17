@@ -6,10 +6,14 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Environment;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\SignInState;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Domain\Service\SiteAccess;
@@ -36,6 +40,14 @@ final class OsAdminSession
     /** The site the request is for; absent without tenancy. */
     #[InjectAsReadonly(optional: true)]
     protected TenantContextStoreInterface $tenants;
+
+    /**
+     * The account's sessions (platform_user_sign_in): every request checks this one's row, so a
+     * session the account ended elsewhere is gone at its next request. Unset where the service is
+     * built by hand (tests): sessions are not registered then.
+     */
+    #[InjectAsReadonly]
+    protected SignInRegistry $signIns;
 
     /** The signed-in admin, or null when nobody is. */
     public function current(?SessionInterface $session): ?PlatformUser
@@ -64,7 +76,61 @@ final class OsAdminSession
             return null;
         }
 
-        return $user;
+        return $this->signInIsLive($session, $segment, $user) ? $user : null;
+    }
+
+    /**
+     * The handle this session's row is found by, or null (signed out, or no registry). The
+     * password change hands it to SignInRegistry::keepOnly().
+     */
+    public function signInHandle(?SessionInterface $session): ?string
+    {
+        return $session === null ? null : $session->getPayload(OsAdminSessionSegment::class)->getSignInHandle();
+    }
+
+    /**
+     * Whether this session's row is live. An ended one (signed out elsewhere, ended from the
+     * sessions list, a password set since, unseen past the lifetime) signs the session out. A
+     * registry that cannot be read refuses the request and keeps the session: one database blip
+     * must not sign everybody out for good.
+     */
+    private function signInIsLive(SessionInterface $session, OsAdminSessionSegment $segment, PlatformUser $user): bool
+    {
+        if (!isset($this->signIns)) {
+            return true;
+        }
+        $now = new \DateTimeImmutable();
+        $handle = $segment->getSignInHandle();
+        if ($handle === null) {
+            // Signed in before the registry: give the session its row now, so it is listed and
+            // can be ended like any other. Two first requests at once may each mint one; the
+            // session keeps the last, the other row is never seen again and ages out.
+            try {
+                $handle = $this->signIns->open($user, '', self::lifetimeSeconds(), $now);
+            } catch (\Throwable $e) {
+                FallbackErrorLogger::log('A console session could not be registered; the request is refused', ['error' => $e->getMessage()]);
+
+                return false;
+            }
+            $segment->setSignInHandle($handle);
+            $session->setPayload($segment);
+
+            return true;
+        }
+
+        $state = $this->signIns->check($handle, $user, self::lifetimeSeconds(), $now);
+        if ($state === SignInState::None) {
+            $segment->signOut();
+            $session->setPayload($segment);
+        }
+
+        return $state === SignInState::Live;
+    }
+
+    /** How long a session lives unseen: the session cookie's own lifetime. */
+    public static function lifetimeSeconds(): int
+    {
+        return max(60, (int) (Environment::getEnvValue('SESSION_LIFETIME') ?? '3600'));
     }
 
     /**
@@ -98,13 +164,36 @@ final class OsAdminSession
      * The session id is rotated first: the visitor arrived with an id anyone
      * could have handed them, and keeping it would let whoever planted it ride
      * the privileges they just gained.
+     *
+     * The sign-in gets its row in the registry, listed as $client (OsClientLabel). $keepHandle is
+     * a row already moved to this password (the password change's keepOnly()): the session goes
+     * on under it rather than as a new sign-in. A registry that cannot be written refuses the
+     * sign-in (it throws), since a session without a row could never be ended.
      */
-    public function signIn(SessionInterface $session, PlatformUser $user): void
+    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null): void
     {
-        $session->regenerate();
+        $handle = $keepHandle;
+        if ($handle === null && isset($this->signIns)) {
+            $handle = $this->signIns->open($user, $client, self::lifetimeSeconds(), new \DateTimeImmutable());
+        }
 
         $segment = $session->getPayload(OsAdminSessionSegment::class);
+        // A sign-in over one this session already held (the form posted from a signed-in tab, or
+        // a password change whose row was not kept): nobody can present the old handle after the
+        // id rotates, so its row is ended rather than listed as a session that is not there.
+        $previous = $segment->getSignInHandle();
+        if ($previous !== null && $previous !== $handle && isset($this->signIns)) {
+            try {
+                $this->signIns->endThis($previous, SignInRegistry::ENDED_SIGNED_OUT, new \DateTimeImmutable());
+            } catch (\Throwable $e) {
+                FallbackErrorLogger::log('A replaced console session could not mark its row ended', ['error' => $e->getMessage()]);
+            }
+        }
+
+        $session->regenerate();
+
         $segment->signIn($user->getId(), null, $user->getCredentialVersion());
+        $segment->setSignInHandle($handle);
         $session->setPayload($segment);
 
         $this->seedUserName($user);
@@ -146,6 +235,16 @@ final class OsAdminSession
     public function signOut(SessionInterface $session): void
     {
         $segment = $session->getPayload(OsAdminSessionSegment::class);
+        $handle = $segment->getSignInHandle();
+        if ($handle !== null && isset($this->signIns)) {
+            try {
+                $this->signIns->endThis($handle, SignInRegistry::ENDED_SIGNED_OUT, new \DateTimeImmutable());
+            } catch (\Throwable $e) {
+                // Signing out must not fail: the session below is dropped either way, and its row,
+                // no longer presented by anyone, ages out of the list within the lifetime.
+                FallbackErrorLogger::log('A console sign-out could not mark its session ended', ['error' => $e->getMessage()]);
+            }
+        }
         $segment->signOut();
         $session->setPayload($segment);
         $session->regenerate();

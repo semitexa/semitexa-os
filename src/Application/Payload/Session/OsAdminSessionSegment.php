@@ -32,6 +32,11 @@ final class OsAdminSessionSegment
     private int $credentialVersion = 0;
     /** Where the visitor was heading before the form interrupted them. */
     private ?string $intendedPath = null;
+    /**
+     * The handle of this sign-in's row in platform_user_sign_in (SignInRegistry); null for a
+     * session signed in before the registry, which OsAdminSession gives one at its next request.
+     */
+    private ?string $signInHandle = null;
 
     public function getUserId(): ?string
     {
@@ -46,6 +51,17 @@ final class OsAdminSessionSegment
     public function getCredentialVersion(): int
     {
         return $this->credentialVersion;
+    }
+
+    public function getSignInHandle(): ?string
+    {
+        return $this->signInHandle;
+    }
+
+    /** @see the class note — required for rehydration, not for callers. */
+    public function setSignInHandle(?string $handle): void
+    {
+        $this->signInHandle = $handle === '' ? null : $handle;
     }
 
     public function isSignedIn(): bool
@@ -83,6 +99,7 @@ final class OsAdminSessionSegment
         $this->signedInAt = $at ?? time();
         $this->credentialVersion = $credentialVersion;
         $this->intendedPath = null;
+        $this->signInHandle = null;
     }
 
     public function signOut(): void
@@ -91,6 +108,7 @@ final class OsAdminSessionSegment
         $this->signedInAt = null;
         $this->credentialVersion = 0;
         $this->intendedPath = null;
+        $this->signInHandle = null;
     }
 
     public function getIntendedPath(): ?string

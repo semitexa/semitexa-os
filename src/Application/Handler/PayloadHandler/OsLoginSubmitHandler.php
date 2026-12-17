@@ -10,12 +10,14 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\RateLimit\RateLimiter;
+use Semitexa\Core\Request;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\OsLoginSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsClientLabel;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
 use Semitexa\Platform\User\Domain\Service\SiteAccess;
@@ -54,6 +56,10 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
 
     #[InjectAsReadonly]
     protected UserAuthenticator $authenticator;
+
+    /** Read for the sign-in's coarse client name (OsClientLabel); unset where built by hand. */
+    #[InjectAsMutable]
+    protected Request $request;
 
     /**
      * Failed sign-ins per client address: the lockout counts guesses at one
@@ -129,7 +135,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
             $this->limiter->release($decision);
         }
 
-        $this->admins->signIn($this->session, $attempt->user);
+        $this->admins->signIn($this->session, $attempt->user, OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null));
 
         $intended = $this->admins->takeIntendedPath($this->session);
 

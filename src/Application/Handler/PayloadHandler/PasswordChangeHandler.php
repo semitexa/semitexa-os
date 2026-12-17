@@ -9,11 +9,17 @@ use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Orm\Exception\StaleAggregateException;
+use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsClientLabel;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
+use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 
 /**
@@ -44,6 +50,22 @@ final class PasswordChangeHandler implements TypedHandlerInterface
 
     #[InjectAsReadonly]
     protected PasswordHasher $hasher;
+
+    /** Unset where the handler is built by hand (tests): the write runs alone, no session is kept or ended. */
+    #[InjectAsReadonly]
+    protected OrmManager $orm;
+
+    /** Unset where built by hand: see $orm. */
+    #[InjectAsReadonly]
+    protected SignInRegistry $signIns;
+
+    /** Unset where built by hand: the change is not journaled then. */
+    #[InjectAsReadonly]
+    protected SecurityJournal $journal;
+
+    /** Read for the journal's coarse client name; unset where built by hand. */
+    #[InjectAsMutable]
+    protected Request $request;
 
     public function handle(PasswordChangePayload $payload, ResourceResponse $resource): ResourceResponse
     {
@@ -79,8 +101,18 @@ final class PasswordChangeHandler implements TypedHandlerInterface
         }
 
         $changed = $user->withPasswordHash($hash);
+        $handle = $this->admins->signInHandle($this->session);
+        $now = new \DateTimeImmutable();
         try {
-            $this->users->update($changed);
+            // The write and this session's move to the new password in one transaction: a stale
+            // write (StaleAggregateException) rolls back the move too, so no session is ended or
+            // re-versioned for a password that was never set (SignInRegistry::keepOnly()).
+            $kept = $this->inOneTransaction(function () use ($changed, $user, $handle, $now): bool {
+                $this->users->update($changed);
+
+                return $handle !== null && isset($this->signIns)
+                    && $this->signIns->keepOnly($handle, $changed, $user->getCredentialVersion(), SignInRegistry::ENDED_PASSWORD, $now);
+            });
         } catch (StaleAggregateException) {
             // A sign-in elsewhere wrote the account between the read and this
             // write (row_version): nothing changed, and saying so beats a 500.
@@ -89,11 +121,25 @@ final class PasswordChangeHandler implements TypedHandlerInterface
 
         // A password change is exactly the moment someone acts on a suspicion
         // that an old session is not theirs alone. The new password ends every
-        // other session (OsAdminSession::current()); this one signs in again
-        // with it, on a rotated id.
-        $this->admins->signIn($this->session, $changed);
+        // other session (keepOnly() marks them ended); this one goes on with it,
+        // on a rotated id, under its own row when that was kept.
+        $client = OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null);
+        $this->admins->signIn($this->session, $changed, $client, $kept ? $handle : null);
+
+        // The journal swallows its own outage: the password is changed either way.
+        if (isset($this->journal)) {
+            $this->journal->record($changed->getId(), $changed->getTenantId(), SecurityEventKind::PasswordChanged, $client, $now);
+        }
 
         return $this->json($resource, 200, ['ok' => true]);
+    }
+
+    /**
+     * @param callable(): bool $work
+     */
+    private function inOneTransaction(callable $work): bool
+    {
+        return isset($this->orm) ? (bool) $this->orm->getTransactionManager()->run($work) : $work();
     }
 
     /** @param array<string, mixed> $body */
