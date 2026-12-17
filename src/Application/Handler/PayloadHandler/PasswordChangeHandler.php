@@ -9,6 +9,7 @@ use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Orm\Exception\StaleAggregateException;
@@ -124,11 +125,22 @@ final class PasswordChangeHandler implements TypedHandlerInterface
         // other session (keepOnly() marks them ended); this one goes on with it,
         // on a rotated id, under its own row when that was kept.
         $client = OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null);
-        $this->admins->signIn($this->session, $changed, $client, $kept ? $handle : null);
 
-        // The journal swallows its own outage: the password is changed either way.
+        // Journaled as soon as it is committed, before anything below can fail. The journal
+        // swallows its own outage: the password is changed either way.
         if (isset($this->journal)) {
             $this->journal->record($changed->getId(), $changed->getTenantId(), SecurityEventKind::PasswordChanged, $client, $now);
+        }
+
+        try {
+            $this->admins->signIn($this->session, $changed, $client, $kept ? $handle : null);
+        } catch (\Throwable $e) {
+            // The password is committed, but this session could not be carried over to it (its
+            // row was ended meanwhile and a new one could not be written): say it changed, and
+            // that it takes a sign-in with the new one (review, os#59).
+            FallbackErrorLogger::log('A changed password could not keep its session', ['user' => $changed->getId(), 'error' => $e->getMessage()]);
+
+            return $this->json($resource, 200, ['ok' => true, 'signInAgain' => true]);
         }
 
         return $this->json($resource, 200, ['ok' => true]);

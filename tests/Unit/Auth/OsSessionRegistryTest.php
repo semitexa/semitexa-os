@@ -15,6 +15,8 @@ use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
@@ -59,7 +61,24 @@ final class OsSessionRegistryTest extends TestCase
             public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return [$this->user]; }
             public function delete(string $id): void {}
         };
-        $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $this->users, 'signIns' => $this->registry]);
+        // OsPreferences over an in-memory store: the greeting seeded at sign-in must not reach
+        // the process's default database (review, os#59).
+        $prefs = $this->createWithDependencies(OsPreferences::class, ['settings' => new class implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $values = [];
+            public function get(string $moduleKey, string $key): mixed { return $this->values[$key] ?? null; }
+            public function set(string $moduleKey, string $key, mixed $value): void { $this->values[$key] = $value; }
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed { return $this->get($moduleKey, $key); }
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->set($moduleKey, $key, $value); }
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
+            public function getAll(string $moduleKey): array { return $this->values; }
+            public function getAllForUser(string $moduleKey, string $userId): array { return $this->values; }
+            public function remove(string $moduleKey, string $key): void { unset($this->values[$key]); }
+            public function removeForUser(string $moduleKey, string $key, string $userId): void { $this->remove($moduleKey, $key); }
+            public function has(string $moduleKey, string $key): bool { return isset($this->values[$key]); }
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return $this->has($moduleKey, $key); }
+        }]);
+        $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $this->users, 'signIns' => $this->registry, 'preferences' => $prefs]);
     }
 
     protected function tearDown(): void
@@ -119,18 +138,31 @@ final class OsSessionRegistryTest extends TestCase
     }
 
     #[Test]
-    public function a_session_from_before_the_registry_gets_its_row_at_its_next_request(): void
+    public function a_session_from_before_the_registry_signs_in_once_more(): void
     {
         $legacy = self::session();
         $legacy->getPayload(OsAdminSessionSegment::class)->signIn('u1', null, 0);
         self::assertNull($this->admins->signInHandle($legacy));
 
-        self::assertSame('u1', $this->admins->current($legacy)?->getId());
+        self::assertNull($this->admins->current($legacy));
+        self::assertFalse($legacy->getPayload(OsAdminSessionSegment::class)->isSignedIn(), 'signed out, with no row minted for it');
+        self::assertSame([], $this->orm->getAdapter()->execute('SELECT id FROM platform_user_sign_in')->fetchAll());
+    }
 
-        $handle = $this->admins->signInHandle($legacy);
-        self::assertNotNull($handle);
-        self::assertCount(1, $this->registry->list($this->account(), $handle, 3600, new \DateTimeImmutable()));
-        self::assertSame('u1', $this->admins->current($legacy)?->getId(), 'and from then on is checked like any other');
+    #[Test]
+    public function a_committed_password_whose_session_cannot_be_carried_over_says_so(): void
+    {
+        $mine = $this->signedIn();
+        // Its row is not kept (as when it was ended between current() and the write), and the
+        // registry cannot take a new one.
+        $this->orm->getAdapter()->execute('CREATE TRIGGER row_not_kept BEFORE UPDATE OF credential_version ON platform_user_sign_in BEGIN SELECT RAISE(IGNORE); END');
+        $this->orm->getAdapter()->execute('CREATE TRIGGER no_new_rows BEFORE INSERT ON platform_user_sign_in BEGIN SELECT RAISE(ABORT, \'registry down\'); END');
+
+        $response = $this->changePassword($mine, $this->users);
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(['ok' => true, 'signInAgain' => true], json_decode((string) $response->getContent(), true));
+        self::assertSame(1, $this->account()->getCredentialVersion(), 'the password is changed');
     }
 
     #[Test]

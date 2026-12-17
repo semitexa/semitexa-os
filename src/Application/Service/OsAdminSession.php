@@ -102,20 +102,14 @@ final class OsAdminSession
         $now = new \DateTimeImmutable();
         $handle = $segment->getSignInHandle();
         if ($handle === null) {
-            // Signed in before the registry: give the session its row now, so it is listed and
-            // can be ended like any other. Two first requests at once may each mint one; the
-            // session keeps the last, the other row is never seen again and ages out.
-            try {
-                $handle = $this->signIns->open($user, '', self::lifetimeSeconds(), $now);
-            } catch (\Throwable $e) {
-                FallbackErrorLogger::log('A console session could not be registered; the request is refused', ['error' => $e->getMessage()]);
-
-                return false;
-            }
-            $segment->setSignInHandle($handle);
+            // Signed in before the registry: signed out, to sign in once more. Giving it a row
+            // on its next request was tried: two first requests at once each minted one, the
+            // session kept either, and ending the row the account saw left the other one in
+            // (review, os#59). One more sign-in per session at the deploy is the price.
+            $segment->signOut();
             $session->setPayload($segment);
 
-            return true;
+            return false;
         }
 
         $state = $this->signIns->check($handle, $user, self::lifetimeSeconds(), $now);
