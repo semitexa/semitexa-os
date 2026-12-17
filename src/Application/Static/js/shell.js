@@ -123,7 +123,7 @@
             surfaces: [],
             units: [],            // real skills in flight for the current/last run: {name,status,busy,exit}
             log: [{ t: 'os:session · ready', tone: 'mute' }],
-            cue: null, busy: false, dialogs: [], pos: {}, recents: [], webApps: [],
+            cue: null, busy: false, dialogs: [], dialogsOpen: null, pos: {}, recents: [], webApps: [],
             inputLayouts: normalizeInputLayouts(boot.inputLayouts), // see normalizeInputLayouts
             layoutMenu: false, // the topbar layout dropdown
             chillApps: {}, // remembered leisure apps: activity => skill (synced from /os/preferences)
@@ -1405,6 +1405,11 @@
                 const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
                 const j = await r.json();
                 S.dialogs = j.dialogs || [];
+                // Whether any window was open, kept before OS mode diverts them out of S.dialogs
+                // (an emptied in-page set there does not mean nothing is open) and never lowered:
+                // a later answer that reads the list after a diversion closed its records must not
+                // let openHomeApp open over a native window (review, os#65).
+                S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);
                 // Recents reflect internal skills that have been opened (web-apps
                 // live in "Your apps"). Compute from the full list before any
                 // OS-mode diversion empties the in-page window set.
@@ -1660,6 +1665,25 @@
             } catch (e) {}
         }
         async function openDialog(skill) { await post('/os/dialog/open', { skill }); await fetchDialogs(); render(); }
+        // The site's home app (tk-osbase-product-branding): on arrival with nothing open, the
+        // product lands its people in the product. The server sends it only when this person's
+        // own list holds it; the check here keeps a stale boot from opening anything else.
+        async function openHomeApp() {
+            const home = typeof boot.homeApp === 'string' ? boot.homeApp : '';
+            if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;
+            // Into Focus the way its tab goes: with its launcher's web apps loaded.
+            if (S.mode !== 'chill' && S.mode !== 'focus') { S.mode = 'focus'; fetchWebApps().then(render); }
+            await openDialog(home);
+        }
+        // Once per arrival, whichever way in (a resumed session, or either entry button after
+        // the greeting): after the bridge probe, so OS mode diverts windows from the first
+        // paint, the open windows, then the home app when none is open.
+        let arrived = false;
+        function arrive() {
+            if (arrived) return;
+            arrived = true;
+            bridgeProbed.then(fetchDialogs).then(openHomeApp).then(render);
+        }
         // Open a REMEMBERED Chill app without the planner. Web apps go through
         // their own opener (webapp/open, or a native window in OS mode); UI
         // skills through dialog/open. If the app has vanished (uninstalled,
@@ -1839,8 +1863,8 @@
             const t = e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
             if (act === 'awaken') { if (S.awake!=='idle') return; S.awake='auth'; blip(540); render(); setTimeout(()=>{ S.awake='snapshot'; render(); }, 1500); }
-            else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode=HOME; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); }
-            else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode=HOME; blip(720); render(); refreshSuggestions(); refreshHistory(); }
+            else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode=HOME; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); arrive(); }
+            else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode=HOME; blip(720); render(); refreshSuggestions(); refreshHistory(); arrive(); }
             else if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
@@ -1975,10 +1999,11 @@
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead
         // of flashing as iframes first. In web mode probeBridge resolves at once.
-        probeBridge().then(() => {
+        const bridgeProbed = probeBridge();
+        bridgeProbed.then(() => {
             // Resuming a session on reload: land in Ambient with the conversation,
             // suggestions and any open dialogs restored.
-            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); }
+            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); arrive(); if (S.mode === 'focus') fetchWebApps().then(render); }
         });
         // Proactive-message poll — seed the cursor first (no toast for history),
         // then watch for the assistant speaking first (e.g. a task finished).

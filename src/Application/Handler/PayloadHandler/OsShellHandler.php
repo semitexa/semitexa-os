@@ -22,6 +22,7 @@ use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Os\Application\Service\OsHomeApp;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\ProviderHealthCache;
@@ -73,6 +74,10 @@ final class OsShellHandler implements TypedHandlerInterface
     /** Leaves out a window this person's role is refused. */
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
+
+    /** Unset where the handler is built by hand: no home app then. */
+    #[InjectAsReadonly]
+    protected OsHomeApp $homeApp;
 
     /**
      * The window-hosting mode this install is *permitted* to use. The shell
@@ -160,6 +165,10 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withUserName($staff ? $this->prefs->userName() : '')
             ->withLocale($locale, $strings)
             ->withInputLayouts($this->inputLayouts->state())
+            ->withHomeApp(isset($this->homeApp) ? $this->homeApp->for(array_values(array_map(
+                static fn (array $s): string => $s['name'],
+                array_filter($skills, static fn (array $s): bool => $s['is_ui']),
+            ))) : null)
             ->withWindowMode($this->windowMode->value, $this->bridgeUrl);
     }
 

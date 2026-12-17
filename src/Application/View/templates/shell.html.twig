@@ -20,7 +20,7 @@
     <div id="wm-layer" hidden></div>
     <div id="weave-layer" hidden></div>
 
-    <script type="application/json" id="os-boot">{{ { providerName: providerName|default('llm'), providerModel: providerModel|default('?'), providerHealthy: providerHealthy, providerLocal: providerLocal|default(false), skills: skills|default([]), assistantName: assistantName|default('Solomiia'), userName: userName|default(''), windowMode: windowMode|default('web'), bridgeUrl: bridgeUrl|default('http://127.0.0.1:8777'), locale: locale|default('en'), strings: strings|default({}), inputLayouts: inputLayouts|default(null), features: features|default({}) }|json_encode|raw }}</script>
+    <script type="application/json" id="os-boot">{{ { providerName: providerName|default('llm'), providerModel: providerModel|default('?'), providerHealthy: providerHealthy, providerLocal: providerLocal|default(false), skills: skills|default([]), assistantName: assistantName|default('Solomiia'), userName: userName|default(''), windowMode: windowMode|default('web'), bridgeUrl: bridgeUrl|default('http://127.0.0.1:8777'), locale: locale|default('en'), strings: strings|default({}), inputLayouts: inputLayouts|default(null), features: features|default({}), homeApp: homeApp|default('') }|json_encode|raw }}</script>
     {# ui-core is an ESM+IIFE dual: as a module it populates window.SemitexaUi.core
        (openFeedChannel); event-runtime owns window.SemitexaUi.sse, the page's one
        KISS stream openFeedChannel subscribes on through HUG. Without it every
