@@ -114,8 +114,17 @@ final class SkinStore
     private function raw(): array
     {
         $own = $this->own();
+        if ($own !== []) {
+            return $own;
+        }
+        $site = self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
+        if ($site !== [] || !OsPersonalSetting::managesTheSite()) {
+            return $site;
+        }
 
-        return $own !== [] ? $own : self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
+        // Last, the skin the whole console shared before skins were per person: the owner and
+        // admins keep wearing it, as before, though it is not theirs to share (see own()).
+        return self::decode($this->settings()->get(self::MODULE, self::KEY));
     }
 
     /**
@@ -154,10 +163,16 @@ final class SkinStore
         return $label !== '' ? $label : 'Custom';
     }
 
-    /** @return array<string, mixed> this person's own skin, [] for none or one they reset */
+    /**
+     * This person's own skin, [] for none or one they reset. Never the skin the console shared
+     * before skins were per person: an owner with none of their own would share that one and
+     * hide the site's look behind it (review, os#66).
+     *
+     * @return array<string, mixed>
+     */
     private function own(): array
     {
-        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY));
+        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false));
     }
 
     /** @return array<string, mixed> */

@@ -97,6 +97,27 @@ final class OsSiteSkinTest extends TestCase
     }
 
     #[Test]
+    public function the_skin_shared_before_skins_were_personal_is_worn_not_shared(): void
+    {
+        $this->data['os/skin'] = (string) json_encode(['dark' => self::SEA, 'light' => [], 'label' => 'Sea']);
+        $before = $this->data;
+        $skin = $this->skin();
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertStringContainsString('#0a7ea4', $skin->css(), 'the owner still wears it');
+        self::assertSame(422, $this->send('share')[0], 'it is not her own skin to share');
+        self::assertSame($before, $this->data, 'nothing written');
+
+        $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SAND, 'light' => [], 'label' => 'Sand']);
+        self::assertStringContainsString('#c2853d', $skin->css(), 'the site\'s look comes before it');
+
+        $this->signIn('maria', UserRole::Member);
+        self::assertStringContainsString('#c2853d', $skin->css(), 'a member wears the site\'s look');
+        unset($this->data['os/site_skin']);
+        self::assertSame('', $skin->css(), 'and never the old shared one');
+    }
+
+    #[Test]
     public function the_action_is_named_never_implied(): void
     {
         $none = new SiteSkinUpdatePayload();
