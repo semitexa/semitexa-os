@@ -74,6 +74,22 @@ if(pform){
   });
 }
 
+// The site's product name (owner or admin only): POST /os/product-name; blank takes it away.
+var pform=document.getElementById('product-name-form');
+if(pform){
+  var pname=document.getElementById('product-name'), pnhint=document.getElementById('product-name-hint'), pnbtn=document.getElementById('product-name-save');
+  pform.addEventListener('submit', async function(e){
+    e.preventDefault(); pnbtn.disabled=true; pnhint.className='hint';
+    try{
+      var r=await fetch('/os/product-name',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:pname.value})});
+      var d=await r.json().catch(function(){return {};});
+      if(!r.ok||!d.ok){ var first=d.errors&&d.errors.name&&d.errors.name[0]; pnhint.textContent=first||d.error||'Could not save the name.'; pnhint.className='hint err'; }
+      else { pname.value=d.name; pnhint.textContent=d.name?'Saved. Reload the console to see it in the title.':(d.shown?'Cleared: the install\'s name, '+d.shown+', is shown.':'Cleared: Semitexa OS is shown.'); pnhint.className='hint ok'; }
+    }catch(err){ pnhint.textContent=err.message||'Could not save the name.'; pnhint.className='hint err'; }
+    pnbtn.disabled=false;
+  });
+}
+
 // Registration (owner or admin only): POST /os/registration. Opening is
 // refused with the reason (422 {error}) while it could not work.
 var reg=document.getElementById('registration-open');

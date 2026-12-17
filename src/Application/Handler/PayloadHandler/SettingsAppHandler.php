@@ -16,8 +16,10 @@ use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsProductName;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Platform\User\Application\Service\ProductName;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
@@ -65,6 +67,10 @@ final class SettingsAppHandler implements TypedHandlerInterface
     /** Unset where built by hand: no access tokens section then. */
     #[InjectAsReadonly]
     protected OsPersonalTokens $tokens;
+
+    /** Unset where built by hand: no product name field then. */
+    #[InjectAsReadonly]
+    protected OsProductName $productName;
 
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
@@ -203,9 +209,29 @@ HTML;
         $opened = $this->registration->openedBySite();
         $why = $this->registration->whyClosed();
 
-        return strtr(self::REGISTRATION_SECTION, [
+        return $this->productNameField($enc) . strtr(self::REGISTRATION_SECTION, [
             '%CHECKED%' => $opened ? ' checked' : '',
             '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
+        ]);
+    }
+
+    /**
+     * The site's product name (tk-osbase-product-branding): what the shell's title, the sign-in
+     * page and the account mails say. Owner or admin only, like registration beside it.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function productNameField(\Closure $enc): string
+    {
+        if (!isset($this->productName)) {
+            return '';
+        }
+        $default = $this->productName->installDefault();
+
+        return strtr(self::PRODUCT_NAME_SECTION, [
+            '%VALUE%' => $enc($this->productName->siteName()),
+            '%MAX%' => (string) ProductName::MAX,
+            '%PLACEHOLDER%' => $enc($default !== '' ? $default : 'Semitexa OS'),
         ]);
     }
 
@@ -340,6 +366,17 @@ HTML;
     {
         return $at->setTimezone(new \DateTimeZone('UTC'))->format('j M Y, H:i') . ' UTC';
     }
+
+    private const PRODUCT_NAME_SECTION = <<<'HTML'
+<h3>Product</h3>
+  <form id="product-name-form">
+    <div class="field">
+      <label for="product-name">Product name</label>
+      <input id="product-name" maxlength="%MAX%" value="%VALUE%" placeholder="%PLACEHOLDER%">
+    </div>
+    <div class="actions"><button id="product-name-save" type="submit">Save</button><span class="hint" id="product-name-hint">Shown in the window title, on the sign-in page and in the mails your members get.</span></div>
+  </form>
+HTML;
 
     private const REGISTRATION_SECTION = <<<'HTML'
 <h3>Registration</h3>
