@@ -59,6 +59,9 @@ final class SessionEndHandler implements TypedHandlerInterface
             return $this->json($resource, 404, ['error' => 'That session has already ended.']);
         }
 
+        // Best effort, as every journal write is: a journal outage never blocks a security act
+        // (design, account-security), and the registry row's ended_at/ended_reason remain the
+        // record the ending happened.
         if ($ended > 0 && isset($this->journal)) {
             $client = OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null);
             $this->journal->record($user->getId(), $user->getTenantId(), SecurityEventKind::SessionEnded, $client, $now, ['sessions_ended' => $ended]);

@@ -80,7 +80,9 @@ final class SettingsAppHandler implements TypedHandlerInterface
         $mustChange = $user !== null && $user->isPasswordIssuedByOperator();
         $passwordSection = $user === null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
         $registrationSection = $this->registrationSection($user?->getRole(), $enc);
-        $securitySection = $user === null ? '' : $this->securitySection($user, $enc);
+        // Not while an issued password must be replaced: the gate opens Settings to such a
+        // session for the password form only, not for the account's records (review, os#60).
+        $securitySection = $user === null || $user->isPasswordIssuedByOperator() ? '' : $this->securitySection($user, $enc);
         $notice = $mustChange
             ? '<div class="notice">Your password was set by your operator. Choose your own to use the console.</div>'
             : '';
@@ -164,7 +166,10 @@ HTML;
 
         return $resource
             ->setContent(CspNonce::stamp($html))
-            ->setHeader('Content-Type', 'text/html; charset=utf-8');
+            ->setHeader('Content-Type', 'text/html; charset=utf-8')
+            // The account's sessions and security activity: never kept by the browser, so a back
+            // button after signing out shows nothing of them (review, os#60).
+            ->setHeader('Cache-Control', 'no-store');
     }
 
     /**
@@ -255,7 +260,9 @@ HTML;
             SecurityEventKind::Disabled => 'Account disabled by an administrator',
             SecurityEventKind::TokenIssued => 'Access token created',
             SecurityEventKind::TokenRevoked => 'Access token revoked',
-            SecurityEventKind::TokenFirstUsed => 'Access token used for the first time',
+            // By value, so this file names no case newer than the released enum (token first
+            // use ships with platform-user#24) and a kind added later still reads as words.
+            default => ucfirst(str_replace('_', ' ', $event->kind->value)),
         };
         $name = $event->detail['name'] ?? null;
         if (is_string($name) && $name !== '') {

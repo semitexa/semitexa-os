@@ -62,7 +62,7 @@ final class SettingsSessionsTest extends TestCase
         $this->registry = new SignInRegistry();
         (new \ReflectionProperty($this->registry, 'orm'))->setValue($this->registry, $this->orm);
         (new \ReflectionProperty($this->registry, 'journal'))->setValue($this->registry, $this->journal);
-        $users = new class ([self::account('alice'), self::account('bob')]) implements PlatformUserRepositoryInterface {
+        $users = new class ([self::account('alice'), self::account('bob'), self::issued('carol')]) implements PlatformUserRepositoryInterface {
             /** @param list<PlatformUser> $all */
             public function __construct(private array $all) {}
             public function update(PlatformUser $user): void {}
@@ -103,8 +103,8 @@ final class SettingsSessionsTest extends TestCase
         self::assertSame(1, substr_count($html, 'This session'));
         self::assertSame(1, substr_count($html, 'class="quiet end-session"'), 'the other session can be ended, this one is marked');
         self::assertStringContainsString('id="end-others"', $html);
+        self::assertSame(2, substr_count($html, ' · last seen '), 'two session rows, no more, no fewer');
         $sessions = [$laptop, $phone];
-        self::assertCount(2, $sessions);
         foreach ($sessions as $session) {
             $handle = (string) $this->admins->signInHandle($session);
             self::assertNotSame('', $handle);
@@ -113,6 +113,21 @@ final class SettingsSessionsTest extends TestCase
         }
         self::assertStringContainsString('Security activity', $html);
         self::assertSame(2, substr_count($html, 'Signed in<span class="when">'), 'both sign-ins are journaled and shown');
+    }
+
+    #[Test]
+    public function the_page_is_never_kept_by_the_browser_and_an_issued_password_sees_no_records(): void
+    {
+        $laptop = $this->signIn('alice', 'Firefox on Linux');
+
+        self::assertSame('no-store', $this->response($laptop)->getHeaders()['Cache-Control'] ?? null);
+
+        $issued = self::session();
+        $this->admins->signIn($issued, self::issued('carol'), 'Firefox on Linux');
+        $html = (string) $this->response($issued)->getContent();
+        self::assertStringContainsString('id="password-form" data-must-change="1"', $html);
+        self::assertStringNotContainsString('Sessions</h3>', $html);
+        self::assertStringNotContainsString('Security activity', $html);
     }
 
     #[Test]
@@ -182,6 +197,11 @@ final class SettingsSessionsTest extends TestCase
 
     private function settings(SessionInterface $session): string
     {
+        return (string) $this->response($session)->getContent();
+    }
+
+    private function response(SessionInterface $session): ResourceResponse
+    {
         $handler = $this->createWithDependencies(SettingsAppHandler::class, [
             'prefs' => $this->prefs,
             'admins' => $this->admins,
@@ -190,7 +210,7 @@ final class SettingsSessionsTest extends TestCase
         ]);
         (new \ReflectionProperty($handler, 'session'))->setValue($handler, $session);
 
-        return (string) $handler->handle(new SettingsAppPayload(), new ResourceResponse())->getContent();
+        return $handler->handle(new SettingsAppPayload(), new ResourceResponse());
     }
 
     private function end(SessionInterface $session, string $id = '', bool $others = false): ResourceResponse
@@ -212,6 +232,11 @@ final class SettingsSessionsTest extends TestCase
     private static function account(string $id): PlatformUser
     {
         return new PlatformUser(id: $id, email: $id . '@museum.test', passwordHash: 'x', displayName: ucfirst($id), role: UserRole::Member, tenantId: 'museum');
+    }
+
+    private static function issued(string $id): PlatformUser
+    {
+        return new PlatformUser(id: $id, email: $id . '@museum.test', passwordHash: 'x', role: UserRole::Member, tenantId: 'museum', passwordIssuedByOperator: true);
     }
 
     private static function session(): SessionInterface
