@@ -88,9 +88,15 @@ final class OsHomeAppTest extends TestCase
         self::assertStringContainsString("homeApp: homeApp|default('') }|json_encode|raw", $twig, 'carried into the boot payload');
 
         $shell = (string) file_get_contents(__DIR__ . '/../../../src/Application/Static/js/shell.js');
-        self::assertStringContainsString("fetchDialogs().then(openHomeApp).then(render)", $shell, 'after the open windows are known');
-        self::assertStringContainsString("if (!home || (S.dialogs || []).length || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;", $shell);
+        self::assertStringContainsString("bridgeProbed.then(fetchDialogs).then(openHomeApp).then(render)", $shell, 'after the bridge probe and the open windows are known');
+        self::assertStringContainsString("if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;", $shell, 'counted before OS mode diverts windows out of S.dialogs');
+        self::assertStringContainsString("S.dialogsOpen = S.dialogs.length;\n", $shell);
+        self::assertStringContainsString('const divert = S.dialogs.slice();', $shell);
+        self::assertLessThan(strpos($shell, 'const divert = S.dialogs.slice();'), strpos($shell, 'S.dialogsOpen = S.dialogs.length;'), 'counted before the diversion empties it');
+        self::assertStringContainsString("S.mode = 'focus'; fetchWebApps().then(render); }", $shell, 'Focus with its web apps');
         self::assertStringContainsString('await openDialog(home);', $shell);
+        self::assertSame(3, substr_count($shell, 'arrive(); '), 'a resumed session and both entry buttons arrive');
+        self::assertStringContainsString("if (arrived) return;", $shell, 'once per arrival');
 
         $handler = (string) file_get_contents(__DIR__ . '/../../../src/Application/Handler/PayloadHandler/OsShellHandler.php');
         self::assertStringContainsString('$this->homeApp->for(array_values(array_map(', $handler, 'asked with this person\'s own UI apps');
