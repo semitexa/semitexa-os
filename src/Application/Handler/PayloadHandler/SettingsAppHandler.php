@@ -253,7 +253,7 @@ HTML;
      */
     private function tokensSection(PlatformUser $user, \Closure $enc): string
     {
-        if (!isset($this->tokens) || !$this->tokens->offered()) {
+        if (!isset($this->tokens)) {
             return '';
         }
         try {
@@ -264,9 +264,15 @@ HTML;
             return '<h3>Access tokens</h3><div class="hint err">Your access tokens could not be read just now.</div>';
         }
 
+        $list = $rows === [] ? '' : '<ul class="rows" id="tokens">' . implode('', $rows) . '</ul>';
+        if (!$this->tokens->offered($user)) {
+            // Without MCP (or for an Owner) tokens already held are still listed, to revoke.
+            return $list === '' ? '' : '<h3>Access tokens</h3>' . $list;
+        }
+
         return '<h3>Access tokens</h3>'
             . '<div class="note tight">Let your own AI agent act as you: it gets your tools and your data, nothing more. Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
-            . ($rows === [] ? '' : '<ul class="rows" id="tokens">' . implode('', $rows) . '</ul>')
+            . $list
             . '<form id="token-form"><div class="field"><label for="token-name">New token</label>'
             . '<input id="token-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="The agent it is for, e.g. Claude Desktop" required></div>'
             . '<div class="actions"><button id="create-token" type="submit">Create token</button><span class="hint" id="token-hint"></span></div></form>'

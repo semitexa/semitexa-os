@@ -12,9 +12,11 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Handler\PayloadHandler\SessionEndHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SettingsAppHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\TokenIssueHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\TokenRevokeHandler;
+use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Payload\Request\TokenRevokePayload;
@@ -61,7 +63,7 @@ final class SettingsTokensTest extends TestCase
         $this->tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->store]);
         (new \ReflectionProperty($this->tokens, 'endpointInstalled'))->setValue($this->tokens, true);
 
-        $users = new class ([self::account('alice'), self::account('bob'), self::account('carol', issued: true)]) implements PlatformUserRepositoryInterface {
+        $users = new class ([self::account('alice'), self::account('bob'), self::account('carol', issued: true), self::owner()]) implements PlatformUserRepositoryInterface {
             /** @param list<PlatformUser> $all */
             public function __construct(private array $all) {}
             public function update(PlatformUser $user): void {}
@@ -158,14 +160,53 @@ final class SettingsTokensTest extends TestCase
     }
 
     #[Test]
-    public function without_the_mcp_endpoint_no_tokens_are_offered(): void
+    public function without_the_mcp_endpoint_no_token_is_offered_but_one_held_is_still_revocable(): void
     {
+        $alice = $this->signIn('alice');
+        $bob = $this->signIn('bob');
+        $this->issue($alice, 'held before MCP went');
         (new \ReflectionProperty($this->tokens, 'endpointInstalled'))->setValue($this->tokens, false);
 
-        $html = $this->settings($this->signIn('alice'));
+        $html = $this->settings($bob);
         self::assertStringContainsString('id="password-form"', $html, 'the page itself rendered');
         self::assertStringNotContainsString('Access tokens', $html);
-        self::assertSame(422, $this->issue($this->signIn('alice'), 'cli')->getStatusCode());
+        self::assertSame(422, $this->issue($bob, 'cli')->getStatusCode());
+
+        $held = $this->settings($alice);
+        self::assertStringContainsString('held before MCP went', $held);
+        self::assertStringNotContainsString('id="token-form"', $held);
+        self::assertSame(200, $this->revoke($alice, $this->store->findOwnedBy('alice')[0]->getId())->getStatusCode());
+        self::assertTrue($this->store->findOwnedBy('alice')[0]->isRevoked());
+    }
+
+    #[Test]
+    public function an_owner_of_no_one_site_is_offered_no_token(): void
+    {
+        $owner = self::session();
+        $this->admins->signIn($owner, self::owner());
+
+        $html = $this->settings($owner);
+        self::assertStringContainsString('id="password-form"', $html, 'the page itself rendered');
+        self::assertStringNotContainsString('Access tokens', $html);
+        self::assertSame(422, $this->issue($owner, 'cli')->getStatusCode());
+        self::assertSame([], $this->store->findOwnedBy('olga'));
+    }
+
+    #[Test]
+    public function an_issued_password_revokes_and_ends_nothing(): void
+    {
+        $this->issue($this->signIn('alice'), 'cli');
+        $carol = $this->signIn('carol');
+        $foreign = $this->store->findOwnedBy('alice')[0]->getId();
+
+        self::assertSame(403, $this->revoke($carol, $foreign)->getStatusCode());
+        self::assertFalse($this->store->findOwnedBy('alice')[0]->isRevoked());
+
+        $end = $this->createWithDependencies(SessionEndHandler::class, ['admins' => $this->admins]);
+        (new \ReflectionProperty($end, 'session'))->setValue($end, $carol);
+        $payload = new SessionEndPayload();
+        $payload->setOthers(true);
+        self::assertSame(403, $end->handle($payload, new ResourceResponse())->getStatusCode());
     }
 
     private function signIn(string $who): SessionInterface
@@ -208,6 +249,12 @@ final class SettingsTokensTest extends TestCase
     private static function account(string $id, bool $issued = false): PlatformUser
     {
         return new PlatformUser(id: $id, email: $id . '@museum.test', passwordHash: 'x', displayName: ucfirst($id), role: UserRole::Member, tenantId: 'museum', passwordIssuedByOperator: $issued);
+    }
+
+    /** An Owner of the console, of no one site. */
+    private static function owner(): PlatformUser
+    {
+        return new PlatformUser(id: 'olga', email: 'olga@console.test', passwordHash: 'x', displayName: 'Olga', role: UserRole::Owner, tenantId: '');
     }
 
     private static function session(): SessionInterface

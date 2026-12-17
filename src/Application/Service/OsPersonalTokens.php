@@ -43,17 +43,22 @@ class OsPersonalTokens
     /** Set by a test: whether the MCP endpoint counts as installed. */
     protected ?bool $endpointInstalled = null;
 
-    public function offered(): bool
+    /**
+     * Whether new tokens are offered: where MCP is installed, to an account of a site (an
+     * Owner belongs to no one site, and a token acts on one; Fable review, os#61).
+     */
+    public function offered(?PlatformUser $user = null): bool
     {
-        return isset($this->issuer, $this->store)
-            && $this->store instanceof MachineCredentialOwnerStoreInterface
-            && ($this->endpointInstalled ?? class_exists(self::MCP_ENDPOINT));
+        return $this->store() !== null
+            && isset($this->issuer)
+            && ($this->endpointInstalled ?? class_exists(self::MCP_ENDPOINT))
+            && ($user === null || $user->getTenantId() !== '');
     }
 
     /** @return list<MachineCredential> the account's tokens, newest first, revoked ones included */
     public function of(PlatformUser $user): array
     {
-        return $this->owners()?->findOwnedBy($user->getId()) ?? [];
+        return $this->store()?->findOwnedBy($user->getId()) ?? [];
     }
 
     /**
@@ -61,8 +66,8 @@ class OsPersonalTokens
      */
     public function issue(PlatformUser $user, string $name): IssuedMachineCredential
     {
-        $owners = $this->owners();
-        if ($owners === null) {
+        $owners = $this->store();
+        if ($owners === null || !$this->offered($user)) {
             throw new \RuntimeException('Access tokens are not available on this site.');
         }
         $live = count(array_filter($owners->findOwnedBy($user->getId()), static fn (MachineCredential $c): bool => $c->isActive()));
@@ -76,14 +81,17 @@ class OsPersonalTokens
         }
     }
 
-    private function owners(): ?MachineCredentialOwnerStoreInterface
+    private function store(): ?MachineCredentialOwnerStoreInterface
     {
-        return $this->offered() && $this->store instanceof MachineCredentialOwnerStoreInterface ? $this->store : null;
+        return isset($this->store) && $this->store instanceof MachineCredentialOwnerStoreInterface ? $this->store : null;
     }
 
-    /** Whether a token of this account was revoked (again); false for any other id. */
+    /**
+     * Whether a token of this account was revoked (again); false for any other id. Not gated on
+     * MCP being installed: a token issued before it was removed must still be revocable.
+     */
     public function revoke(PlatformUser $user, string $id): bool
     {
-        return $this->offered() && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
+        return $this->store() !== null && isset($this->issuer) && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
     }
 }
