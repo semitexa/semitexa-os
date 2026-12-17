@@ -127,7 +127,8 @@ final class SettingsAppHandler implements TypedHandlerInterface
   code{font-family:ui-monospace,monospace;font-size:12px;color:var(--strong)}
   #token-once{margin-top:14px}
   .revoke-hint{display:block;margin-top:2px}
-  #token-once code{display:block;margin-top:8px;word-break:break-all;user-select:all}
+  #token-once code{display:block;margin-top:2px;word-break:break-all;user-select:all}
+  #token-once .token-label{display:block;margin-top:10px;font-size:12px;color:var(--mute)}
   button.quiet{background:transparent;border:1px solid rgba(var(--line-rgb),.3);color:var(--text);padding:6px 12px;font-weight:500}
   :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
     --accent:#37b7ff;--btn-text:#04121f;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
@@ -277,7 +278,7 @@ HTML;
             . '<form id="token-form"><div class="field"><label for="token-name">New token</label>'
             . '<input id="token-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="The agent it is for, e.g. Claude Desktop" required></div>'
             . '<div class="actions"><button id="create-token" type="submit">Create token</button><span class="hint" id="token-hint"></span></div></form>'
-            . '<div class="notice" id="token-once" hidden>Copy it now: it is not shown again.<code id="token-value"></code></div>';
+            . '<div class="notice" id="token-once" hidden>Copy it now: it is not shown again.</div>';
     }
 
     /** @param \Closure(string): string $enc */

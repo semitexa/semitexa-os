@@ -127,9 +127,14 @@ if(tform){
       var d=await r.json().catch(function(){return {};});
       if(r.status===401){ window.top.location.reload(); return; }
       if(r.ok&&d.ok&&d.token){
-        document.getElementById('token-value').textContent=d.token;
-        document.getElementById('token-once').hidden=false;
-        tname.value=''; thint.textContent='Created. Reload to see it listed.'; thint.className='hint ok';
+        // Each new token is added to the box, never written over an earlier one: a token not
+        // yet copied would be live with its secret gone (review, os#61).
+        // The name is a label of its own: the code holds the token alone, so selecting it copies only that.
+        var box=document.getElementById('token-once'), label=document.createElement('span'), code=document.createElement('code');
+        label.className='token-label'; label.textContent=d.name||'';
+        code.textContent=d.token;
+        box.appendChild(label); box.appendChild(code); box.hidden=false;
+        tname.value=''; thint.textContent='Created. Copy it before you leave or reload this page.'; thint.className='hint ok';
       } else {
         var errs=d.errors||{}, first=(errs.name&&errs.name[0])||d.error||'Could not create the token.';
         thint.textContent=first; thint.className='hint err';
@@ -142,13 +147,19 @@ if(tform){
 document.querySelectorAll('.revoke-token').forEach(function(btn){
   btn.addEventListener('click', async function(){
     btn.disabled=true;
-    var said='Not revoked: the token still works. Try again.';
+    // No answer is no verdict: the revoke may have landed (review, os#61).
+    var said='Could not confirm the revoke: reload to see whether the token is still live.';
     try{
       var r=await fetch('/os/tokens/revoke',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({id:btn.getAttribute('data-token')})});
       if(r.status===401){ window.top.location.reload(); return; }
-      if(r.ok){ window.location.reload(); return; }
+      if(r.ok){
+        // Marked in place, no reload: a token created just now keeps its secret on the page.
+        var tag=document.createElement('span'); tag.className='tag off'; tag.textContent='Revoked';
+        var old=btn.closest('li')&&btn.closest('li').querySelector('.revoke-hint'); if(old){ old.remove(); }
+        btn.replaceWith(tag); return;
+      }
       var d=await r.json().catch(function(){return {};});
-      if(d.error){ said='Not revoked: '+d.error; }
+      said='Not revoked: '+(d.error||'the token still works. Try again.');
     }catch(_){}
     var row=btn.closest('li'), hint=row&&row.querySelector('.revoke-hint');
     if(row&&!hint){ hint=document.createElement('span'); hint.className='hint err revoke-hint'; row.querySelector('.what').appendChild(hint); }
