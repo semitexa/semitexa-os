@@ -38,7 +38,8 @@ final class ProductNameUpdatePayload implements ValidatablePayloadInterface, OsS
 
     public function setName(string $name): void
     {
-        // Held whole until validate(): cut here, a long name would be saved shortened without a word.
-        $this->name = mb_substr($name, 0, 4 * ProductName::MAX);
+        // Folded to one line before any bound: cut first, leading spaces could eat the budget and an
+        // over-long name would pass as blank. Held whole until validate() so it is refused, not shortened.
+        $this->name = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $name)), 0, 4 * ProductName::MAX);
     }
 }

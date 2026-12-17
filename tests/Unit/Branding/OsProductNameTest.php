@@ -109,6 +109,9 @@ final class OsProductNameTest extends TestCase
         $long = new ProductNameUpdatePayload();
         $long->setName(str_repeat('a', ProductName::MAX + 1));
         self::assertArrayHasKey('name', $long->validate(), 'refused, not saved cut');
+        $padded = new ProductNameUpdatePayload();
+        $padded->setName(str_repeat(' ', 4 * ProductName::MAX) . str_repeat('a', ProductName::MAX + 1));
+        self::assertArrayHasKey('name', $padded->validate(), 'leading spaces do not hide an over-long name');
         $blank = new ProductNameUpdatePayload();
         $blank->setName(str_repeat(" \n", 200));
         self::assertSame([], $blank->validate(), 'only spaces is a blank');

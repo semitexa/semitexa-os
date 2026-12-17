@@ -75,10 +75,10 @@ if(pform){
 }
 
 // The site's product name (owner or admin only): POST /os/product-name; blank takes it away.
-var pform=document.getElementById('product-name-form');
-if(pform){
+var nform=document.getElementById('product-name-form');
+if(nform){
   var pname=document.getElementById('product-name'), pnhint=document.getElementById('product-name-hint'), pnbtn=document.getElementById('product-name-save');
-  pform.addEventListener('submit', async function(e){
+  nform.addEventListener('submit', async function(e){
     e.preventDefault(); pnbtn.disabled=true; pnhint.className='hint';
     try{
       var r=await fetch('/os/product-name',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:pname.value})});
