@@ -1405,9 +1405,11 @@
                 const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
                 const j = await r.json();
                 S.dialogs = j.dialogs || [];
-                // How many windows are open, kept before OS mode diverts them out of S.dialogs:
-                // an emptied in-page set there does not mean nothing is open (openHomeApp).
-                S.dialogsOpen = S.dialogs.length;
+                // Whether any window was open, kept before OS mode diverts them out of S.dialogs
+                // (an emptied in-page set there does not mean nothing is open) and never lowered:
+                // a later answer that reads the list after a diversion closed its records must not
+                // let openHomeApp open over a native window (review, os#65).
+                S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);
                 // Recents reflect internal skills that have been opened (web-apps
                 // live in "Your apps"). Compute from the full list before any
                 // OS-mode diversion empties the in-page window set.

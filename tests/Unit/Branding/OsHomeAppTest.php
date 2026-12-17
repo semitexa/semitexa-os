@@ -90,9 +90,9 @@ final class OsHomeAppTest extends TestCase
         $shell = (string) file_get_contents(__DIR__ . '/../../../src/Application/Static/js/shell.js');
         self::assertStringContainsString("bridgeProbed.then(fetchDialogs).then(openHomeApp).then(render)", $shell, 'after the bridge probe and the open windows are known');
         self::assertStringContainsString("if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;", $shell, 'counted before OS mode diverts windows out of S.dialogs');
-        self::assertStringContainsString("S.dialogsOpen = S.dialogs.length;\n", $shell);
+        self::assertStringContainsString("S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);\n", $shell, 'never lowered by a later answer');
         self::assertStringContainsString('const divert = S.dialogs.slice();', $shell);
-        self::assertLessThan(strpos($shell, 'const divert = S.dialogs.slice();'), strpos($shell, 'S.dialogsOpen = S.dialogs.length;'), 'counted before the diversion empties it');
+        self::assertLessThan(strpos($shell, 'const divert = S.dialogs.slice();'), strpos($shell, 'S.dialogsOpen = Math.max('), 'counted before the diversion empties it');
         self::assertStringContainsString("S.mode = 'focus'; fetchWebApps().then(render); }", $shell, 'Focus with its web apps');
         self::assertStringContainsString('await openDialog(home);', $shell);
         self::assertSame(3, substr_count($shell, 'arrive(); '), 'a resumed session and both entry buttons arrive');
