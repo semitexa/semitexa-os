@@ -113,17 +113,20 @@ final class SkinStore
     /** @return array<string, mixed> */
     private function raw(): array
     {
-        $own = $this->own();
+        $mine = $this->mine();
+        $own = self::decode($mine);
         if ($own !== []) {
             return $own;
         }
         $site = self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
-        if ($site !== [] || !OsPersonalSetting::managesTheSite()) {
+        // A reset ('') is a choice: the site's look, or else the built-in one, never the old
+        // console-wide skin (review, os#66).
+        if ($site !== [] || $mine === '' || !OsPersonalSetting::managesTheSite()) {
             return $site;
         }
 
         // Last, the skin the whole console shared before skins were per person: the owner and
-        // admins keep wearing it, as before, though it is not theirs to share (see own()).
+        // admins who never chose keep wearing it, as before, though it is not theirs to share.
         return self::decode($this->settings()->get(self::MODULE, self::KEY));
     }
 
@@ -173,7 +176,13 @@ final class SkinStore
      */
     private function own(): array
     {
-        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false));
+        return self::decode($this->mine());
+    }
+
+    /** This person's stored row: null when they never chose, '' when they reset. */
+    private function mine(): mixed
+    {
+        return OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false);
     }
 
     /** @return array<string, mixed> */

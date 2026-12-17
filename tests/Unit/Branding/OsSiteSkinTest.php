@@ -116,6 +116,12 @@ final class OsSiteSkinTest extends TestCase
         $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SAND, 'light' => [], 'label' => 'Sand']);
         self::assertStringContainsString('#c2853d', $skin->css(), 'the site\'s look comes before it');
 
+        unset($this->data['os/site_skin']);
+        $skin->clear();
+        self::assertSame('', $skin->css(), 'her reset is the built-in look, not the old shared one');
+        $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SAND, 'light' => [], 'label' => 'Sand']);
+        self::assertStringContainsString('#c2853d', $skin->css(), 'or the site\'s look when there is one');
+
         $this->signIn('maria', UserRole::Member);
         self::assertStringContainsString('#c2853d', $skin->css(), 'a member wears the site\'s look');
         unset($this->data['os/site_skin']);
