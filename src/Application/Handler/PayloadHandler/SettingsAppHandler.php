@@ -15,7 +15,14 @@ use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
+use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\SecurityEvent;
+use Semitexa\Platform\User\Domain\Model\SignIn;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -45,6 +52,14 @@ final class SettingsAppHandler implements TypedHandlerInterface
     #[InjectAsMutable]
     protected OsRegistration $registration;
 
+    /** Unset where the handler is built by hand (tests): no sessions section then. */
+    #[InjectAsReadonly]
+    protected SignInRegistry $signIns;
+
+    /** Unset where built by hand: no security activity section then. */
+    #[InjectAsReadonly]
+    protected SecurityJournal $journal;
+
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         // A signed-in account changes its own password here (POST /os/password).
@@ -65,6 +80,9 @@ final class SettingsAppHandler implements TypedHandlerInterface
         $mustChange = $user !== null && $user->isPasswordIssuedByOperator();
         $passwordSection = $user === null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
         $registrationSection = $this->registrationSection($user?->getRole(), $enc);
+        // Not while an issued password must be replaced: the gate opens Settings to such a
+        // session for the password form only, not for the account's records (review, os#60).
+        $securitySection = $user === null || $user->isPasswordIssuedByOperator() ? '' : $this->securitySection($user, $enc);
         $notice = $mustChange
             ? '<div class="notice">Your password was set by your operator. Choose your own to use the console.</div>'
             : '';
@@ -93,6 +111,12 @@ final class SettingsAppHandler implements TypedHandlerInterface
   .check{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text);margin-bottom:8px}
   .check input{width:auto;margin:0}
   h3{margin:28px 0 14px;font-size:14px;font-weight:600;color:var(--strong)}
+  .rows{list-style:none;margin:0 0 12px;padding:0}
+  .rows li{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid rgba(var(--line-rgb),.14);font-size:13px}
+  .rows .what{flex:1;min-width:0;color:var(--strong)}
+  .rows .when{display:block;color:var(--mute);font-size:12px;margin-top:2px}
+  .rows .tag{font-size:11px;color:var(--accent)}
+  button.quiet{background:transparent;border:1px solid rgba(var(--line-rgb),.3);color:var(--text);padding:6px 12px;font-weight:500}
   :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
     --accent:#37b7ff;--btn-text:#04121f;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
   :root[data-mode=light]{color-scheme:light;--bg:#f4f7fb;--well:#ffffff;--text:#243447;--strong:#16222e;--mute:#5b6c82;--text3:#3b4c61;--faint:#8593a8;
@@ -105,6 +129,7 @@ final class SettingsAppHandler implements TypedHandlerInterface
   %NOTICE%
   %NAMES_SECTION%
   %PASSWORD_SECTION%
+  %SECURITY_SECTION%
   %REGISTRATION_SECTION%
 <script type="application/json" id="settings-names">%NAMES_JSON%</script>
 <script src="__SETTINGS_APP_JS__"></script>
@@ -134,13 +159,17 @@ HTML;
             '%NOTICE%' => $notice,
             '%PASSWORD_SECTION%' => $passwordSection,
             '%REGISTRATION_SECTION%' => $registrationSection,
+            '%SECURITY_SECTION%' => $securitySection,
             '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
             '__SETTINGS_APP_JS__' => AssetManager::getUrl('js/settings-app.js', 'os'),
         ]);
 
         return $resource
             ->setContent(CspNonce::stamp($html))
-            ->setHeader('Content-Type', 'text/html; charset=utf-8');
+            ->setHeader('Content-Type', 'text/html; charset=utf-8')
+            // The account's sessions and security activity: never kept by the browser, so a back
+            // button after signing out shows nothing of them (review, os#60).
+            ->setHeader('Cache-Control', 'no-store');
     }
 
     /**
@@ -165,6 +194,92 @@ HTML;
             '%CHECKED%' => $opened ? ' checked' : '',
             '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
         ]);
+    }
+
+    /**
+     * The account's live sessions, this one marked, each with an End button, and its recent
+     * security events. Only this account's (the registry and the journal read by its id), and
+     * never a session's handle or cookie: a row is named by the random id its list gives it.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function securitySection(PlatformUser $user, \Closure $enc): string
+    {
+        $html = '';
+        if (isset($this->signIns)) {
+            try {
+                $list = $this->signIns->list($user, (string) $this->admins->signInHandle(isset($this->session) ? $this->session : null), OsAdminSession::lifetimeSeconds(), new \DateTimeImmutable());
+                $rows = array_map(fn (SignIn $s): string => $this->sessionRow($s, $enc), $list);
+                $others = count(array_filter($list, static fn (SignIn $s): bool => !$s->current));
+                $html .= '<h3>Sessions</h3><ul class="rows" id="sessions">' . implode('', $rows) . '</ul>'
+                    . '<div class="actions">'
+                    . ($others > 0 ? '<button id="end-others" class="quiet" type="button">End all other sessions</button>' : '')
+                    . '<span class="hint" id="sessions-hint"></span></div>';
+            } catch (\Throwable $e) {
+                FallbackErrorLogger::log('Settings could not list the account\'s sessions', ['error' => $e->getMessage()]);
+                $html .= '<h3>Sessions</h3><div class="hint err">Your sessions could not be read just now.</div>';
+            }
+        }
+        if (isset($this->journal)) {
+            try {
+                $events = array_map(fn (SecurityEvent $e): string => $this->eventRow($e, $enc), $this->journal->of($user->getId(), 30));
+                $html .= '<h3>Security activity</h3>'
+                    . ($events === [] ? '<div class="hint">Nothing yet.</div>' : '<ul class="rows" id="security-activity">' . implode('', $events) . '</ul>');
+            } catch (\Throwable $e) {
+                FallbackErrorLogger::log('Settings could not read the account\'s security journal', ['error' => $e->getMessage()]);
+                $html .= '<h3>Security activity</h3><div class="hint err">Your security activity could not be read just now.</div>';
+            }
+        }
+
+        return $html;
+    }
+
+    /** @param \Closure(string): string $enc */
+    private function sessionRow(SignIn $signIn, \Closure $enc): string
+    {
+        $client = $signIn->client === '' ? 'A browser' : $signIn->client;
+        $action = $signIn->current
+            ? '<span class="tag">This session</span>'
+            : '<button class="quiet end-session" type="button" data-session="' . $enc($signIn->id) . '">End</button>';
+
+        return '<li><span class="what">' . $enc($client)
+            . '<span class="when">Signed in ' . self::when($signIn->startedAt) . ' · last seen ' . self::when($signIn->lastSeenAt) . '</span></span>'
+            . $action . '</li>';
+    }
+
+    /** @param \Closure(string): string $enc */
+    private function eventRow(SecurityEvent $event, \Closure $enc): string
+    {
+        $what = match ($event->kind) {
+            SecurityEventKind::SignedIn => 'Signed in',
+            SecurityEventKind::LockedOut => 'Sign-in locked after failed attempts',
+            SecurityEventKind::PasswordChanged => 'Password changed',
+            SecurityEventKind::PasswordReset => 'Password reset from an email link',
+            SecurityEventKind::EmailVerified => 'Email address verified',
+            SecurityEventKind::SessionEnded => 'Sessions ended',
+            SecurityEventKind::Disabled => 'Account disabled by an administrator',
+            SecurityEventKind::TokenIssued => 'Access token created',
+            SecurityEventKind::TokenRevoked => 'Access token revoked',
+            // By value, so this file names no case newer than the released enum (token first
+            // use ships with platform-user#24) and a kind added later still reads as words.
+            default => ucfirst(str_replace('_', ' ', $event->kind->value)),
+        };
+        $name = $event->detail['name'] ?? null;
+        if (is_string($name) && $name !== '') {
+            $what .= ': ' . $name;
+        }
+        $count = $event->detail['sessions_ended'] ?? null;
+        if (is_int($count) && $count > 0) {
+            $what .= ' (' . $count . ')';
+        }
+        $where = $event->client === '' ? '' : ' · ' . $event->client;
+
+        return '<li><span class="what">' . $enc($what) . '<span class="when">' . self::when($event->at) . $enc($where) . '</span></span></li>';
+    }
+
+    private static function when(\DateTimeImmutable $at): string
+    {
+        return $at->setTimezone(new \DateTimeZone('UTC'))->format('j M Y, H:i') . ' UTC';
     }
 
     private const REGISTRATION_SECTION = <<<'HTML'
