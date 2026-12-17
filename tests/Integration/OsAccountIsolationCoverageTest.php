@@ -71,6 +71,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Os\\Application\\Payload\\Request\\RegistrationUpdatePayload' => [self::SHARED, 'whether the site takes new accounts is the site\'s, set by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\ProductNameUpdatePayload' => [self::SHARED, 'the product a site runs is the site\'s, named by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\HomeAppUpdatePayload' => [self::SHARED, 'where the site lands its people is the site\'s, chosen by its owner or admin'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\SiteSkinUpdatePayload' => [self::SHARED, 'the site\'s look is the site\'s, shared by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\SettingsAppPayload' => [self::OWN, self::PREFERENCES],
         'Semitexa\\Os\\Application\\Payload\\Request\\SkinPayload' => [self::OWN, 'Semitexa\\Os\\Tests\\Unit\\Service\\OsPrivatePreferencesTest::the_skin_and_keyboard_layouts_are_a_person_s_own'],
         // Open windows.
@@ -138,6 +139,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Application/Service/OsRegistration.php' => 'registration.open: whether the site takes new accounts, set by its owner or admin',
         'Application/Service/OsProductName.php' => 'product.name: the product the site runs, named by its owner or admin',
         'Application/Service/OsHomeApp.php' => 'home.app: the app the site opens on arrival, chosen by its owner or admin',
+        'Application/Service/SkinStore.php' => 'site_skin: the look of everyone who has not picked a skin, shared by the site\'s owner or admin (each person\'s own skin goes through OsPersonalSetting)',
         'Application/Service/OsPersonalSetting.php' => 'the site\'s value itself, written only when nobody is signed in (a desktop install)',
     ];
 

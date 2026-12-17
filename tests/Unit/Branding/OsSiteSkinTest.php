@@ -1,0 +1,206 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Branding;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Os\Application\Handler\PayloadHandler\SettingsAppHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\SiteSkinUpdateHandler;
+use Semitexa\Os\Application\Payload\Request\SiteSkinUpdatePayload;
+use Semitexa\Os\Application\Service\SkinStore;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * tk-osbase-product-branding, scenario 4: when a site sets a default skin and a member has
+ * chosen none, the member's shell uses the site's; a member's own skin stays theirs.
+ */
+final class OsSiteSkinTest extends TestCase
+{
+    private const SEA = ['--accent' => '#0a7ea4', '--os-bg' => '#04131a'];
+    private const SAND = ['--accent' => '#c2853d'];
+
+    /** @var array<string, mixed> */
+    private array $data = [];
+
+    private ?AuthenticatableInterface $userBefore = null;
+
+    private ?AuthResult $resultBefore = null;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+    }
+
+    protected function tearDown(): void
+    {
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+    }
+
+    #[Test]
+    public function a_member_with_no_skin_wears_the_sites_and_their_own_wins(): void
+    {
+        $skin = $this->skin();
+        $this->signIn('maria', UserRole::Member);
+        self::assertSame('', $skin->css(), 'nothing configured: the default look');
+
+        $this->signIn('olena', UserRole::Owner);
+        $skin->set(self::SEA, [], 'Sea');
+        self::assertSame([200, ['ok' => true, 'label' => 'Sea']], $this->send('share'));
+
+        $this->signIn('maria', UserRole::Member);
+        self::assertSame(":root{\n  --accent: #0a7ea4;\n  --os-bg: #04131a;\n}\n", $skin->css(), 'the site\'s look');
+        self::assertSame('Sea', $skin->label());
+
+        $skin->set(self::SAND, [], 'Sand');
+        self::assertSame(":root{\n  --accent: #c2853d;\n}\n", $skin->css(), 'her own skin is hers');
+        $this->signIn('ivan', UserRole::Member);
+        self::assertStringContainsString('#0a7ea4', $skin->css(), 'and nobody else\'s');
+
+        $this->signIn('maria', UserRole::Member);
+        $skin->clear();
+        self::assertStringContainsString('#0a7ea4', $skin->css(), 'a reset goes back to the site\'s look');
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame([200, ['ok' => true, 'label' => null]], $this->send('clear'));
+        $this->signIn('maria', UserRole::Member);
+        self::assertSame('', $skin->css(), 'cleared: the default look again');
+    }
+
+    #[Test]
+    public function sharing_without_a_skin_of_ones_own_changes_nothing(): void
+    {
+        $this->signIn('maria', UserRole::Member);
+        $this->skin()->set(self::SAND, [], 'Sand');
+        $before = $this->data;
+        self::assertCount(1, $before, 'a member\'s own skin, not the admin\'s');
+
+        $this->signIn('ivan', UserRole::Admin);
+        self::assertSame(422, $this->send('share')[0]);
+        self::assertSame($before, $this->data, 'nothing written');
+        self::assertNull($this->skin()->siteDefaultLabel());
+    }
+
+    #[Test]
+    public function the_action_is_named_never_implied(): void
+    {
+        $none = new SiteSkinUpdatePayload();
+        self::assertArrayHasKey('action', $none->validate(), 'a body with no action is refused');
+        foreach (['', 'Share', 'reset'] as $bad) {
+            $payload = new SiteSkinUpdatePayload();
+            $payload->setAction($bad);
+            self::assertArrayHasKey('action', $payload->validate(), json_encode($bad) . ' is refused');
+        }
+        foreach ([SiteSkinUpdatePayload::SHARE, SiteSkinUpdatePayload::CLEAR] as $good) {
+            $payload = new SiteSkinUpdatePayload();
+            $payload->setAction($good);
+            self::assertSame([], $payload->validate());
+        }
+    }
+
+    #[Test]
+    public function settings_shows_the_sites_look_to_its_owner(): void
+    {
+        $settings = new SettingsAppHandler();
+        (new \ReflectionProperty(SettingsAppHandler::class, 'skin'))->setValue($settings, $this->skin());
+        $field = new \ReflectionMethod(SettingsAppHandler::class, 'siteSkinField');
+        $enc = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES);
+
+        $none = $field->invoke($settings, $enc);
+        self::assertIsString($none);
+        self::assertStringContainsString('<span id="site-skin-now">The default look</span>', $none);
+        self::assertStringContainsString('id="site-skin-clear" hidden>', $none, 'nothing to clear');
+
+        $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SEA, 'light' => [], 'label' => '<b>Sea</b>']);
+        $shared = $field->invoke($settings, $enc);
+        self::assertIsString($shared);
+        self::assertStringContainsString('<span id="site-skin-now">&lt;b&gt;Sea&lt;/b&gt;</span>', $shared);
+        self::assertStringContainsString('id="site-skin-clear">', $shared);
+
+        $js = (string) file_get_contents(__DIR__ . '/../../../src/Application/Static/js/settings-app.js');
+        self::assertStringContainsString("fetch('/os/site-skin'", $js);
+        self::assertStringContainsString('body:JSON.stringify({action:action})', $js);
+    }
+
+    /**
+     * settings-app.js is one script of `var`s: a name declared twice is one binding, and the later
+     * section's element takes over the earlier one's handlers (pform on os#64, shint here).
+     */
+    #[Test]
+    public function every_section_of_settings_js_names_its_own_variables(): void
+    {
+        $js = (string) file_get_contents(__DIR__ . '/../../../src/Application/Static/js/settings-app.js');
+        $seen = [];
+        foreach (explode("\n", $js) as $n => $line) {
+            if (preg_match('/^ {0,2}var\s/', $line) !== 1) {
+                continue;
+            }
+            preg_match_all('/(?:\bvar\s+|,\s*)([A-Za-z_$][\w$]*)\s*=(?!=)/', $line, $m);
+            foreach ($m[1] as $name) {
+                $seen[$name][] = $n + 1;
+            }
+        }
+        self::assertArrayHasKey('skhint', $seen, 'the scan reads the section declarations');
+        self::assertArrayHasKey('pform', $seen);
+        self::assertSame([], array_filter($seen, static fn (array $lines): bool => count($lines) > 1), 'declared twice, at these lines');
+    }
+
+    /** @return array{int, mixed} */
+    private function send(string $action): array
+    {
+        $handler = new SiteSkinUpdateHandler();
+        (new \ReflectionProperty(SiteSkinUpdateHandler::class, 'skin'))->setValue($handler, $this->skin());
+        $payload = new SiteSkinUpdatePayload();
+        $payload->setAction($action);
+        self::assertSame([], $payload->validate());
+        $answer = $handler->handle($payload, new ResourceResponse());
+
+        return [$answer->getStatusCode(), json_decode((string) $answer->getContent(), true)];
+    }
+
+    private function signIn(string $id, UserRole $role): void
+    {
+        AuthContextStore::clear();
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
+    }
+
+    private function skin(): SkinStore
+    {
+        $skin = new SkinStore();
+        $data = &$this->data;
+        (new \ReflectionProperty(SkinStore::class, 'settings'))->setValue($skin, new class ($data) implements SettingsStoreInterface {
+            /** @param array<string, mixed> $data */
+            public function __construct(private array &$data) {}
+            public function get(string $moduleKey, string $key): mixed { return $this->data["{$moduleKey}/{$key}"] ?? null; }
+            public function set(string $moduleKey, string $key, mixed $value): void { $this->data["{$moduleKey}/{$key}"] = $value; }
+            public function remove(string $moduleKey, string $key): void { unset($this->data["{$moduleKey}/{$key}"]); }
+            public function has(string $moduleKey, string $key): bool { return isset($this->data["{$moduleKey}/{$key}"]); }
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed { return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null; }
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->data["{$moduleKey}/{$key}@{$userId}"] = $value; }
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array { return []; }
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array { return []; }
+            public function removeForUser(string $moduleKey, string $key, string $userId): void { unset($this->data["{$moduleKey}/{$key}@{$userId}"]); }
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return isset($this->data["{$moduleKey}/{$key}@{$userId}"]); }
+        });
+
+        return $skin;
+    }
+}

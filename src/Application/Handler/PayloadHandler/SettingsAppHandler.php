@@ -20,6 +20,7 @@ use Semitexa\Os\Application\Service\OsHomeApp;
 use Semitexa\Os\Application\Service\OsProductName;
 use Semitexa\Os\Application\Service\OsUiApps;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Platform\User\Application\Service\ProductName;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
@@ -80,6 +81,10 @@ final class SettingsAppHandler implements TypedHandlerInterface
 
     #[InjectAsReadonly]
     protected OsUiApps $uiApps;
+
+    /** Unset where built by hand: no site look field then. */
+    #[InjectAsReadonly]
+    protected SkinStore $skin;
 
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
@@ -218,7 +223,7 @@ HTML;
         $opened = $this->registration->openedBySite();
         $why = $this->registration->whyClosed();
 
-        return $this->productNameField($enc) . $this->homeAppField($enc) . strtr(self::REGISTRATION_SECTION, [
+        return $this->productNameField($enc) . $this->homeAppField($enc) . $this->siteSkinField($enc) . strtr(self::REGISTRATION_SECTION, [
             '%CHECKED%' => $opened ? ' checked' : '',
             '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
         ]);
@@ -266,6 +271,25 @@ HTML;
         }
 
         return str_replace('%OPTIONS%', $options, self::HOME_APP_SECTION);
+    }
+
+    /**
+     * The site's look (tk-osbase-product-branding): the owner or admin shares their own skin as
+     * what everyone sees until they pick one of their own, or clears it.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function siteSkinField(\Closure $enc): string
+    {
+        if (!isset($this->skin)) {
+            return '';
+        }
+        $label = $this->skin->siteDefaultLabel();
+
+        return strtr(self::SITE_SKIN_SECTION, [
+            '%NOW%' => $enc($label ?? 'The default look'),
+            '%CLEAR_HIDDEN%' => $label === null ? ' hidden' : '',
+        ]);
     }
 
     /**
@@ -415,8 +439,16 @@ HTML;
   <div class="field">
     <label for="home-app">Home app</label>
     <select id="home-app">%OPTIONS%</select>
+    <div class="hint" id="home-app-hint">Opens when someone arrives with nothing open, for everyone who can open it.</div>
   </div>
-  <div class="hint" id="home-app-hint">Opens when someone arrives with nothing open, for everyone who can open it.</div>
+HTML;
+
+    private const SITE_SKIN_SECTION = <<<'HTML'
+  <div class="field">
+    <label>Site look</label>
+    <span id="site-skin-now">%NOW%</span>
+    <div class="actions"><button type="button" id="site-skin-share">Share my skin with the site</button><button type="button" id="site-skin-clear"%CLEAR_HIDDEN%>Clear</button><span class="hint" id="site-skin-hint">Everyone who has not picked a skin of their own sees it.</span></div>
+  </div>
 HTML;
 
     private const REGISTRATION_SECTION = <<<'HTML'

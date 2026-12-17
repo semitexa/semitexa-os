@@ -24,6 +24,9 @@ final class SkinStore
     private const MODULE = 'os';
     private const KEY = 'skin';
 
+    /** The site's look, written straight to the site by its owner or admin; see shareAsSiteDefault(). */
+    private const SITE_KEY = 'site_skin';
+
     /** The only variables the shell is tokenized against — nothing else is emitted. */
     private const ALLOWED = ['--accent', '--accent-rgb', '--os-surface-rgb', '--os-text', '--os-bg'];
 
@@ -70,7 +73,9 @@ final class SkinStore
 
     public function label(): string
     {
-        return (string) ($this->raw()['label'] ?? '');
+        $label = $this->raw()['label'] ?? '';
+
+        return is_string($label) ? $label : '';
     }
 
     /**
@@ -82,8 +87,8 @@ final class SkinStore
     {
         $raw = $this->raw();
         // Back-compat: pre-dual skins stored a single dark set under 'vars'.
-        $dark = is_array($raw['dark'] ?? null) ? $raw['dark'] : (is_array($raw['vars'] ?? null) ? $raw['vars'] : []);
-        $light = is_array($raw['light'] ?? null) ? $raw['light'] : [];
+        $dark = self::vars(is_array($raw['dark'] ?? null) ? $raw['dark'] : ($raw['vars'] ?? null));
+        $light = self::vars($raw['light'] ?? null);
 
         return $this->block(':root', $dark) . $this->block(':root[data-skin-mode="light"]', $light);
     }
@@ -108,13 +113,81 @@ final class SkinStore
     /** @return array<string, mixed> */
     private function raw(): array
     {
-        $value = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY);
+        $own = $this->own();
+
+        return $own !== [] ? $own : self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
+    }
+
+    /**
+     * The site's look (tk-osbase-product-branding): this person's own skin, copied by the site's
+     * owner or admin, shown to everyone who has not picked one (or reset theirs). False when the
+     * one sharing has no skin of their own: there is nothing to share then.
+     */
+    public function shareAsSiteDefault(): bool
+    {
+        $own = $this->own();
+        if ($own === []) {
+            return false;
+        }
+        $this->settings()->set(self::MODULE, self::SITE_KEY, (string) json_encode(
+            ['dark' => $this->clean(self::vars(is_array($own['dark'] ?? null) ? $own['dark'] : ($own['vars'] ?? null))), 'light' => $this->clean(self::vars($own['light'] ?? null)), 'label' => $this->sanitize(is_string($own['label'] ?? null) ? $own['label'] : '')],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
+        ));
+
+        return true;
+    }
+
+    public function clearSiteDefault(): void
+    {
+        $this->settings()->remove(self::MODULE, self::SITE_KEY);
+    }
+
+    /** The site's look by its label ('Custom' when it has none), or null when the site has none. */
+    public function siteDefaultLabel(): ?string
+    {
+        $site = self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
+        if ($site === []) {
+            return null;
+        }
+        $label = is_string($site['label'] ?? null) ? $site['label'] : '';
+
+        return $label !== '' ? $label : 'Custom';
+    }
+
+    /** @return array<string, mixed> this person's own skin, [] for none or one they reset */
+    private function own(): array
+    {
+        return self::decode(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY));
+    }
+
+    /** @return array<string, mixed> */
+    private static function decode(mixed $value): array
+    {
         if (!is_string($value) || $value === '') {
             return [];
         }
         $d = json_decode($value, true);
+        $out = [];
+        foreach (is_array($d) ? $d : [] as $k => $v) {
+            if (is_string($k)) {
+                $out[$k] = $v;
+            }
+        }
 
-        return is_array($d) ? $d : [];
+        return $out;
+    }
+
+    /** @return array<string, string> the string variables of a stored set, nothing else */
+    private static function vars(mixed $set): array
+    {
+        $out = [];
+        foreach (is_array($set) ? $set : [] as $k => $v) {
+            if (is_string($k) && is_string($v)) {
+                $out[$k] = $v;
+            }
+        }
+
+        return $out;
     }
 
     /** Strip anything that could break out of the `:root{ … }` declaration. */

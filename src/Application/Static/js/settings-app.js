@@ -106,6 +106,24 @@ if(home){
   });
 }
 
+// The site's look (owner or admin only): POST /os/site-skin {action:'share'|'clear'}.
+var sshare=document.getElementById('site-skin-share');
+if(sshare){
+  var skclear=document.getElementById('site-skin-clear'), sknow=document.getElementById('site-skin-now'), skhint=document.getElementById('site-skin-hint');
+  var siteSkin=async function(action){
+    sshare.disabled=skclear.disabled=true; skhint.className='hint';
+    try{
+      var r=await fetch('/os/site-skin',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({action:action})});
+      var d=await r.json().catch(function(){return {};});
+      if(!r.ok||!d.ok){ skhint.textContent=d.error||'Could not save the site look.'; skhint.className='hint err'; }
+      else { sknow.textContent=d.label||'The default look'; skclear.hidden=!d.label; skhint.textContent=d.label?'Shared: everyone without a skin of their own sees it.':'Cleared: the default look is shown.'; skhint.className='hint ok'; }
+    }catch(err){ skhint.textContent=err.message||'Could not save the site look.'; skhint.className='hint err'; }
+    sshare.disabled=skclear.disabled=false;
+  };
+  sshare.addEventListener('click', function(){ siteSkin('share'); });
+  skclear.addEventListener('click', function(){ siteSkin('clear'); });
+}
+
 // Registration (owner or admin only): POST /os/registration. Opening is
 // refused with the reason (422 {error}) while it could not work.
 var reg=document.getElementById('registration-open');
