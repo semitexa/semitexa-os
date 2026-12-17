@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    <title>{{ brandTitle|default('Semitexa OS') }} — create an account</title>
+    <title>{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }} — create an account</title>
     <link rel="stylesheet" href="{{ asset('semitexa-os-shell/tokens.css', 'skins') }}">
     <link rel="stylesheet" href="{{ asset('css/design-extras.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/login.css', 'os') }}">
 </head>
 <body class="os-login-body">
     <main class="os-login">
-        <h1 class="os-login__brand">{{ brandTitle|default('Semitexa OS') }}</h1>
+        <h1 class="os-login__brand">{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }}</h1>
 
 
         {% if step == 'closed' %}
