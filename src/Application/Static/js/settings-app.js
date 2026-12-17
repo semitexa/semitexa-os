@@ -93,3 +93,23 @@ if(reg){
     reg.disabled=false;
   });
 }
+
+// Sessions (any signed-in account): POST /os/sessions/end with one listed id, or
+// {others:true}. The list is rendered by the handler; a done ending reloads it.
+var shint=document.getElementById('sessions-hint');
+async function endSessions(body, btn){
+  btn.disabled=true; if(shint){ shint.textContent=''; shint.className='hint'; }
+  try{
+    var r=await fetch('/os/sessions/end',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(body)});
+    var d=await r.json().catch(function(){return {};});
+    if(r.status===401){ window.top.location.reload(); return; }
+    if(r.ok&&d.ok){ window.location.reload(); return; }
+    if(shint){ shint.textContent=d.error||'Could not end the session.'; shint.className='hint err'; }
+  }catch(err){ if(shint){ shint.textContent=err.message||'Could not end the session.'; shint.className='hint err'; } }
+  btn.disabled=false;
+}
+document.querySelectorAll('.end-session').forEach(function(btn){
+  btn.addEventListener('click', function(){ endSessions({id:btn.getAttribute('data-session')}, btn); });
+});
+var endOthers=document.getElementById('end-others');
+if(endOthers){ endOthers.addEventListener('click', function(){ endSessions({others:true}, endOthers); }); }

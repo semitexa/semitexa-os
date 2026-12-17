@@ -43,6 +43,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
     private const PREFERENCES = 'Semitexa\\Os\\Tests\\Unit\\Service\\OsPrivatePreferencesTest::what_one_person_sets_the_other_does_not_see';
     private const WINDOWS = 'Semitexa\\Os\\Tests\\Unit\\Auth\\OsMemberAudienceTest::a_member_s_open_windows_are_their_own';
     private const PROCESSES = 'Semitexa\\Os\\Tests\\Unit\\Service\\ProcessPerAccountTest::an_editor_and_a_member_see_their_own_processes_and_a_manager_sees_all';
+    private const SESSIONS = 'Semitexa\\Os\\Tests\\Unit\\Handler\\SettingsSessionsTest::another_account_s_session_cannot_be_ended_by_its_id';
     private const NOTES = 'Semitexa\\Os\\Tests\\Unit\\Service\\NotesPerAccountTest::each_account_reads_only_the_note_it_saved';
 
     /**
@@ -51,6 +52,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
     private const STATE = [
         // The conversation and what the assistant does from it: the person's own.
         'Semitexa\\Os\\Application\\Payload\\Request\\ConversationPayload' => [self::OWN, self::CONVERSATION],
+        'Semitexa\\Os\\Application\\Payload\\Request\\SessionEndPayload' => [self::OWN, self::SESSIONS],
         'Semitexa\\Os\\Application\\Payload\\Request\\ConversationClearPayload' => [self::OWN, self::CONVERSATION],
         'Semitexa\\Os\\Application\\Payload\\Request\\ProactivePayload' => [self::OWN, self::CONVERSATION],
         'Semitexa\\Os\\Application\\Payload\\Request\\IntentPayload' => [self::OWN, self::CONVERSATION],
