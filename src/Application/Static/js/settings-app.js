@@ -54,6 +54,8 @@ if(pform){
       var d={}; try{ d=await r.json(); }catch(_){}
       if(r.ok && d.ok){
         pform.reset();
+        // Changed, but this session could not go on with it: sign in with the new one.
+        if(d.signInAgain){ setPHint('Password changed. Sign in with it again.', 'ok'); window.top.location.href='/os'; return; }
         setPHint('Password changed.', 'ok');
         // The console was closed to an issued password: open it now.
         if(pform.getAttribute('data-must-change')==='1'){ window.top.location.href='/os'; }
