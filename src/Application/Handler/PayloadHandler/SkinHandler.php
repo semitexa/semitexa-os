@@ -25,6 +25,8 @@ final class SkinHandler implements TypedHandlerInterface
                 ['css' => $this->skin->css(), 'label' => $this->skin->label()],
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ))
-            ->setHeader('Content-Type', 'application/json');
+            ->setHeader('Content-Type', 'application/json')
+            // One answer per person (their skin, or the site's look): never from a shared cache.
+            ->setHeader('Cache-Control', 'no-store');
     }
 }

@@ -16,7 +16,8 @@ namespace Semitexa\Os\Domain\Contract;
  *
  * Only surfaces that show a person nothing but their own data may carry it:
  * one that reads or writes the site's shared state would hand a stranger the
- * staff's workspace.
+ * staff's workspace. What the site publishes to everyone is not that workspace:
+ * the look its staff shared (colours only, GET /os/skin) may be read by a member.
  *
  * The staff roles are unaffected: an owner, an admin and an editor open what
  * they opened before.
