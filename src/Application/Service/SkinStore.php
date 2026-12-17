@@ -210,6 +210,11 @@ final class SkinStore
     private function sanitize(string $v): string
     {
         $v = (string) preg_replace('/[{}<>;@]/', '', $v);
+        // A colour, never a fetch: members wear what staff share, and url() in --os-bg would
+        // have every member's browser call the address it names.
+        if (preg_match('/url\s*\(|image(-set)?\s*\(|\\\\/i', $v) === 1) {
+            return '';
+        }
 
         return mb_substr(trim($v), 0, 400);
     }

@@ -130,6 +130,19 @@ final class OsSiteSkinTest extends TestCase
     }
 
     #[Test]
+    public function a_skin_value_is_a_colour_never_a_fetch(): void
+    {
+        $skin = $this->skin();
+        $this->signIn('olena', UserRole::Owner);
+        $skin->set(['--accent' => '#0a7ea4', '--os-bg' => 'url(https://example.test/beacon)', '--os-text' => 'image-set("x.png" 1x)', '--os-surface-rgb' => '\\75 rl(x)'], [], '');
+        $css = $skin->css();
+        self::assertStringContainsString('--accent: #0a7ea4;', $css, 'a colour is kept');
+        self::assertStringNotContainsString('url(', $css);
+        self::assertStringNotContainsString('image-set', $css);
+        self::assertStringNotContainsString('\\', $css, 'no escape that spells url( another way');
+    }
+
+    #[Test]
     public function the_action_is_named_never_implied(): void
     {
         $none = new SiteSkinUpdatePayload();

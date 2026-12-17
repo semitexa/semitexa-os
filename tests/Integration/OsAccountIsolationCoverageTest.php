@@ -73,7 +73,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Os\\Application\\Payload\\Request\\HomeAppUpdatePayload' => [self::SHARED, 'where the site lands its people is the site\'s, chosen by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\SiteSkinUpdatePayload' => [self::SHARED, 'the site\'s look is the site\'s, shared by its owner or admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\SettingsAppPayload' => [self::OWN, self::PREFERENCES],
-        'Semitexa\\Os\\Application\\Payload\\Request\\SkinPayload' => [self::OWN, 'Semitexa\\Os\\Tests\\Unit\\Service\\OsPrivatePreferencesTest::the_skin_and_keyboard_layouts_are_a_person_s_own'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\SkinPayload' => [self::OWN, 'Semitexa\\Os\\Tests\\Unit\\Branding\\OsSiteSkinTest::a_member_with_no_skin_wears_the_sites_and_their_own_wins'],
         // Open windows.
         'Semitexa\\Os\\Application\\Payload\\Request\\DialogsListPayload' => [self::OWN, self::WINDOWS],
         'Semitexa\\Os\\Application\\Payload\\Request\\OpenDialogPayload' => [self::OWN, self::WINDOWS],
