@@ -49,6 +49,10 @@ final class SessionEndHandler implements TypedHandlerInterface
         if ($user === null) {
             return $this->json($resource, 401, ['error' => 'Sign in to the console first.']);
         }
+        // As Settings shows it: the password form only (review, os#60).
+        if ($user->isPasswordIssuedByOperator()) {
+            return $this->json($resource, 403, ['error' => 'Choose your own password first.']);
+        }
 
         $now = new \DateTimeImmutable();
         $ended = $payload->isOthers()

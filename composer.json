@@ -12,6 +12,7 @@
     "require": {
         "php": "^8.4",
         "semitexa/core": ">=2026.12.16.0831 || dev-master",
+        "semitexa/api": ">=2026.12.16.0831 || dev-master",
         "semitexa/auth": "*",
         "semitexa/authorization": "*",
         "semitexa/platform-user": ">=2026.12.16.0831 || dev-master",
@@ -60,7 +61,8 @@
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
-                "semitexa/assistant": "2026.12.11.0646"
+                "semitexa/assistant": "2026.12.11.0646",
+                "semitexa/api": "next"
             }
         }
     },

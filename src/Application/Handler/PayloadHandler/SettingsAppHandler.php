@@ -12,7 +12,9 @@ use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
+use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Core\Log\FallbackErrorLogger;
@@ -59,6 +61,10 @@ final class SettingsAppHandler implements TypedHandlerInterface
     /** Unset where built by hand: no security activity section then. */
     #[InjectAsReadonly]
     protected SecurityJournal $journal;
+
+    /** Unset where built by hand: no access tokens section then. */
+    #[InjectAsReadonly]
+    protected OsPersonalTokens $tokens;
 
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
@@ -116,6 +122,11 @@ final class SettingsAppHandler implements TypedHandlerInterface
   .rows .what{flex:1;min-width:0;color:var(--strong)}
   .rows .when{display:block;color:var(--mute);font-size:12px;margin-top:2px}
   .rows .tag{font-size:11px;color:var(--accent)}
+  .note.tight{margin:0 0 12px}
+  .tag.off{color:var(--mute)}
+  code{font-family:ui-monospace,monospace;font-size:12px;color:var(--strong)}
+  #token-once{margin-top:14px}
+  #token-once code{display:block;margin-top:8px;word-break:break-all;user-select:all}
   button.quiet{background:transparent;border:1px solid rgba(var(--line-rgb),.3);color:var(--text);padding:6px 12px;font-weight:500}
   :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
     --accent:#37b7ff;--btn-text:#04121f;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
@@ -205,7 +216,7 @@ HTML;
      */
     private function securitySection(PlatformUser $user, \Closure $enc): string
     {
-        $html = '';
+        $html = $this->tokensSection($user, $enc);
         if (isset($this->signIns)) {
             try {
                 $list = $this->signIns->list($user, (string) $this->admins->signInHandle(isset($this->session) ? $this->session : null), OsAdminSession::lifetimeSeconds(), new \DateTimeImmutable());
@@ -232,6 +243,46 @@ HTML;
         }
 
         return $html;
+    }
+
+    /**
+     * The account's personal access tokens for its own agent, and a form for a new one; the
+     * secret itself is answered once by POST /os/tokens and never rendered here.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function tokensSection(PlatformUser $user, \Closure $enc): string
+    {
+        if (!isset($this->tokens) || !$this->tokens->offered()) {
+            return '';
+        }
+        try {
+            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $enc), $this->tokens->of($user));
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('Settings could not list the account\'s access tokens', ['error' => $e->getMessage()]);
+
+            return '<h3>Access tokens</h3><div class="hint err">Your access tokens could not be read just now.</div>';
+        }
+
+        return '<h3>Access tokens</h3>'
+            . '<div class="note tight">Let your own AI agent act as you: it gets your tools and your data, nothing more. Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
+            . ($rows === [] ? '' : '<ul class="rows" id="tokens">' . implode('', $rows) . '</ul>')
+            . '<form id="token-form"><div class="field"><label for="token-name">New token</label>'
+            . '<input id="token-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="The agent it is for, e.g. Claude Desktop" required></div>'
+            . '<div class="actions"><button id="create-token" type="submit">Create token</button><span class="hint" id="token-hint"></span></div></form>'
+            . '<div class="notice" id="token-once" hidden>Copy it now: it is not shown again.<code id="token-value"></code></div>';
+    }
+
+    /** @param \Closure(string): string $enc */
+    private function tokenRow(MachineCredential $token, \Closure $enc): string
+    {
+        $used = $token->getLastUsedAt();
+        $when = 'Created ' . self::when($token->getCreatedAt()) . ' · ' . ($used === null ? 'never used' : 'last used ' . self::when($used));
+        $action = $token->isRevoked()
+            ? '<span class="tag off">Revoked</span>'
+            : '<button class="quiet revoke-token" type="button" data-token="' . $enc($token->getId()) . '">Revoke</button>';
+
+        return '<li><span class="what">' . $enc($token->getClientName()) . '<span class="when">' . $enc($when) . '</span></span>' . $action . '</li>';
     }
 
     /** @param \Closure(string): string $enc */

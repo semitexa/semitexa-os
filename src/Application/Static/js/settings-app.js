@@ -113,3 +113,39 @@ document.querySelectorAll('.end-session').forEach(function(btn){
 });
 var endOthers=document.getElementById('end-others');
 if(endOthers){ endOthers.addEventListener('click', function(){ endSessions({others:true}, endOthers); }); }
+
+// Access tokens: POST /os/tokens {name} answers the token once; it is shown in
+// #token-once until the page reloads, and never again. Revoke: POST /os/tokens/revoke {id}.
+document.querySelectorAll('.mcp-url').forEach(function(el){ el.textContent=window.location.origin+'/mcp'; });
+var tform=document.getElementById('token-form');
+if(tform){
+  var thint=document.getElementById('token-hint'), tname=document.getElementById('token-name'), tbtn=document.getElementById('create-token');
+  tform.addEventListener('submit', async function(e){
+    e.preventDefault(); tbtn.disabled=true; thint.textContent=''; thint.className='hint';
+    try{
+      var r=await fetch('/os/tokens',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:(tname.value||'').trim()})});
+      var d=await r.json().catch(function(){return {};});
+      if(r.status===401){ window.top.location.reload(); return; }
+      if(r.ok&&d.ok&&d.token){
+        document.getElementById('token-value').textContent=d.token;
+        document.getElementById('token-once').hidden=false;
+        tname.value=''; thint.textContent='Created. Reload to see it listed.'; thint.className='hint ok';
+      } else {
+        var errs=d.errors||{}, first=(errs.name&&errs.name[0])||d.error||'Could not create the token.';
+        thint.textContent=first; thint.className='hint err';
+      }
+    }catch(err){ thint.textContent=err.message||'Could not create the token.'; thint.className='hint err'; }
+    tbtn.disabled=false;
+  });
+}
+document.querySelectorAll('.revoke-token').forEach(function(btn){
+  btn.addEventListener('click', async function(){
+    btn.disabled=true;
+    try{
+      var r=await fetch('/os/tokens/revoke',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({id:btn.getAttribute('data-token')})});
+      if(r.status===401){ window.top.location.reload(); return; }
+      if(r.ok){ window.location.reload(); return; }
+    }catch(_){}
+    btn.disabled=false;
+  });
+});
