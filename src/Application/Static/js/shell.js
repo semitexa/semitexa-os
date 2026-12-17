@@ -1842,7 +1842,7 @@
             else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode=HOME; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); }
             else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode=HOME; blip(720); render(); refreshSuggestions(); refreshHistory(); }
             else if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
-            else if (act === 'xray') { S.xray = !S.xray; blip(700); render(); }
+            else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
             else if (act === 'set-layout') { S.layoutMenu = false; setInputLayout(t.dataset.code); blip(700); render(); }
