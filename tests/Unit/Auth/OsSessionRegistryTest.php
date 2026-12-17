@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Auth;
 
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
+use Semitexa\Platform\User\Domain\Model\SecurityEvent;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Response\ResourceResponse;
@@ -39,6 +42,8 @@ final class OsSessionRegistryTest extends TestCase
     private PlatformUserRepositoryInterface $users;
     private OsAdminSession $admins;
 
+    private SecurityJournal $journal;
+
     protected function setUp(): void
     {
         $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
@@ -50,6 +55,14 @@ final class OsSessionRegistryTest extends TestCase
                 ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL
             )',
         );
+        $this->orm->getAdapter()->execute(
+            'CREATE TABLE platform_user_security_event (
+                id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+                kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail TEXT NOT NULL
+            )',
+        );
+        $this->journal = new SecurityJournal();
+        (new \ReflectionProperty($this->journal, 'orm'))->setValue($this->journal, $this->orm);
         $this->registry = new SignInRegistry();
         (new \ReflectionProperty($this->registry, 'orm'))->setValue($this->registry, $this->orm);
         $this->users = new class (self::user()) implements PlatformUserRepositoryInterface {
@@ -179,6 +192,9 @@ final class OsSessionRegistryTest extends TestCase
         self::assertNull($this->admins->current($theirs));
         $reasons = $this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_sign_in WHERE ended_at IS NOT NULL')->fetchAll();
         self::assertSame([['ended_reason' => SignInRegistry::ENDED_PASSWORD]], $reasons);
+        // And the account's journal says so (tk-osbase-account-security, scenario 2).
+        $changed = array_values(array_filter($this->journal->of('u1'), static fn (SecurityEvent $e): bool => $e->kind === SecurityEventKind::PasswordChanged));
+        self::assertCount(1, $changed);
     }
 
     #[Test]
@@ -234,6 +250,7 @@ final class OsSessionRegistryTest extends TestCase
             'hasher' => new PasswordHasher(),
             'orm' => $this->orm,
             'signIns' => $this->registry,
+            'journal' => $this->journal,
         ]);
         (new \ReflectionProperty(PasswordChangeHandler::class, 'session'))->setValue($handler, $session);
         $payload = new PasswordChangePayload();
