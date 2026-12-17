@@ -12,10 +12,10 @@
     "require": {
         "php": "^8.4",
         "semitexa/core": ">=2026.12.16.0831 || dev-master",
-        "semitexa/api": ">=2026.12.16.0831 || dev-master",
+        "semitexa/api": ">=2026.12.17.1551 || dev-master",
         "semitexa/auth": "*",
         "semitexa/authorization": "*",
-        "semitexa/platform-user": ">=2026.12.16.0831 || dev-master",
+        "semitexa/platform-user": ">=2026.12.17.1551 || dev-master",
         "semitexa/assistant": ">=2026.12.11.0646 || dev-master",
         "semitexa/llm": ">=2026.12.10.1734 || dev-master",
         "semitexa/prompt": ">=2026.09.16.0602 || dev-master",
@@ -56,13 +56,13 @@
             "floors": {
                 "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.10.08.0620",
-                "semitexa/platform-user": "next",
+                "semitexa/platform-user": "2026.12.17.1551",
                 "semitexa/core": "2026.12.16.0831",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
                 "semitexa/assistant": "2026.12.11.0646",
-                "semitexa/api": "next"
+                "semitexa/api": "2026.12.17.1551"
             }
         }
     },
