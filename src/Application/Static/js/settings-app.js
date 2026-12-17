@@ -138,14 +138,21 @@ if(tform){
     tbtn.disabled=false;
   });
 }
+// A failed revoke says so next to its row: the token is still live (review, os#61).
 document.querySelectorAll('.revoke-token').forEach(function(btn){
   btn.addEventListener('click', async function(){
     btn.disabled=true;
+    var said='Not revoked: the token still works. Try again.';
     try{
       var r=await fetch('/os/tokens/revoke',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({id:btn.getAttribute('data-token')})});
       if(r.status===401){ window.top.location.reload(); return; }
       if(r.ok){ window.location.reload(); return; }
+      var d=await r.json().catch(function(){return {};});
+      if(d.error){ said='Not revoked: '+d.error; }
     }catch(_){}
+    var row=btn.closest('li'), hint=row&&row.querySelector('.revoke-hint');
+    if(row&&!hint){ hint=document.createElement('span'); hint.className='hint err revoke-hint'; row.querySelector('.what').appendChild(hint); }
+    if(hint){ hint.textContent=said; }
     btn.disabled=false;
   });
 });

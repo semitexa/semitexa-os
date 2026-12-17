@@ -126,6 +126,7 @@ final class SettingsAppHandler implements TypedHandlerInterface
   .tag.off{color:var(--mute)}
   code{font-family:ui-monospace,monospace;font-size:12px;color:var(--strong)}
   #token-once{margin-top:14px}
+  .revoke-hint{display:block;margin-top:2px}
   #token-once code{display:block;margin-top:8px;word-break:break-all;user-select:all}
   button.quiet{background:transparent;border:1px solid rgba(var(--line-rgb),.3);color:var(--text);padding:6px 12px;font-weight:500}
   :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
