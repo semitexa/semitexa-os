@@ -95,11 +95,18 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
         return $this->with('inputLayouts', $state);
     }
 
+    /** The app the site opens on arrival, when this person's list holds it; null for none. */
+    public function withHomeApp(?string $app): static
+    {
+        return $this->with('homeApp', $app ?? '');
+    }
+
     /**
      * The install's declared window-hosting mode ('web' | 'os') and the local
      * bridge URL used to raise real native windows in OS mode. The shell treats
      * these as a *capability gate*; it still probes at runtime before promoting.
      */
+
     public function withWindowMode(string $mode, string $bridgeUrl): static
     {
         return $this

@@ -1660,6 +1660,15 @@
             } catch (e) {}
         }
         async function openDialog(skill) { await post('/os/dialog/open', { skill }); await fetchDialogs(); render(); }
+        // The site's home app (tk-osbase-product-branding): on arrival with nothing open, the
+        // product lands its people in the product. The server sends it only when this person's
+        // own list holds it; the check here keeps a stale boot from opening anything else.
+        async function openHomeApp() {
+            const home = typeof boot.homeApp === 'string' ? boot.homeApp : '';
+            if (!home || (S.dialogs || []).length || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;
+            if (S.mode !== 'chill') S.mode = 'focus';
+            await openDialog(home);
+        }
         // Open a REMEMBERED Chill app without the planner. Web apps go through
         // their own opener (webapp/open, or a native window in OS mode); UI
         // skills through dialog/open. If the app has vanished (uninstalled,
@@ -1978,7 +1987,7 @@
         probeBridge().then(() => {
             // Resuming a session on reload: land in Ambient with the conversation,
             // suggestions and any open dialogs restored.
-            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); }
+            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); fetchDialogs().then(openHomeApp).then(render); if (S.mode === 'focus') fetchWebApps().then(render); }
         });
         // Proactive-message poll — seed the cursor first (no toast for history),
         // then watch for the assistant speaking first (e.g. a task finished).

@@ -90,6 +90,22 @@ if(nform){
   });
 }
 
+// The site's home app (owner or admin only): POST /os/home-app; '' takes it away.
+var home=document.getElementById('home-app');
+if(home){
+  var hhint=document.getElementById('home-app-hint'), was=home.value;
+  home.addEventListener('change', async function(){
+    var want=home.value; home.disabled=true; hhint.className='hint';
+    try{
+      var r=await fetch('/os/home-app',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({app:want})});
+      var d=await r.json().catch(function(){return {};});
+      if(!r.ok||!d.ok){ home.value=was; hhint.textContent=d.error||'Could not save the home app.'; hhint.className='hint err'; }
+      else { was=home.value=d.app; hhint.textContent=d.app?'Saved: '+d.app+' opens on arrival.':'Saved: people land on the launcher.'; hhint.className='hint ok'; }
+    }catch(err){ home.value=was; hhint.textContent=err.message||'Could not save the home app.'; hhint.className='hint err'; }
+    home.disabled=false;
+  });
+}
+
 // Registration (owner or admin only): POST /os/registration. Opening is
 // refused with the reason (422 {error}) while it could not work.
 var reg=document.getElementById('registration-open');

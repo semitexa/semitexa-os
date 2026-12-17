@@ -16,7 +16,9 @@ use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsHomeApp;
 use Semitexa\Os\Application\Service\OsProductName;
+use Semitexa\Os\Application\Service\OsUiApps;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Platform\User\Application\Service\ProductName;
@@ -72,6 +74,13 @@ final class SettingsAppHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected OsProductName $productName;
 
+    /** Unset where built by hand: no home app field then (both are needed). */
+    #[InjectAsReadonly]
+    protected OsHomeApp $homeApp;
+
+    #[InjectAsReadonly]
+    protected OsUiApps $uiApps;
+
     public function handle(SettingsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         // A signed-in account changes its own password here (POST /os/password).
@@ -111,8 +120,8 @@ final class SettingsAppHandler implements TypedHandlerInterface
   .sub{color:var(--mute);font-size:12px;margin-bottom:22px}
   .field{margin-bottom:18px}
   label{display:block;font-size:12px;color:var(--text3);margin-bottom:7px}
-  input{width:100%;background:var(--well);border:1px solid rgba(var(--line-rgb),.22);border-radius:9px;padding:11px 13px;color:var(--strong);font:inherit;outline:none}
-  input:focus{border-color:var(--accent)}
+  input,select{width:100%;background:var(--well);border:1px solid rgba(var(--line-rgb),.22);border-radius:9px;padding:11px 13px;color:var(--strong);font:inherit;outline:none}
+  input:focus,select:focus{border-color:var(--accent)}
   .actions{display:flex;align-items:center;gap:12px;margin-top:4px}
   button{background:var(--accent);border:none;border-radius:9px;padding:11px 20px;color:var(--btn-text);font:inherit;font-weight:600;cursor:pointer}
   button:disabled{opacity:.5;cursor:default}
@@ -209,7 +218,7 @@ HTML;
         $opened = $this->registration->openedBySite();
         $why = $this->registration->whyClosed();
 
-        return $this->productNameField($enc) . strtr(self::REGISTRATION_SECTION, [
+        return $this->productNameField($enc) . $this->homeAppField($enc) . strtr(self::REGISTRATION_SECTION, [
             '%CHECKED%' => $opened ? ' checked' : '',
             '%WHY%' => $why === null ? '' : $enc(($opened ? 'Opened, but it does not work here: ' : 'Cannot open here: ') . $why . '.'),
         ]);
@@ -233,6 +242,30 @@ HTML;
             '%MAX%' => (string) ProductName::MAX,
             '%PLACEHOLDER%' => $enc($default !== '' ? $default : 'Semitexa OS'),
         ]);
+    }
+
+    /**
+     * The app the site opens on arrival (tk-osbase-product-branding): chosen from the apps
+     * this owner or admin can open, and opened for each person whose own list holds it.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function homeAppField(\Closure $enc): string
+    {
+        if (!isset($this->homeApp, $this->uiApps)) {
+            return '';
+        }
+        $chosen = $this->homeApp->chosen();
+        $apps = $this->uiApps->for(isset($this->session) ? $this->session : null);
+        $options = '<option value=""' . ($chosen === '' ? ' selected' : '') . '>None: the launcher</option>';
+        foreach ($apps as $app) {
+            $options .= '<option value="' . $enc($app) . '"' . ($app === $chosen ? ' selected' : '') . '>' . $enc($app) . '</option>';
+        }
+        if ($chosen !== '' && !in_array($chosen, $apps, true)) {
+            $options .= '<option value="' . $enc($chosen) . '" selected>' . $enc($chosen) . ' (not installed)</option>';
+        }
+
+        return str_replace('%OPTIONS%', $options, self::HOME_APP_SECTION);
     }
 
     /**
@@ -376,6 +409,14 @@ HTML;
     </div>
     <div class="actions"><button id="product-name-save" type="submit">Save</button><span class="hint" id="product-name-hint">Shown in the window title, on the sign-in page and in the mails your members get.</span></div>
   </form>
+HTML;
+
+    private const HOME_APP_SECTION = <<<'HTML'
+  <div class="field">
+    <label for="home-app">Home app</label>
+    <select id="home-app">%OPTIONS%</select>
+  </div>
+  <div class="hint" id="home-app-hint">Opens when someone arrives with nothing open, for everyone who can open it.</div>
 HTML;
 
     private const REGISTRATION_SECTION = <<<'HTML'
