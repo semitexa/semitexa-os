@@ -60,17 +60,26 @@ class OsProductName implements ProductNameInterface
         return $own !== '' ? $own : $this->installDefault();
     }
 
-    /** What the current site set itself, '' when nothing. */
+    /** What the current site set itself, '' when nothing or when it cannot be read. */
     public function siteName(): string
+    {
+        try {
+            return $this->storedSiteName();
+        } catch (\Throwable) {
+            return ''; // a heading never fails over its name
+        }
+    }
+
+    /**
+     * What the current site set itself, '' when nothing. A failed read throws: an editor that
+     * shows '' for a name it could not read would offer to save that blank over the real one.
+     */
+    public function storedSiteName(): string
     {
         if (!isset($this->settings)) {
             return '';
         }
-        try {
-            $value = $this->settings->get(self::MODULE, self::KEY);
-        } catch (\Throwable) {
-            return ''; // a heading never fails over its name
-        }
+        $value = $this->settings->get(self::MODULE, self::KEY);
 
         return is_string($value) ? ProductName::clean($value) : '';
     }

@@ -10,7 +10,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Platform\User\Application\Service\ProductName;
 
-/** The site's product name, set by its owner or admin; blank takes it away. */
+/** The site's product name, set by its owner or admin; an explicit blank takes it away. */
 #[AsProtectedPayload(
     path: '/os/product-name',
     methods: ['POST'],
@@ -20,10 +20,18 @@ use Semitexa\Platform\User\Application\Service\ProductName;
 )]
 final class ProductNameUpdatePayload implements ValidatablePayloadInterface, OsStaffSurfaceInterface
 {
-    private string $name = '';
+    /** Null when the request named no name: '' clears the site's name, a missing field must not. */
+    private ?string $name = null;
 
+    /**
+     * @return array<string, list<string>>
+     */
     public function validate(): array
     {
+        if ($this->name === null) {
+            return ['name' => ['A product name is required; send "" to clear it.']];
+        }
+
         // Folded to one line first (a name of spaces and line breaks is a blank, not too long),
         // and measured before clean() would cut it.
         return mb_strlen(trim((string) preg_replace('/\s+/u', ' ', $this->name))) > ProductName::MAX
@@ -33,7 +41,7 @@ final class ProductNameUpdatePayload implements ValidatablePayloadInterface, OsS
 
     public function getName(): string
     {
-        return $this->name;
+        return $this->name ?? '';
     }
 
     public function setName(string $name): void

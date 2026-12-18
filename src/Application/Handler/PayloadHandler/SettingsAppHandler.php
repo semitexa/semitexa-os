@@ -241,11 +241,21 @@ HTML;
             return '';
         }
         $default = $this->productName->installDefault();
+        try {
+            $current = $this->productName->storedSiteName();
+        } catch (\Throwable) {
+            $current = null; // unread: no editor that could save a blank over the stored name
+        }
 
         return strtr(self::PRODUCT_NAME_SECTION, [
-            '%VALUE%' => $enc($this->productName->siteName()),
+            '%VALUE%' => $enc($current ?? ''),
             '%MAX%' => (string) ProductName::MAX,
             '%PLACEHOLDER%' => $enc($default !== '' ? $default : 'Semitexa OS'),
+            '%DISABLED%' => $current === null ? ' disabled' : '',
+            '%HINT_CLASS%' => $current === null ? 'hint err' : 'hint',
+            '%HINT%' => $current === null
+                ? 'The saved name could not be read, so it cannot be changed now. Reload to try again.'
+                : 'Shown in the window title, on the sign-in page and in the mails your members get.',
         ]);
     }
 
@@ -429,9 +439,9 @@ HTML;
   <form id="product-name-form">
     <div class="field">
       <label for="product-name">Product name</label>
-      <input id="product-name" maxlength="%MAX%" value="%VALUE%" placeholder="%PLACEHOLDER%">
+      <input id="product-name" maxlength="%MAX%" value="%VALUE%" placeholder="%PLACEHOLDER%"%DISABLED%>
     </div>
-    <div class="actions"><button id="product-name-save" type="submit">Save</button><span class="hint" id="product-name-hint">Shown in the window title, on the sign-in page and in the mails your members get.</span></div>
+    <div class="actions"><button id="product-name-save" type="submit"%DISABLED%>Save</button><span class="%HINT_CLASS%" id="product-name-hint">%HINT%</span></div>
   </form>
 HTML;
 
