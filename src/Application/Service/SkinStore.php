@@ -118,6 +118,12 @@ final class SkinStore
         if ($own !== []) {
             return $own;
         }
+        if (OsPersonalSetting::account() === null) {
+            // No account (a desktop whose sign-in is off): this skin is the console's own and
+            // already everyone's. A site copy has no one to reach, and showing it would undo
+            // a reset nobody could clear from Settings (review, os#66).
+            return [];
+        }
         $site = self::decode($this->settings()->get(self::MODULE, self::SITE_KEY));
         // A reset ('') is a choice: the site's look, or else the built-in one, never the old
         // console-wide skin (review, os#66).
@@ -134,12 +140,13 @@ final class SkinStore
      * The site's look (tk-osbase-product-branding): this person's own skin, copied by the site's
      * owner or admin, shown to everyone who has not picked one (or reset theirs). Its colours
      * only: the label of a generated skin is the prompt its author typed, and a member reads the
-     * site's look (review, os#66). False when the one sharing has no skin of their own.
+     * site's look (review, os#66). False when the one sharing has no skin of their own, and with
+     * no account on the request: that skin is already the whole console's, there is nothing to share.
      */
     public function shareAsSiteDefault(): bool
     {
         $own = $this->own();
-        if ($own === []) {
+        if ($own === [] || OsPersonalSetting::account() === null) {
             return false;
         }
         $this->settings()->set(self::MODULE, self::SITE_KEY, (string) json_encode(
