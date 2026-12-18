@@ -128,6 +128,38 @@ final class OsSiteSkinTest extends TestCase
         self::assertSame('', $skin->css(), 'and never the old shared one');
     }
 
+    /**
+     * tk-os-site-skin-desktop-mode: with sign-in off there is no account, the request's skin is the
+     * console's own (os/skin) and already everyone's. Sharing it made a copy that a reset then
+     * showed, and Settings has no Site look section to clear it from without an account.
+     */
+    #[Test]
+    public function with_no_account_the_skin_is_already_everyones_and_nothing_is_shared(): void
+    {
+        AuthContextStore::clear();
+        $skin = $this->skin();
+        $skin->set(self::SEA, [], 'Sea');
+        $before = $this->data;
+        self::assertSame(['os/skin'], array_keys($before), 'the console\'s own skin');
+
+        self::assertSame([422, [
+            'ok' => false,
+            'error' => 'No account is signed in: your skin is already the look of everyone on this console, so there is nothing to share.',
+            'label' => null,
+        ]], $this->send('share'));
+        self::assertSame($before, $this->data, 'no copy written');
+        self::assertFalse($skin->shareAsSiteDefault(), 'refused at the store too');
+
+        // A copy made before this fix: the reset still shows the built-in look.
+        $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SAND, 'light' => [], 'label' => '']);
+        self::assertStringContainsString('#0a7ea4', $skin->css(), 'its own skin, not the copy');
+        $skin->clear();
+        self::assertSame('', $this->data['os/skin'], 'reset');
+        self::assertSame('', $skin->css(), 'the built-in look, never the copy nobody can clear from Settings');
+        self::assertSame([200, ['ok' => true, 'label' => null]], $this->send('clear'), 'and the copy can still be cleared');
+        self::assertArrayNotHasKey('os/site_skin', $this->data);
+    }
+
     #[Test]
     public function a_member_may_fetch_the_skin_the_shell_wears(): void
     {
