@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
@@ -11,6 +12,8 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\PreferencesUpdatePayload;
 use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
 
 /**
  * Apply a preferences change from the Settings dialog (v0: assistant name).
@@ -32,6 +35,15 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
         $themeMode = trim($payload->getThemeMode());
         $applied = false;
         $error = null;
+
+        // A member saves what is theirs (name, theme, time zone, layout, leisure apps); the
+        // assistant's name is the site's, and a member does not rename it for everyone
+        // (review, os#69). Nothing in the request is applied when it asks for that.
+        if ($assistant !== '' && self::isMember()) {
+            return $resource
+                ->setContent((string) json_encode(['ok' => false, 'error' => "The assistant's name is the site's: a member does not change it."], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setHeader('Content-Type', 'application/json');
+        }
 
         try {
             if ($assistant !== '') {
@@ -72,5 +84,12 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
         return $resource
             ->setContent((string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
             ->setHeader('Content-Type', 'application/json');
+    }
+
+    private static function isMember(): bool
+    {
+        $principal = AuthContextStore::getUser();
+
+        return $principal instanceof UserPrincipal && $principal->user->getRole() === UserRole::Member;
     }
 }

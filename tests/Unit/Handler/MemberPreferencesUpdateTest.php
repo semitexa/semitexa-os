@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Handler;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Os\Application\Handler\PayloadHandler\PreferencesUpdateHandler;
+use Semitexa\Os\Application\Payload\Request\PreferencesUpdatePayload;
+use Semitexa\Os\Application\Service\InputLayoutStore;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * Review, os#69: a member's shell reads GET /os/preferences, so a choice the POST refused was put
+ * back by the next refresh. A member saves what is theirs; the assistant's name stays the site's.
+ */
+final class MemberPreferencesUpdateTest extends TestCase
+{
+    private ?AuthenticatableInterface $userBefore = null;
+    private ?AuthResult $resultBefore = null;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+    }
+
+    protected function tearDown(): void
+    {
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+    }
+
+    #[Test]
+    public function a_member_saves_their_own_theme_and_reads_it_back(): void
+    {
+        [$handler, $prefs] = self::handler(self::settings());
+        $this->signIn('mira', UserRole::Member);
+
+        $body = self::post($handler, theme: 'light');
+
+        self::assertTrue($body['ok']);
+        self::assertSame('light', $prefs->all()['theme_mode']);
+        $this->signIn('olena', UserRole::Member);
+        self::assertSame('auto', $prefs->all()['theme_mode'], 'another member keeps the default');
+    }
+
+    #[Test]
+    public function a_member_does_not_rename_the_site_s_assistant(): void
+    {
+        [$handler, $prefs] = self::handler($settings = self::settings());
+        $settings->set('os', 'assistant_name', 'Sage');
+        $this->signIn('mira', UserRole::Member);
+
+        $body = self::post($handler, assistant: 'Mine', theme: 'light');
+
+        self::assertSame(['ok' => false, 'error' => "The assistant's name is the site's: a member does not change it."], $body);
+        self::assertSame('Sage', $prefs->all()['assistant_name']);
+        self::assertSame('auto', $prefs->all()['theme_mode'], 'nothing in that request is applied');
+    }
+
+    #[Test]
+    public function an_admin_still_renames_the_assistant(): void
+    {
+        [$handler, $prefs] = self::handler(self::settings());
+        $this->signIn('ada', UserRole::Admin);
+
+        self::assertTrue(self::post($handler, assistant: 'Sage')['ok']);
+        self::assertSame('Sage', $prefs->all()['assistant_name']);
+    }
+
+    /** @return array<string, mixed> */
+    private static function post(PreferencesUpdateHandler $handler, string $assistant = '', string $theme = ''): array
+    {
+        $payload = new PreferencesUpdatePayload();
+        $payload->setAssistantName($assistant);
+        $payload->setThemeMode($theme);
+        $body = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($body);
+
+        /** @var array<string, mixed> $body */
+        return $body;
+    }
+
+    /** @return array{PreferencesUpdateHandler, OsPreferences} */
+    private static function handler(SettingsStoreInterface $settings): array
+    {
+        $prefs = new OsPreferences();
+        (new \ReflectionProperty($prefs, 'settings'))->setValue($prefs, $settings);
+        (new \ReflectionProperty($prefs, 'localeOverride'))->setValue($prefs, '');
+        $layouts = new InputLayoutStore();
+        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
+        $handler = new PreferencesUpdateHandler();
+        (new \ReflectionProperty($handler, 'prefs'))->setValue($handler, $prefs);
+        (new \ReflectionProperty($handler, 'inputLayouts'))->setValue($handler, $layouts);
+
+        return [$handler, $prefs];
+    }
+
+    private function signIn(string $id, UserRole $role): void
+    {
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: 'museum', role: $role)));
+    }
+
+    private static function settings(): SettingsStoreInterface
+    {
+        return new class implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $data = [];
+
+            public function get(string $moduleKey, string $key): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}"] ?? null;
+            }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed
+            {
+                return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null;
+            }
+
+            public function set(string $moduleKey, string $key, mixed $value): void
+            {
+                $this->data["{$moduleKey}/{$key}"] = $value;
+            }
+
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
+            {
+                $this->data["{$moduleKey}/{$key}@{$userId}"] = $value;
+            }
+
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
+            {
+                return false;
+            }
+
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array
+            {
+                return [];
+            }
+
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array
+            {
+                return [];
+            }
+
+            public function remove(string $moduleKey, string $key): void
+            {
+            }
+
+            public function removeForUser(string $moduleKey, string $key, string $userId): void
+            {
+            }
+
+            public function has(string $moduleKey, string $key): bool
+            {
+                return false;
+            }
+
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool
+            {
+                return false;
+            }
+        };
+    }
+}
