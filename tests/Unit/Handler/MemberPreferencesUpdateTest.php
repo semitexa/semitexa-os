@@ -73,6 +73,22 @@ final class MemberPreferencesUpdateTest extends TestCase
         self::assertSame('auto', $prefs->all()['theme_mode'], 'nothing in that request is applied');
     }
 
+    /** Review, os#69: a request is applied whole or not at all. */
+    #[Test]
+    public function a_request_with_one_refused_value_saves_none_of_them(): void
+    {
+        [$handler, $prefs] = self::handler(self::settings());
+        $this->signIn('mira', UserRole::Member);
+
+        foreach (['timezone' => 'Mars/Olympus', 'layout' => 'xx', 'chill' => 'sleep', 'user' => "\x01\x02", 'theme' => 'neon'] as $what => $value) {
+            $body = self::post($handler, theme: $what === 'theme' ? $value : 'light', timezone: $what === 'timezone' ? $value : '', layout: $what === 'layout' ? $value : '', chill: $what === 'chill' ? $value : '', user: $what === 'user' ? $value : '');
+            self::assertFalse($body['ok'], $what);
+            self::assertSame('auto', $prefs->all()['theme_mode'], $what . ': the valid theme beside it is not saved');
+        }
+        self::assertSame(['ok' => false, 'error' => 'Unknown timezone identifier: Mars/Olympus'], self::post($handler, theme: 'light', timezone: 'Mars/Olympus'));
+        self::assertSame(['ok' => false, 'error' => 'Layout not enabled: xx.'], self::post($handler, theme: 'light', layout: 'xx'));
+    }
+
     #[Test]
     public function an_admin_still_renames_the_assistant(): void
     {
@@ -84,11 +100,15 @@ final class MemberPreferencesUpdateTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private static function post(PreferencesUpdateHandler $handler, string $assistant = '', string $theme = ''): array
+    private static function post(PreferencesUpdateHandler $handler, string $assistant = '', string $theme = '', string $timezone = '', string $layout = '', string $chill = '', string $user = ''): array
     {
         $payload = new PreferencesUpdatePayload();
         $payload->setAssistantName($assistant);
         $payload->setThemeMode($theme);
+        $payload->setTimezone($timezone);
+        $payload->setInputLayout($layout);
+        $payload->setChillActivity($chill);
+        $payload->setUserName($user);
         $body = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
         self::assertIsArray($body);
 

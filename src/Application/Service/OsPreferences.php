@@ -118,6 +118,36 @@ final class OsPreferences
     }
 
     /**
+     * Why these changes would be refused, before any is written, or null when every one is
+     * valid: a request is applied whole or not at all (review, os#69: a valid theme was saved
+     * and the response said ok while the time zone beside it was refused). An empty value is
+     * one not asked for, as in the update. The setters check the same again.
+     */
+    public function refusalOf(string $assistantName = '', string $userName = '', string $themeMode = '', string $timezone = '', string $chillActivity = ''): ?string
+    {
+        foreach ([$assistantName, $userName] as $name) {
+            if (trim($name) !== '' && $this->cleanName($name) === null) {
+                return 'A name of 1–' . self::MAX_NAME_LEN . ' characters is required.';
+            }
+        }
+        if (trim($themeMode) !== '' && !in_array(strtolower(trim($themeMode)), self::THEME_MODES, true)) {
+            return 'Theme mode must be one of: ' . implode(', ', self::THEME_MODES) . '.';
+        }
+        if (trim($timezone) !== '') {
+            try {
+                new \DateTimeZone(trim($timezone));
+            } catch (\Exception) {
+                return 'Unknown timezone identifier: ' . trim($timezone);
+            }
+        }
+        if (trim($chillActivity) !== '' && !in_array(strtolower(trim($chillActivity)), self::CHILL_ACTIVITIES, true)) {
+            return 'Activity must be one of: ' . implode(', ', self::CHILL_ACTIVITIES) . '.';
+        }
+
+        return null;
+    }
+
+    /**
      * Remember (or, with an empty $skill, forget) the app behind a Chill chip.
      *
      * @throws \InvalidArgumentException on an unknown activity

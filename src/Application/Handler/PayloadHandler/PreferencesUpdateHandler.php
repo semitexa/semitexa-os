@@ -45,6 +45,16 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
+        // Every value is checked before the first write: a request is applied whole or not at all (review, os#69).
+        $layout = trim($payload->getInputLayout());
+        $refused = $this->prefs->refusalOf($assistant, $user, $themeMode, $payload->getTimezone(), $payload->getChillActivity())
+            ?? ($layout !== '' && !in_array($layout, $this->inputLayouts->enabledCodes(), true) ? 'Layout not enabled: ' . $layout . '.' : null);
+        if ($refused !== null) {
+            return $resource
+                ->setContent((string) json_encode(['ok' => false, 'error' => $refused], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setHeader('Content-Type', 'application/json');
+        }
+
         try {
             if ($assistant !== '') {
                 $this->prefs->setAssistantName($assistant);
