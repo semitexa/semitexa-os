@@ -6,11 +6,15 @@ namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
+use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 
 /**
  * Update OS preferences from the Settings dialog (v0: the assistant's name).
+ *
+ * A member saves their own settings here; the assistant's name, the site's, is refused to them
+ * in the handler (review, os#69: without it the shell's refresh put back what they chose).
  */
 #[AsProtectedPayload(
     path: '/os/preferences',
@@ -19,7 +23,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
     consumes: ['application/json'],
     produces: ['application/json'],
 )]
-final class PreferencesUpdatePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
+final class PreferencesUpdatePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface, OsMemberSurfaceInterface
 {
     private string $assistantName = '';
 

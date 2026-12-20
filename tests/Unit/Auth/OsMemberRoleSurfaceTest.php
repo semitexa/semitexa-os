@@ -12,6 +12,8 @@ use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Tenant\DefaultTenantContext;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
+use Semitexa\Os\Application\Payload\Request\PreferencesPayload;
+use Semitexa\Os\Application\Payload\Request\SnapshotPayload;
 use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
 use Semitexa\Os\Application\Payload\Request\QueuesAppPayload;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
@@ -45,6 +47,14 @@ final class OsMemberRoleSurfaceTest extends TestCase
     {
         $this->assertAdmitted(UserRole::Member, new SettingsAppPayload());
         $this->assertAdmitted(UserRole::Member, new PasswordChangePayload());
+    }
+
+    /** idea-os-member-shell-403-preferences-snapshot: the shell asks for both on boot, and a 403 broke it for every member. */
+    #[Test]
+    public function a_member_s_shell_reads_its_preferences_and_snapshot(): void
+    {
+        $this->assertAdmitted(UserRole::Member, new PreferencesPayload());
+        $this->assertAdmitted(UserRole::Member, new SnapshotPayload());
     }
 
     #[Test]
