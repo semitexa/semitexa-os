@@ -56,6 +56,12 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
         }
 
         try {
+            // First: the only check that reads state another request can change (the account's enabled
+            // layouts). Refused here, it refuses before anything is written (review, os#69).
+            if ($layout !== '') {
+                $this->inputLayouts->setActive($layout);
+                $applied = true;
+            }
             if ($assistant !== '') {
                 $this->prefs->setAssistantName($assistant);
                 $applied = true;
@@ -72,10 +78,6 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
                 $this->prefs->setTimezone($payload->getTimezone());
                 $applied = true;
             }
-            if (trim($payload->getInputLayout()) !== '') {
-                $this->inputLayouts->setActive(trim($payload->getInputLayout()));
-                $applied = true;
-            }
             if (trim($payload->getChillActivity()) !== '') {
                 // Empty skill = forget the remembered app for that activity.
                 $this->prefs->setChillApp($payload->getChillActivity(), $payload->getChillSkill());
@@ -85,8 +87,11 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
             $error = $e->getMessage();
         }
 
-        if (!$applied) {
-            $body = ['ok' => false, 'error' => $error ?? 'Nothing to update.'];
+        if ($error !== null) {
+            // A refusal is never an ok: what was saved before it comes back with it, to reconcile (review, os#69).
+            $body = ['ok' => false, 'error' => $error] + ($applied ? $this->prefs->all() : []);
+        } elseif (!$applied) {
+            $body = ['ok' => false, 'error' => 'Nothing to update.'];
         } else {
             $body = ['ok' => true] + $this->prefs->all();
         }

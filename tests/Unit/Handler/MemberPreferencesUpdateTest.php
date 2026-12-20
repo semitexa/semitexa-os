@@ -89,6 +89,50 @@ final class MemberPreferencesUpdateTest extends TestCase
         self::assertSame(['ok' => false, 'error' => 'Layout not enabled: xx.'], self::post($handler, theme: 'light', layout: 'xx'));
     }
 
+    /** Review, os#69: a layout disabled between the check and the write refuses the request before anything is saved. */
+    #[Test]
+    public function a_layout_removed_after_the_check_refuses_before_the_name_is_saved(): void
+    {
+        $inner = self::settings();
+        $reads = 0;
+        // The first read (the check) sees uk enabled; every later one, as after a concurrent removal, does not.
+        $settings = new class ($inner, $reads) implements SettingsStoreInterface {
+            public function __construct(private SettingsStoreInterface $inner, private int &$reads) // @phpstan-ignore semitexa.injectionViaConstructor
+            {
+            }
+
+            public function get(string $moduleKey, string $key): mixed { return $this->inner->get($moduleKey, $key); }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed
+            {
+                if ($key === 'input_layouts') {
+                    return ++$this->reads === 1 ? '{"layouts":["en","uk"],"active":"en"}' : '{"layouts":["en"],"active":"en"}';
+                }
+
+                return $this->inner->getForUser($moduleKey, $key, $userId);
+            }
+
+            public function set(string $moduleKey, string $key, mixed $value): void { $this->inner->set($moduleKey, $key, $value); }
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->inner->setForUser($moduleKey, $key, $value, $userId); }
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array { return []; }
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array { return []; }
+            public function remove(string $moduleKey, string $key): void {}
+            public function removeForUser(string $moduleKey, string $key, string $userId): void {}
+            public function has(string $moduleKey, string $key): bool { return false; }
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return false; }
+        };
+        [$handler, $prefs] = self::handler($settings);
+        $this->signIn('mira', UserRole::Member);
+
+        $body = self::post($handler, layout: 'uk', user: 'Mira');
+
+        self::assertSame(['ok' => false, 'error' => 'Layout not enabled: uk.'], $body);
+        self::assertSame('', $prefs->all()['user_name'], 'the name beside it is not saved');
+    }
+
     #[Test]
     public function an_admin_still_renames_the_assistant(): void
     {
