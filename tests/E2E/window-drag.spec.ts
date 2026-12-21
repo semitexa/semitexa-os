@@ -222,3 +222,55 @@ test('resizing from the left edge keeps the bar on screen, and a big window fits
         return box ? Math.round(box.x + box.width) : 9999;
     }, { message: 'the whole window, close button included, fits the 600px browser' }).toBeLessThanOrEqual(600);
 });
+
+/**
+ * Review, os#71: a resize measured the layer once, at mousedown, so a browser shrinking while the
+ * button was held let the next move put the bar outside; and a height-only resize of a window
+ * the layer capped saved the capped width as the window's own. Each axis now keeps its own size,
+ * and the layer is measured on every move.
+ */
+test('a resize keeps the other axis and reads the layer as it is now', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const pull = async (dir: string, dx: number, dy: number, during?: () => Promise<void>): Promise<void> => {
+        const grip = await win.locator('.os-win__rs[data-dir="' + dir + '"]').boundingBox();
+        expect(grip, 'the ' + dir + ' edge is on screen').not.toBeNull();
+        if (!grip) return;
+        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+        await page.mouse.down();
+        if (during) await during();
+        await page.mouse.move(grip.x + grip.width / 2 + dx, grip.y + grip.height / 2 + dy, { steps: 8 });
+        await page.mouse.up();
+    };
+    const saved = async (): Promise<{ x: number; w?: number }> => win.evaluate((n) => {
+        const left = parseFloat((n as HTMLElement).style.left);
+        return { x: left, w: parseFloat((n as HTMLElement).style.width) || undefined };
+    });
+
+    // 900px wide, then a browser of 600: the window is capped there.
+    const box = await win.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await pull('e', 900 - box.width, 0);
+    expect((await win.boundingBox())?.width ?? 0, 'pulled to 900').toBeGreaterThan(880);
+    await page.setViewportSize({ width: 600, height: 800 });
+    await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 9999), { message: 'capped by the 600px browser' }).toBeLessThanOrEqual(600);
+
+    // Height only: the 900px width is still the window's own when the browser grows back.
+    await pull('s', 0, 40);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 0), { message: 'its width comes back' }).toBeGreaterThan(880);
+
+    // The browser shrinks while the bottom edge is held: the bar ends inside the new layer.
+    await pull('s', 0, 20, async () => { await page.setViewportSize({ width: 500, height: 800 }); });
+    const after = await saved();
+    expect(after.x, 'its left end at most 500 - 120 (at ' + after.x + ')').toBeLessThanOrEqual(500 - 120);
+});

@@ -1818,20 +1818,21 @@
                 const d = (S.dialogs || []).find(x => x.id === id);
                 if (d && d.state === 'maximized') return;
                 focusDialog(id);
-                // Keep in sync with .os-win min-width/min-height and syncDialogs: a smaller layer lowers
-                // them, measured when the resize starts, not when the window was made (review, os#71).
-                const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
-                const MIN_W = Math.max(1, Math.min(260, lw - WIN_GAP)), MIN_H = Math.max(1, Math.min(160, lh - WIN_GAP));
-                // The bar stays on screen here too (as clampPos keeps it for a drag), and a window
-                // grows no further than the layer: the pointer reports outside the browser.
-                const MAX_X = Math.max(0, lw - WIN_KEEP), MAX_Y = Math.max(0, lh - WIN_BAR);
                 const dir = h.dataset.dir;
+                const sideways = /[ew]/.test(dir), upright = /[ns]/.test(dir);
                 const startX = e.clientX, startY = e.clientY;
                 const ox = node.offsetLeft, oy = node.offsetTop;
                 const ow = node.offsetWidth, oh = node.offsetHeight;
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov';
                 ov.style.cursor = getComputedStyle(h).cursor; document.body.appendChild(ov);
                 const move = (ev) => {
+                    // The layer is measured on every move: the browser may shrink while the button is
+                    // held (review, os#71). The floors match .os-win min-width/min-height and syncDialogs,
+                    // lowered by a smaller layer; the bar stays on screen as clampPos keeps it for a drag;
+                    // a window grows no further than the layer, since the pointer reports outside it.
+                    const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+                    const MIN_W = Math.max(1, Math.min(260, lw - WIN_GAP)), MIN_H = Math.max(1, Math.min(160, lh - WIN_GAP));
+                    const MAX_X = Math.max(0, lw - WIN_KEEP), MAX_Y = Math.max(0, lh - WIN_BAR);
                     const dx = ev.clientX - startX, dy = ev.clientY - startY;
                     let x = ox, y = oy, w = ow, hh = oh;
                     if (dir.includes('e')) w = ow + dx;
@@ -1847,8 +1848,12 @@
                     if (dir.includes('e')) w = Math.max(MIN_W, Math.min(w, lw - x));
                     if (dir.includes('s')) hh = Math.max(MIN_H, Math.min(hh, lh - y));
                     node.style.left = x + 'px'; node.style.top = y + 'px';
-                    node.style.width = w + 'px'; node.style.height = hh + 'px';
-                    S.pos[id] = { x, y, w, h: hh };
+                    // Only the axis being dragged changes: a window capped by a small layer keeps its
+                    // saved size on the other one (review, os#71).
+                    const saved = S.pos[id] || {};
+                    if (sideways) node.style.width = w + 'px';
+                    if (upright) node.style.height = hh + 'px';
+                    S.pos[id] = { x, y, w: sideways ? w : saved.w, h: upright ? hh : saved.h };
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
