@@ -244,10 +244,12 @@ test('a resize keeps the other axis and reads the layer as it is now', async ({ 
         const grip = await win.locator('.os-win__rs[data-dir="' + dir + '"]').boundingBox();
         expect(grip, 'the ' + dir + ' edge is on screen').not.toBeNull();
         if (!grip) return;
-        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+        // Grab near the edge's start: a window parked at the right stop has most of its edge off screen.
+        const gx = grip.x + Math.min(grip.width / 2, 20), gy = grip.y + Math.min(grip.height / 2, 20);
+        await page.mouse.move(gx, gy);
         await page.mouse.down();
         if (during) await during();
-        await page.mouse.move(grip.x + grip.width / 2 + dx, grip.y + grip.height / 2 + dy, { steps: 8 });
+        await page.mouse.move(gx + dx, gy + dy, { steps: 8 });
         await page.mouse.up();
     };
     const saved = async (): Promise<{ x: number; w?: number }> => win.evaluate((n) => {
@@ -255,10 +257,23 @@ test('a resize keeps the other axis and reads the layer as it is now', async ({ 
         return { x: left, w: parseFloat((n as HTMLElement).style.width) || undefined };
     });
 
-    // 900px wide, then a browser of 600: the window is capped there.
+    // The window's bar dragged to x, so each step starts from a known place, whatever app opened.
+    const moveTo = async (x: number): Promise<void> => {
+        const bar = await win.locator('.os-win__bar').boundingBox();
+        expect(bar, 'the window bar is on screen').not.toBeNull();
+        if (!bar) return;
+        await page.mouse.move(bar.x + 40, bar.y + bar.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + 40, bar.y + bar.height / 2, { steps: 8 });
+        await page.mouse.up();
+    };
+
+    // 900px wide from the left edge, then a browser of 600: the window is capped there.
+    await moveTo(0);
     const box = await win.boundingBox();
     expect(box).not.toBeNull();
     if (!box) return;
+    expect(Math.round(box.x), 'it starts at the left edge').toBe(0);
     await pull('e', 900 - box.width, 0);
     expect((await win.boundingBox())?.width ?? 0, 'pulled to 900').toBeGreaterThan(880);
     await page.setViewportSize({ width: 600, height: 800 });
@@ -269,8 +284,13 @@ test('a resize keeps the other axis and reads the layer as it is now', async ({ 
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 0), { message: 'its width comes back' }).toBeGreaterThan(880);
 
-    // The browser shrinks while the bottom edge is held: the bar ends inside the new layer.
-    await pull('s', 0, 20, async () => { await page.setViewportSize({ width: 500, height: 800 }); });
+    // The browser shrinks while the bottom edge is held: the bar ends inside the new layer. The
+    // window starts beyond the new bound (500 - 120), so a bound read at mousedown would leave it there.
+    await moveTo(1100);
+    const before = await saved();
+    expect(before.x, 'it starts beyond 380 (at ' + before.x + ')').toBeGreaterThan(500 - 120);
+    // The resync that follows the shrink runs before the moves, so only the move's own bounds can hold the bar.
+    await pull('s', 0, 20, async () => { await page.setViewportSize({ width: 500, height: 800 }); await page.waitForTimeout(300); });
     const after = await saved();
     expect(after.x, 'its left end at most 500 - 120 (at ' + after.x + ')').toBeLessThanOrEqual(500 - 120);
 });
