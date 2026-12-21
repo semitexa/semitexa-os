@@ -27,6 +27,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  */
 final class OsPrivatePreferencesTest extends TestCase
 {
+    // verify:accept-test-change os#70 reverted (tk-os-layout-activation-keeps-a-removal): its split layout keys and their tests go, waiting on tk-settings-claim-for-user
     private ?AuthenticatableInterface $userBefore = null;
 
     private ?AuthResult $resultBefore = null;
@@ -185,43 +186,6 @@ final class OsPrivatePreferencesTest extends TestCase
         $this->signIn('anna');
         self::assertSame('Rose', $skin->label());
         self::assertSame(['en', 'uk'], $layouts->enabledCodes());
-    }
-
-    /** Review, os#70: an admin's own record from before the keys were split wins over the site's split keys. */
-    #[Test]
-    public function an_admin_s_own_earlier_layout_choice_wins_over_the_site_s(): void
-    {
-        $settings = self::settings();
-        $layouts = new InputLayoutStore();
-        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
-        $settings->set('os', 'input_layouts', (string) json_encode(['layouts' => ['en', 'uk'], 'active' => 'en', 'hotkey' => ['modifiers' => ['alt', 'shift'], 'key' => null]]));
-        $settings->set('os', 'input_layout_active', 'en');
-        $settings->set('os', 'input_layout_hotkey', (string) json_encode(['modifiers' => ['alt', 'shift'], 'key' => null]));
-        $settings->setForUser('os', 'input_layouts', (string) json_encode(['layouts' => ['en', 'uk'], 'active' => 'uk', 'hotkey' => ['modifiers' => ['ctrl'], 'key' => 'Space']]), 'ada');
-
-        $this->signIn('ada', UserRole::Admin);
-
-        self::assertSame('uk', $layouts->activeCode());
-        self::assertSame('Ctrl+Space', $layouts->hotkey()->label());
-    }
-
-    /** Review, os#70: an admin who chooses a layout on the site's list keeps it when the site's list changes later. */
-    #[Test]
-    public function an_admin_s_choice_on_the_site_s_list_survives_the_site_s_edits(): void
-    {
-        $settings = self::settings();
-        $layouts = new InputLayoutStore();
-        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
-        $layouts->add('uk'); // the desktop, no account: the site's list
-
-        $this->signIn('ada', UserRole::Admin);
-        $layouts->setActive('uk');
-        AuthContextStore::clear();
-        $layouts->remove('uk'); // the site's
-        $this->signIn('ada', UserRole::Admin);
-
-        self::assertSame(['en', 'uk'], $layouts->enabledCodes());
-        self::assertSame('uk', $layouts->activeCode());
     }
 
     private function signIn(string $id, UserRole $role = UserRole::Editor): void

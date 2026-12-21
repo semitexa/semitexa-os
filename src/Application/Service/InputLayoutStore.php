@@ -24,14 +24,6 @@ final class InputLayoutStore
 {
     private const MODULE = 'os';
     private const KEY = 'input_layouts';
-    /**
-     * The active layout and the hotkey are kept apart from the list of enabled layouts: each is
-     * written alone, so switching layouts never rewrites the list from an earlier read and undoes
-     * a removal made meanwhile (tk-os-layout-activation-keeps-a-removal). A record written before
-     * kept all three together; its 'active' and 'hotkey' are read when these keys hold nothing.
-     */
-    private const KEY_ACTIVE = 'input_layout_active';
-    private const KEY_HOTKEY = 'input_layout_hotkey';
     private const FALLBACK = 'en';
 
     #[InjectAsReadonly]
@@ -76,14 +68,14 @@ final class InputLayoutStore
 
     public function activeCode(): string
     {
-        $active = $this->chosen(self::KEY_ACTIVE, 'active', static fn (mixed $v): mixed => $v);
+        $active = $this->raw()['active'] ?? null;
 
         return is_string($active) && in_array($active, $this->enabledCodes(), true) ? $active : self::FALLBACK;
     }
 
     public function hotkey(): InputHotkey
     {
-        $stored = $this->chosen(self::KEY_HOTKEY, 'hotkey', static fn (mixed $v): mixed => is_string($v) ? json_decode($v, true) : null);
+        $stored = $this->raw()['hotkey'] ?? null;
 
         return is_array($stored) ? InputHotkey::fromArray($stored) : InputHotkey::default();
     }
@@ -101,12 +93,6 @@ final class InputLayoutStore
         }
         $codes = $this->enabledCodes();
         if (!in_array($code, $codes, true)) {
-            // A switch to it that landed while it was off would make it active again on enable
-            // (review, os#70): what is active stays what it was. Written before the list, so an
-            // interrupted add leaves nothing changed that shows.
-            if ($this->chosen(self::KEY_ACTIVE, 'active', static fn (mixed $v): mixed => $v) === $code) {
-                OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, $this->activeCode());
-            }
             $codes[] = $code;
         }
         $this->write($codes, $this->activeCode(), $this->hotkey());
@@ -126,10 +112,8 @@ final class InputLayoutStore
             throw new \InvalidArgumentException('The English (pass-through) layout is the safety fallback and cannot be removed.');
         }
         $codes = array_values(array_diff($this->enabledCodes(), [$code]));
-        // The list alone (review, os#70): an active code no longer enabled already reads as the
-        // fallback, and add() puts back what is active before enabling it again, so no reset of
-        // the active key follows, which could overwrite a switch made meanwhile.
-        $this->write($codes, $this->activeCode() === $code ? self::FALLBACK : $this->activeCode(), $this->hotkey());
+        $active = $this->activeCode() === $code ? self::FALLBACK : $this->activeCode();
+        $this->write($codes, $active, $this->hotkey());
     }
 
     /**
@@ -142,18 +126,12 @@ final class InputLayoutStore
         if (!in_array($code, $this->enabledCodes(), true)) {
             throw new \InvalidArgumentException('Layout not enabled: ' . $code . '.');
         }
-        // An account choosing on the site's list takes that list as its own first, as it always
-        // did (review, os#70): what the site enables later no longer changes this account's layout.
-        if (OsPersonalSetting::account() !== null && self::decoded(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false)) === []) {
-            $this->write($this->enabledCodes(), $code, $this->hotkey());
-        }
-        // Then only the active code: the list is left as it is now, not as this request read it.
-        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, $code);
+        $this->write($this->enabledCodes(), $code, $this->hotkey());
     }
 
     public function setHotkey(InputHotkey $hotkey): void
     {
-        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_HOTKEY, (string) json_encode($hotkey->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $this->write($this->enabledCodes(), $this->activeCode(), $hotkey);
     }
 
     /** @param list<string> $codes */
@@ -163,42 +141,6 @@ final class InputLayoutStore
             ['layouts' => $codes, 'active' => $active, 'hotkey' => $hotkey->toArray()],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ));
-    }
-
-    /**
-     * The person's own value before the site's (review, os#70): their own key, then their own
-     * combined record from before the keys were split, and only then, for the owner and admins,
-     * the site's key and the site's combined record.
-     *
-     * @param \Closure(mixed): mixed $decode
-     */
-    private function chosen(string $key, string $field, \Closure $decode): mixed
-    {
-        $own = OsPersonalSetting::read($this->settings(), self::MODULE, $key, false);
-        if (is_string($own) && $own !== '') {
-            return $decode($own);
-        }
-        $ownRecord = self::decoded(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false));
-        if (array_key_exists($field, $ownRecord)) {
-            return $ownRecord[$field];
-        }
-        if (OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
-            return null;
-        }
-        $site = $this->settings()->get(self::MODULE, $key);
-        if (is_string($site) && $site !== '') {
-            return $decode($site);
-        }
-
-        return self::decoded($this->settings()->get(self::MODULE, self::KEY))[$field] ?? null;
-    }
-
-    /** @return array<mixed> */
-    private static function decoded(mixed $value): array
-    {
-        $decoded = is_string($value) && $value !== '' ? json_decode($value, true) : null;
-
-        return is_array($decoded) ? $decoded : [];
     }
 
     /** @return array<string, mixed> */
