@@ -126,13 +126,10 @@ final class InputLayoutStore
             throw new \InvalidArgumentException('The English (pass-through) layout is the safety fallback and cannot be removed.');
         }
         $codes = array_values(array_diff($this->enabledCodes(), [$code]));
-        $wasActive = $this->activeCode() === $code;
-        // The list first (review, os#70): should the second write not come, an active code that
-        // is no longer enabled already reads as the fallback.
-        $this->write($codes, $wasActive ? self::FALLBACK : $this->activeCode(), $this->hotkey());
-        if ($wasActive) {
-            OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, self::FALLBACK);
-        }
+        // The list alone (review, os#70): an active code no longer enabled already reads as the
+        // fallback, and add() puts back what is active before enabling it again, so no reset of
+        // the active key follows, which could overwrite a switch made meanwhile.
+        $this->write($codes, $this->activeCode() === $code ? self::FALLBACK : $this->activeCode(), $this->hotkey());
     }
 
     /**
@@ -145,7 +142,12 @@ final class InputLayoutStore
         if (!in_array($code, $this->enabledCodes(), true)) {
             throw new \InvalidArgumentException('Layout not enabled: ' . $code . '.');
         }
-        // Only the active code: the list is left as it is now, not as this request read it.
+        // An account choosing on the site's list takes that list as its own first, as it always
+        // did (review, os#70): what the site enables later no longer changes this account's layout.
+        if (OsPersonalSetting::account() !== null && self::decoded(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false)) === []) {
+            $this->write($this->enabledCodes(), $code, $this->hotkey());
+        }
+        // Then only the active code: the list is left as it is now, not as this request read it.
         OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, $code);
     }
 

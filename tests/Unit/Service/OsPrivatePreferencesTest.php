@@ -205,6 +205,25 @@ final class OsPrivatePreferencesTest extends TestCase
         self::assertSame('Ctrl+Space', $layouts->hotkey()->label());
     }
 
+    /** Review, os#70: an admin who chooses a layout on the site's list keeps it when the site's list changes later. */
+    #[Test]
+    public function an_admin_s_choice_on_the_site_s_list_survives_the_site_s_edits(): void
+    {
+        $settings = self::settings();
+        $layouts = new InputLayoutStore();
+        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
+        $layouts->add('uk'); // the desktop, no account: the site's list
+
+        $this->signIn('ada', UserRole::Admin);
+        $layouts->setActive('uk');
+        AuthContextStore::clear();
+        $layouts->remove('uk'); // the site's
+        $this->signIn('ada', UserRole::Admin);
+
+        self::assertSame(['en', 'uk'], $layouts->enabledCodes());
+        self::assertSame('uk', $layouts->activeCode());
+    }
+
     private function signIn(string $id, UserRole $role = UserRole::Editor): void
     {
         AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
