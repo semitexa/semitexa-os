@@ -24,6 +24,14 @@ final class InputLayoutStore
 {
     private const MODULE = 'os';
     private const KEY = 'input_layouts';
+    /**
+     * The active layout and the hotkey are kept apart from the list of enabled layouts: each is
+     * written alone, so switching layouts never rewrites the list from an earlier read and undoes
+     * a removal made meanwhile (tk-os-layout-activation-keeps-a-removal). A record written before
+     * kept all three together; its 'active' and 'hotkey' are read when these keys hold nothing.
+     */
+    private const KEY_ACTIVE = 'input_layout_active';
+    private const KEY_HOTKEY = 'input_layout_hotkey';
     private const FALLBACK = 'en';
 
     #[InjectAsReadonly]
@@ -68,14 +76,18 @@ final class InputLayoutStore
 
     public function activeCode(): string
     {
-        $active = $this->raw()['active'] ?? null;
+        $active = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY_ACTIVE);
+        if (!is_string($active) || $active === '') {
+            $active = $this->raw()['active'] ?? null;
+        }
 
         return is_string($active) && in_array($active, $this->enabledCodes(), true) ? $active : self::FALLBACK;
     }
 
     public function hotkey(): InputHotkey
     {
-        $stored = $this->raw()['hotkey'] ?? null;
+        $own = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY_HOTKEY);
+        $stored = is_string($own) && $own !== '' ? json_decode($own, true) : ($this->raw()['hotkey'] ?? null);
 
         return is_array($stored) ? InputHotkey::fromArray($stored) : InputHotkey::default();
     }
@@ -112,8 +124,10 @@ final class InputLayoutStore
             throw new \InvalidArgumentException('The English (pass-through) layout is the safety fallback and cannot be removed.');
         }
         $codes = array_values(array_diff($this->enabledCodes(), [$code]));
-        $active = $this->activeCode() === $code ? self::FALLBACK : $this->activeCode();
-        $this->write($codes, $active, $this->hotkey());
+        if ($this->activeCode() === $code) {
+            OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, self::FALLBACK);
+        }
+        $this->write($codes, $this->activeCode(), $this->hotkey());
     }
 
     /**
@@ -126,12 +140,13 @@ final class InputLayoutStore
         if (!in_array($code, $this->enabledCodes(), true)) {
             throw new \InvalidArgumentException('Layout not enabled: ' . $code . '.');
         }
-        $this->write($this->enabledCodes(), $code, $this->hotkey());
+        // Only the active code: the list is left as it is now, not as this request read it.
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, $code);
     }
 
     public function setHotkey(InputHotkey $hotkey): void
     {
-        $this->write($this->enabledCodes(), $this->activeCode(), $hotkey);
+        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_HOTKEY, (string) json_encode($hotkey->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /** @param list<string> $codes */

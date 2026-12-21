@@ -140,6 +140,64 @@ final class InputLayoutStoreTest extends TestCase
     }
 
     /** Minimal in-memory settings double — the store only uses get/set. */
+    /**
+     * tk-os-layout-activation-keeps-a-removal: switching layouts writes the active code alone. This
+     * request's store answers from what it read first, as a request-local cache does; the removal
+     * another request made meanwhile is in the shared store.
+     */
+    #[Test]
+    public function switching_layouts_never_puts_back_a_layout_removed_meanwhile(): void
+    {
+        $this->store->add('uk');
+        $this->store->add('de');
+        $shared = $this->settings;
+        $cached = new class ($shared) implements SettingsStoreInterface {
+            /** @var array<string, mixed> */
+            private array $seen = [];
+
+            public function __construct(private SettingsStoreInterface $shared) // @phpstan-ignore semitexa.injectionViaConstructor
+            {
+            }
+
+            public function get(string $moduleKey, string $key): mixed
+            {
+                return array_key_exists($key, $this->seen) ? $this->seen[$key] : ($this->seen[$key] = $this->shared->get($moduleKey, $key));
+            }
+
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed { return $this->shared->getForUser($moduleKey, $key, $userId); }
+            public function set(string $moduleKey, string $key, mixed $value): void { $this->seen[$key] = $value; $this->shared->set($moduleKey, $key, $value); }
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->shared->setForUser($moduleKey, $key, $value, $userId); }
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array { return []; }
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array { return []; }
+            public function remove(string $moduleKey, string $key): void {}
+            public function removeForUser(string $moduleKey, string $key, string $userId): void {}
+            public function has(string $moduleKey, string $key): bool { return false; }
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return false; }
+        };
+        $request = new InputLayoutStore();
+        (new \ReflectionProperty(InputLayoutStore::class, 'settings'))->setValue($request, $cached);
+        self::assertContains('de', $request->enabledCodes(), 'this request read the list with de');
+
+        $this->store->remove('de'); // another request
+        $request->setActive('uk');
+
+        self::assertSame(['en', 'uk'], $this->store->enabledCodes(), 'the removal stays');
+        self::assertSame('uk', $this->store->activeCode());
+    }
+
+    /** A record written before the active code and the hotkey had keys of their own is still read. */
+    #[Test]
+    public function a_record_from_before_still_gives_its_active_layout_and_hotkey(): void
+    {
+        $this->settings->set('os', 'input_layouts', (string) json_encode(['layouts' => ['en', 'uk'], 'active' => 'uk', 'hotkey' => ['modifiers' => ['ctrl'], 'key' => 'Space']]));
+
+        self::assertSame('uk', $this->store->activeCode());
+        self::assertSame('Ctrl+Space', $this->store->hotkey()->label());
+    }
+
     private function inMemorySettings(): SettingsStoreInterface
     {
         return new class implements SettingsStoreInterface {
