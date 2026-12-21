@@ -1746,6 +1746,19 @@
                 + '<div class="os-win__body"><iframe src="' + esc(d.entry || 'about:blank') + '" title="' + esc(d.title) + '"></iframe></div>'
                 + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(dir => '<div class="os-win__rs" data-dir="' + dir + '"></div>').join('');
             node.addEventListener('mousedown', () => focusDialog(d.id));
+            // A window opened at a record (?ref=) is named after the record: its
+            // page's own <title>, so five open user cards are told apart.
+            if (typeof d.entry === 'string' && /[?&]ref=/.test(d.entry)) {
+                const frame = node.querySelector('iframe');
+                frame.addEventListener('load', () => {
+                    let title = '';
+                    try { title = (frame.contentDocument && frame.contentDocument.title || '').trim(); } catch (err) {}
+                    if (title === '') return;
+                    const span = node.querySelector('.os-win__title');
+                    if (span) span.innerHTML = ico(d.icon || 'app-window', 15) + ' ' + esc(title);
+                    frame.title = title;
+                });
+            }
             bindWindowDrag(node, d.id);
             bindWindowResize(node, d.id);
             winZ[d.id] = ++zTop;
@@ -2042,6 +2055,23 @@
                 if (m.assistantName) boot.assistantName = m.assistantName;
                 if (m.userName) boot.userName = m.userName;
                 render();
+            }
+            // A window asks to open a record of an app (a link with ?ref=, see
+            // app-window-links.js) as its own child window. Only a window of
+            // this shell, from this origin, may ask; one the server cannot map
+            // to an app simply follows the link inside the window that asked.
+            if (m && m.type === 'os:open-dialog' && e.origin === window.location.origin && typeof m.href === 'string') {
+                let parentId = null, frame = null;
+                root.querySelectorAll('.os-win').forEach((w) => {
+                    const f = w.querySelector('iframe');
+                    if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; frame = f; }
+                });
+                if (frame === null) return;
+                try { e.source.postMessage({ type: 'os:open-dialog-taken', href: m.href }, window.location.origin); } catch (err) {}
+                post('/os/dialog/open', { href: m.href, parentId: parentId }).then(async (r) => {
+                    if (r && r.dialog) { await fetchDialogs(); S.mode = 'focus'; render(); return; }
+                    frame.src = m.href;
+                });
             }
         });
 

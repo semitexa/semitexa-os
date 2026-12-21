@@ -166,6 +166,42 @@ final class OsMemberAudienceTest extends TestCase
         self::assertSame('/os/app/settings', $dialog['entry'] ?? null, 'the entry carries no ref');
     }
 
+    /**
+     * A link inside a window to a record of an app opens that app at the record
+     * as a child window (tk-os-window-opens-record); a link no app claims, or
+     * one that names no record, opens nothing.
+     */
+    #[Test]
+    public function a_link_to_a_record_opens_its_app_as_a_child_window(): void
+    {
+        $admin = new PlatformUser(id: 'a1', email: 'a1@example.test', passwordHash: 'x', tenantId: 'museum', role: UserRole::Admin);
+        AuthContextStore::setUser(new UserPrincipal($admin));
+        $handler = $this->dialogOpener($admin);
+        (new \ReflectionProperty($handler, 'graph'))->setValue($handler, $this->createMock(\Semitexa\Weave\Domain\Contract\GraphStoreInterface::class));
+
+        $payload = new OpenDialogPayload();
+        $payload->setHref('/os/app/settings?ref=42&tab=x');
+        $payload->setParentId('d-parent');
+        self::assertSame([], $payload->validate());
+        $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($opened);
+        $dialog = $opened['dialog'] ?? null;
+        self::assertIsArray($dialog);
+        self::assertSame('Settings', $dialog['skill'] ?? null);
+        self::assertSame('/os/app/settings?ref=42', $dialog['entry'] ?? null);
+        self::assertSame('d-parent', $dialog['parentId'] ?? null);
+
+        foreach (['/os/app/nowhere?ref=42', '/os/app/settings'] as $href) {
+            $payload = new OpenDialogPayload();
+            $payload->setHref($href);
+            self::assertSame(422, $handler->handle($payload, new ResourceResponse())->getStatusCode(), $href);
+        }
+
+        $payload = new OpenDialogPayload();
+        $payload->setHref('https://elsewhere.test/os/app/settings?ref=1');
+        self::assertArrayHasKey('href', $payload->validate());
+    }
+
     private function dialogOpener(PlatformUser $user): OpenDialogHandler
     {
         $users = new class ($user) implements PlatformUserRepositoryInterface {

@@ -7,6 +7,9 @@
  #   {% block main %}{{ component('platform.grid', {endpoint: '/os/app/notes/items'}) }}{% endblock %}
  #
  # Blocks: title, head_extra, main.
+ #
+ # A link to a record of an app (an href with ?ref=) opens that record in its
+ # own child window of the shell (js/app-window-links.js).
  #}
 <!doctype html>
 <html lang="{{ locale()|default('en')|e('html_attr') }}" data-theme="{{ theme_info().theme|default('') }}" data-skin="{{ theme_info().skin|default('') }}">
@@ -18,6 +21,7 @@
     {{ asset_head() }}
     <link rel="stylesheet" href="{{ theme_skin_css() }}">
     <script src="{{ asset('js/app-theme-sync.js', 'os') }}"></script>
+    <script src="{{ asset('js/app-window-links.js', 'os') }}" defer></script>
     {{ inject_scripts('head') }}
     {% block head_extra %}{% endblock %}
 </head>

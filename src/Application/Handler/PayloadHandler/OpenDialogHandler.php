@@ -51,6 +51,10 @@ final class OpenDialogHandler implements TypedHandlerInterface
         $manifest = $scope === null
             ? SkillManifest::emptyFor(['ui'])
             : $this->skills->manifestFor($scope, ['ui']);
+        $ref = $payload->getRef();
+        if (trim($skill) === '' && $payload->getHref() !== '') {
+            [$skill, $ref] = self::fromHref($manifest->skills(), $payload->getHref());
+        }
         $entry = $manifest->findSkill($skill);
         $staff = !isset($this->access) || $this->access->isStaff();
 
@@ -88,7 +92,7 @@ final class OpenDialogHandler implements TypedHandlerInterface
         // A ref names a page of the site's graph, and the window takes its
         // title: a member guessing refs read the titles of the staff's pages,
         // drafts too. Their windows open without one.
-        $ref = $staff ? trim($payload->getRef()) : '';
+        $ref = $staff ? trim($ref) : '';
         if ($ref !== '') {
             $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'ref=' . rawurlencode($ref);
 
@@ -120,5 +124,30 @@ final class OpenDialogHandler implements TypedHandlerInterface
         return $resource
             ->setContent((string) json_encode(['dialog' => $dialog], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
             ->setHeader('Content-Type', 'application/json');
+    }
+
+    /**
+     * The app a link belongs to and the record it names: the UI app whose entry
+     * is the link's path, and its `ref`. Only a link carrying a ref opens a
+     * window this way; anything else answers no app.
+     *
+     * @param list<\Semitexa\Assistant\Domain\Model\SkillEntry> $skills
+     * @return array{0: string, 1: string}
+     */
+    private static function fromHref(array $skills, string $href): array
+    {
+        $path = (string) parse_url($href, PHP_URL_PATH);
+        parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
+        $ref = is_string($query['ref'] ?? null) ? trim($query['ref']) : '';
+        if ($path === '' || $ref === '') {
+            return ['', ''];
+        }
+        foreach ($skills as $skill) {
+            if ($skill->isUi() && is_string($skill->entry) && (string) parse_url($skill->entry, PHP_URL_PATH) === $path) {
+                return [$skill->name, $ref];
+            }
+        }
+
+        return ['', ''];
     }
 }
