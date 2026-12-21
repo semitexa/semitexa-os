@@ -37,3 +37,71 @@ test('a window drags up past the search row to the topbar', async ({ page }) => 
     expect(after.y, 'and stands above the search row').toBeLessThan(search.y);
     await page.locator('.os-win__bar').first().hover({ position: { x: 40, y: 10 } });
 });
+
+/**
+ * idea-os-window-placement-and-off-screen: a window dragged past the right or bottom edge went
+ * out of view with no way back but a reload. Its bar now stays inside, also when the browser
+ * window gets smaller afterwards.
+ */
+test('a window dragged past the right and bottom edges keeps its bar on screen', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const bar = win.locator('.os-win__bar');
+    const start = await bar.boundingBox();
+    expect(start, 'the window bar is on screen').not.toBeNull();
+    if (!start) return;
+
+    await page.mouse.move(start.x + 40, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1279 + 600, 799 + 600, { steps: 16 });
+    await page.mouse.up();
+
+    const inside = async (width: number, height: number, what: string): Promise<void> => {
+        const box = await bar.boundingBox();
+        expect(box, what).not.toBeNull();
+        if (!box) return;
+        expect(box.x, what + ': its left end is on screen').toBeLessThanOrEqual(width - 100);
+        expect(box.y + box.height, what + ': its bottom is on screen').toBeLessThanOrEqual(height);
+    };
+    await inside(1280, 800, 'dragged out');
+
+    await page.setViewportSize({ width: 900, height: 560 });
+    await expect.poll(async () => (await bar.boundingBox())?.y ?? 9999, { message: 'brought back after the browser shrank' }).toBeLessThanOrEqual(560 - 30);
+    await inside(900, 560, 'after the browser shrank');
+});
+
+/**
+ * idea-os-window-placement-and-off-screen: a new window opened at a fixed 90,142, so on a
+ * 1024x640 screen it was cut off below while a third of the screen above stood empty. It now
+ * opens centred and whole.
+ */
+test('a new window opens centred and whole on a short screen', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(300); // the opening animation scales the box
+    const box = await win.boundingBox();
+    const layer = await page.locator('#wm-layer').boundingBox();
+    expect(box && layer, 'the window and its layer are measured').toBeTruthy();
+    if (!box || !layer) return;
+
+    expect(box.y, 'it starts inside the layer').toBeGreaterThanOrEqual(layer.y);
+    expect(box.y + box.height, 'and ends inside it').toBeLessThanOrEqual(layer.y + layer.height + 1);
+    expect(Math.abs(box.x + box.width / 2 - (layer.x + layer.width / 2)), 'centred across').toBeLessThan(40);
+    expect(Math.abs(box.y + box.height / 2 - (layer.y + layer.height / 2)), 'centred down').toBeLessThan(40);
+});

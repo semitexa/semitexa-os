@@ -1752,6 +1752,42 @@
             return node;
         }
 
+        // A window keeps its bar on screen (idea-os-window-placement-and-off-screen). The pointer
+        // reports outside the browser while the button is held, and positions live in memory, so
+        // a window dragged past the right or bottom edge was gone until a reload. Left and top
+        // stop at the layer's edge as before; right and bottom leave WIN_KEEP px of the bar inside.
+        const WIN_KEEP = 120, WIN_BAR = 36, WIN_GAP = 16;
+        function clampPos(x, y, w) {
+            const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+            if (!lw || !lh) return { x, y }; // the layer is hidden: nothing to measure against
+            return {
+                x: Math.max(0, Math.min(x, lw - Math.min(WIN_KEEP, w))),
+                y: Math.max(0, Math.min(y, lh - WIN_BAR)),
+            };
+        }
+        // Where a new window opens: centred in the layer, cascading, and no larger than it, so a
+        // short screen does not leave a third of itself empty above a cut-off window.
+        function placeWindow(node, cascade) {
+            const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+            if (!lw || !lh) return { x: 90 + cascade * 30, y: 90 + cascade * 30 };
+            const fit = {};
+            if (node.offsetWidth > lw - WIN_GAP) fit.w = Math.max(260, lw - WIN_GAP);
+            if (node.offsetHeight > lh - WIN_GAP) fit.h = Math.max(160, lh - WIN_GAP);
+            const w = fit.w || node.offsetWidth, h = fit.h || node.offsetHeight;
+            const at = clampPos(Math.round((lw - w) / 2) + cascade * 30, Math.round((lh - h) / 2) + cascade * 30, w);
+            return Object.assign(at, fit);
+        }
+        // A smaller browser window brings every window's bar back inside.
+        window.addEventListener('resize', () => {
+            if (wmLayer.hidden) return;
+            Object.keys(S.pos).forEach(id => {
+                const node = wmLayer.querySelector('[data-id="' + id + '"]');
+                const p = S.pos[id];
+                S.pos[id] = Object.assign({}, p, clampPos(p.x, p.y, p.w || (node ? node.offsetWidth : WIN_KEEP)));
+            });
+            syncDialogs();
+        });
+
         function bindWindowDrag(node, id) {
             const bar = node.querySelector('.os-win__bar');
             bar.addEventListener('mousedown', (e) => {
@@ -1764,9 +1800,9 @@
                 const ox = pos.x, oy = pos.y;
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov'; document.body.appendChild(ov);
                 const move = (ev) => {
-                    const nx = Math.max(0, ox + (ev.clientX - startX)), ny = Math.max(0, oy + (ev.clientY - startY));
-                    node.style.left = nx + 'px'; node.style.top = ny + 'px';
-                    S.pos[id] = Object.assign({}, S.pos[id], { x: nx, y: ny }); // keep resized w/h
+                    const at = clampPos(ox + (ev.clientX - startX), oy + (ev.clientY - startY), node.offsetWidth);
+                    node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
+                    S.pos[id] = Object.assign({}, S.pos[id], at); // keep resized w/h
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
@@ -1834,7 +1870,7 @@
                     // Clear ALL inline geometry: inline styles would beat .max's inset:0/auto.
                     node.style.left = ''; node.style.top = ''; node.style.width = ''; node.style.height = '';
                 } else {
-                    if (!S.pos[d.id]) S.pos[d.id] = { x: 90 + cascade * 30, y: 142 + cascade * 30 }; // where they opened when the layer began 52px lower
+                    if (!S.pos[d.id]) S.pos[d.id] = placeWindow(node, cascade);
                     const p = S.pos[d.id];
                     node.style.left = p.x + 'px'; node.style.top = p.y + 'px';
                     node.style.width = p.w ? p.w + 'px' : ''; node.style.height = p.h ? p.h + 'px' : '';
