@@ -188,6 +188,67 @@ final class InputLayoutStoreTest extends TestCase
         self::assertSame('uk', $this->store->activeCode());
     }
 
+    /** Review, os#70: the list is written first, so a removal cut short leaves the active layout as it was. */
+    #[Test]
+    public function a_removal_cut_short_before_the_list_changes_nothing_that_shows(): void
+    {
+        $this->store->add('uk');
+        $this->store->setActive('uk');
+        $shared = $this->settings;
+        $failing = new class ($shared) implements SettingsStoreInterface {
+            public function __construct(private SettingsStoreInterface $shared) // @phpstan-ignore semitexa.injectionViaConstructor
+            {
+            }
+
+            public function get(string $moduleKey, string $key): mixed { return $this->shared->get($moduleKey, $key); }
+            public function getForUser(string $moduleKey, string $key, string $userId): mixed { return $this->shared->getForUser($moduleKey, $key, $userId); }
+            public function set(string $moduleKey, string $key, mixed $value): void
+            {
+                if ($key === 'input_layouts') {
+                    throw new \RuntimeException('the list write failed');
+                }
+                $this->shared->set($moduleKey, $key, $value);
+            }
+            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->shared->setForUser($moduleKey, $key, $value, $userId); }
+            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
+            /** @return array<string, mixed> */
+            public function getAll(string $moduleKey): array { return []; }
+            /** @return array<string, mixed> */
+            public function getAllForUser(string $moduleKey, string $userId): array { return []; }
+            public function remove(string $moduleKey, string $key): void {}
+            public function removeForUser(string $moduleKey, string $key, string $userId): void {}
+            public function has(string $moduleKey, string $key): bool { return false; }
+            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return false; }
+        };
+        $request = new InputLayoutStore();
+        (new \ReflectionProperty(InputLayoutStore::class, 'settings'))->setValue($request, $failing);
+
+        try {
+            $request->remove('uk');
+            self::fail('remove');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame(['en', 'uk'], $this->store->enabledCodes());
+        self::assertSame('uk', $this->store->activeCode(), 'still the layout the person chose');
+    }
+
+    /** Review, os#70: a switch that landed while the layout was off does not make it active when it is enabled again. */
+    #[Test]
+    public function enabling_a_layout_again_does_not_make_it_active(): void
+    {
+        $this->store->add('uk');
+        $this->store->add('de');
+        $this->store->setActive('uk');
+        $this->store->remove('de');
+        $this->settings->set('os', 'input_layout_active', 'de'); // a switch checked before the removal, written after it
+        self::assertSame('en', $this->store->activeCode());
+
+        $this->store->add('de');
+
+        self::assertSame('en', $this->store->activeCode());
+    }
+
     /** A record written before the active code and the hotkey had keys of their own is still read. */
     #[Test]
     public function a_record_from_before_still_gives_its_active_layout_and_hotkey(): void

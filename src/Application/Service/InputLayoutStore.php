@@ -76,18 +76,14 @@ final class InputLayoutStore
 
     public function activeCode(): string
     {
-        $active = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY_ACTIVE);
-        if (!is_string($active) || $active === '') {
-            $active = $this->raw()['active'] ?? null;
-        }
+        $active = $this->chosen(self::KEY_ACTIVE, 'active', static fn (mixed $v): mixed => $v);
 
         return is_string($active) && in_array($active, $this->enabledCodes(), true) ? $active : self::FALLBACK;
     }
 
     public function hotkey(): InputHotkey
     {
-        $own = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY_HOTKEY);
-        $stored = is_string($own) && $own !== '' ? json_decode($own, true) : ($this->raw()['hotkey'] ?? null);
+        $stored = $this->chosen(self::KEY_HOTKEY, 'hotkey', static fn (mixed $v): mixed => is_string($v) ? json_decode($v, true) : null);
 
         return is_array($stored) ? InputHotkey::fromArray($stored) : InputHotkey::default();
     }
@@ -105,6 +101,12 @@ final class InputLayoutStore
         }
         $codes = $this->enabledCodes();
         if (!in_array($code, $codes, true)) {
+            // A switch to it that landed while it was off would make it active again on enable
+            // (review, os#70): what is active stays what it was. Written before the list, so an
+            // interrupted add leaves nothing changed that shows.
+            if ($this->chosen(self::KEY_ACTIVE, 'active', static fn (mixed $v): mixed => $v) === $code) {
+                OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, $this->activeCode());
+            }
             $codes[] = $code;
         }
         $this->write($codes, $this->activeCode(), $this->hotkey());
@@ -124,10 +126,13 @@ final class InputLayoutStore
             throw new \InvalidArgumentException('The English (pass-through) layout is the safety fallback and cannot be removed.');
         }
         $codes = array_values(array_diff($this->enabledCodes(), [$code]));
-        if ($this->activeCode() === $code) {
+        $wasActive = $this->activeCode() === $code;
+        // The list first (review, os#70): should the second write not come, an active code that
+        // is no longer enabled already reads as the fallback.
+        $this->write($codes, $wasActive ? self::FALLBACK : $this->activeCode(), $this->hotkey());
+        if ($wasActive) {
             OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY_ACTIVE, self::FALLBACK);
         }
-        $this->write($codes, $this->activeCode(), $this->hotkey());
     }
 
     /**
@@ -156,6 +161,42 @@ final class InputLayoutStore
             ['layouts' => $codes, 'active' => $active, 'hotkey' => $hotkey->toArray()],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ));
+    }
+
+    /**
+     * The person's own value before the site's (review, os#70): their own key, then their own
+     * combined record from before the keys were split, and only then, for the owner and admins,
+     * the site's key and the site's combined record.
+     *
+     * @param \Closure(mixed): mixed $decode
+     */
+    private function chosen(string $key, string $field, \Closure $decode): mixed
+    {
+        $own = OsPersonalSetting::read($this->settings(), self::MODULE, $key, false);
+        if (is_string($own) && $own !== '') {
+            return $decode($own);
+        }
+        $ownRecord = self::decoded(OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, false));
+        if (array_key_exists($field, $ownRecord)) {
+            return $ownRecord[$field];
+        }
+        if (OsPersonalSetting::account() === null || !OsPersonalSetting::managesTheSite()) {
+            return null;
+        }
+        $site = $this->settings()->get(self::MODULE, $key);
+        if (is_string($site) && $site !== '') {
+            return $decode($site);
+        }
+
+        return self::decoded($this->settings()->get(self::MODULE, self::KEY))[$field] ?? null;
+    }
+
+    /** @return array<mixed> */
+    private static function decoded(mixed $value): array
+    {
+        $decoded = is_string($value) && $value !== '' ? json_decode($value, true) : null;
+
+        return is_array($decoded) ? $decoded : [];
     }
 
     /** @return array<string, mixed> */

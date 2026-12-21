@@ -187,6 +187,24 @@ final class OsPrivatePreferencesTest extends TestCase
         self::assertSame(['en', 'uk'], $layouts->enabledCodes());
     }
 
+    /** Review, os#70: an admin's own record from before the keys were split wins over the site's split keys. */
+    #[Test]
+    public function an_admin_s_own_earlier_layout_choice_wins_over_the_site_s(): void
+    {
+        $settings = self::settings();
+        $layouts = new InputLayoutStore();
+        (new \ReflectionProperty($layouts, 'settings'))->setValue($layouts, $settings);
+        $settings->set('os', 'input_layouts', (string) json_encode(['layouts' => ['en', 'uk'], 'active' => 'en', 'hotkey' => ['modifiers' => ['alt', 'shift'], 'key' => null]]));
+        $settings->set('os', 'input_layout_active', 'en');
+        $settings->set('os', 'input_layout_hotkey', (string) json_encode(['modifiers' => ['alt', 'shift'], 'key' => null]));
+        $settings->setForUser('os', 'input_layouts', (string) json_encode(['layouts' => ['en', 'uk'], 'active' => 'uk', 'hotkey' => ['modifiers' => ['ctrl'], 'key' => 'Space']]), 'ada');
+
+        $this->signIn('ada', UserRole::Admin);
+
+        self::assertSame('uk', $layouts->activeCode());
+        self::assertSame('Ctrl+Space', $layouts->hotkey()->label());
+    }
+
     private function signIn(string $id, UserRole $role = UserRole::Editor): void
     {
         AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
