@@ -1,0 +1,81 @@
+{#
+ # The Users window (UsersAppHandler). Without `card`: the grid of the users
+ # this person administers, each with an Open link that opens the user's card
+ # in its own window (a link with ?ref=, see js/app-window-links.js). With
+ # `card`: one user, a form for name, role and status, and their actions.
+ #}
+{% extends '@project-layouts-Os/layouts/window.html.twig' %}
+
+{% block title %}{% if card %}{{ card.name ?: card.email }}{% else %}Users{% endif %}{% endblock %}
+
+{% block main %}
+    {{ ui_page_sse_session_meta() }}
+    {% if card %}
+        <header sx-layout="stack" sx-gap="1" data-users-card="{{ card.id }}">
+            <h1 ui-text="title" style="font-size:1.5rem;margin:0;overflow-wrap:anywhere;">{{ card.name ?: card.email }}</h1>
+            <p ui-text="muted" style="margin:0;overflow-wrap:anywhere;">{{ card.email }}</p>
+        </header>
+
+        <dl data-users-facts style="display:grid;grid-template-columns:minmax(7rem,max-content) 1fr;gap:var(--ui-space-2) var(--ui-space-4);margin:0;">
+            <dt ui-text="muted">Role</dt><dd style="margin:0;">{{ card.role|capitalize }}</dd>
+            <dt ui-text="muted">Status</dt><dd style="margin:0;">{{ card.status|capitalize }}</dd>
+            <dt ui-text="muted">Site</dt><dd style="margin:0;">{{ card.site ?: 'every site (owner)' }}</dd>
+            <dt ui-text="muted">Created</dt><dd style="margin:0;">{{ card.createdAt }}</dd>
+            <dt ui-text="muted">Last sign-in</dt><dd style="margin:0;">{{ card.lastLoginAt ?: 'never' }}</dd>
+            <dt ui-text="muted">ID</dt><dd style="margin:0;"><code>{{ card.id }}</code></dd>
+        </dl>
+
+        {% if canEdit %}
+            {% set _fields %}
+                {% for field in ui_form_fields('os.users.save') %}
+                    {{ component('platform.field', ui_field_props(field, values[field.name] ?? null)) }}
+                {% endfor %}
+            {% endset %}
+            {{ component('platform.form', {
+                title: 'Account',
+                showStatus: true,
+                showSubmit: true,
+                statusInitialMessage: card.self ? 'Your own role and status are changed by another administrator.' : '',
+                autoFields: true,
+                submitAction: 'os.users.save',
+                submitText: 'Save',
+                ariaLabel: 'Edit ' ~ (card.name ?: card.email),
+                userId: card.id,
+            }, {content: _fields}) }}
+
+            <section sx-layout="stack" sx-gap="2" data-users-actions>
+                <h2 ui-text="label" style="margin:0;">Actions</h2>
+                {{ component('platform.form', {
+                    showStatus: true,
+                    showSubmit: true,
+                    statusInitialMessage: '',
+                    submitAction: 'os.users.reset-link',
+                    submitText: 'Send password reset link',
+                    submitTone: 'neutral',
+                    ariaLabel: 'Send ' ~ card.email ~ ' a password reset link',
+                    userId: card.id,
+                }) }}
+            </section>
+        {% endif %}
+    {% else %}
+        <header sx-layout="cluster" sx-gap="3" sx-justify="between" sx-align="center">
+            <h1 ui-text="title" style="font-size:1.5rem;margin:0;">Users</h1>
+        </header>
+        {% if missing is defined and missing %}
+            <p role="alert" data-users-missing style="margin:0;padding:var(--ui-space-3) var(--ui-space-4);border-left:4px solid var(--ui-state-warning);background:var(--ui-surface-sunken);border-radius:var(--ui-radius-md);">
+                There is no user <code>{{ missing }}</code> among the accounts you administer.
+            </p>
+        {% endif %}
+        {% if signedIn %}
+            {{ component('platform.grid', {
+                gridId: 'users',
+                endpoint: '/os/app/users/rows',
+                urlState: 'list',
+                rowActions: [{label: 'Open', href: '/os/app/users?ref={id}'}],
+                emptyMessage: 'No users yet.',
+            }) }}
+        {% else %}
+            <p ui-text="muted" style="margin:0;">Sign-in is off on this install: manage accounts with <code>bin/semitexa user:list</code> and <code>user:add</code>.</p>
+        {% endif %}
+    {% endif %}
+{% endblock %}

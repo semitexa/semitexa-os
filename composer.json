@@ -26,7 +26,8 @@
         "semitexa/platform-ui": ">=2026.10.08.0620 || dev-master",
         "semitexa/theme": "*",
         "semitexa/weave": ">=2026.11.23.0659 || dev-master",
-        "semitexa/update": "*"
+        "semitexa/update": "*",
+        "semitexa/crud": "*"
     },
     "suggest": {
         "semitexa/webapps": "Registered web apps (YouTube and the like) open as OS dialogs, and a Chill chip can be pointed at one. Not a require: semitexa/webapps requires this package."
