@@ -162,6 +162,8 @@ test('the resize floor follows a layer that shrank after the window opened', asy
     await expect(win).toBeVisible({ timeout: 10_000 });
 
     await page.setViewportSize({ width: 240, height: 700 });
+    // The resync after the shrink has run: the window's left end is back inside the layer.
+    await expect.poll(async () => (await win.boundingBox())?.x ?? 9999, { message: 'brought inside the 240px layer' }).toBeLessThanOrEqual(240 - 100);
     const edge = win.locator('.os-win__rs[data-dir="w"]');
     const grip = await edge.boundingBox();
     expect(grip, 'the left edge is on screen').not.toBeNull();
