@@ -68,7 +68,8 @@ test('a window dragged past the right and bottom edges keeps its bar on screen',
         const box = await bar.boundingBox();
         expect(box, what).not.toBeNull();
         if (!box) return;
-        expect(box.x, what + ': its left end is on screen').toBeLessThanOrEqual(width - 100);
+        // The window stops with 120px inside; its bar starts 1px in, after the frame's border.
+        expect(Math.abs(box.x - (width - 120)), what + ': 120px of it stay on screen (at ' + box.x + ')').toBeLessThanOrEqual(2);
         expect(box.y + box.height, what + ': its bottom is on screen').toBeLessThanOrEqual(height);
     };
     await inside(1280, 800, 'dragged out');
@@ -104,4 +105,39 @@ test('a new window opens centred and whole on a short screen', async ({ page }) 
     expect(box.y + box.height, 'and ends inside it').toBeLessThanOrEqual(layer.y + layer.height + 1);
     expect(Math.abs(box.x + box.width / 2 - (layer.x + layer.width / 2)), 'centred across').toBeLessThan(40);
     expect(Math.abs(box.y + box.height / 2 - (layer.y + layer.height / 2)), 'centred down').toBeLessThan(40);
+});
+
+/**
+ * Review, os#71: a window kept minimized across a reload has no position yet and, hidden,
+ * measures 0 by 0. Placed then, it landed half off a short screen once restored. It is now
+ * placed when it is first shown, and whole.
+ */
+test('a window minimized across a reload opens whole when restored', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const id = await win.getAttribute('data-id');
+    await win.locator('[data-act="dlg-min"]').click();
+    await expect(win).toBeHidden();
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+    await page.locator('[data-act="task-click"][data-id="' + id + '"]').click();
+    const back = page.locator('#wm-layer .os-win[data-id="' + id + '"]');
+    await expect(back).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(300); // the opening animation scales the box
+    const box = await back.boundingBox();
+    const layer = await page.locator('#wm-layer').boundingBox();
+    expect(box && layer, 'the window and its layer are measured').toBeTruthy();
+    if (!box || !layer) return;
+    expect(box.y, 'it starts inside the layer').toBeGreaterThanOrEqual(layer.y);
+    expect(box.y + box.height, 'and ends inside it').toBeLessThanOrEqual(layer.y + layer.height + 1);
+    expect(box.x + box.width, 'and fits across').toBeLessThanOrEqual(layer.x + layer.width + 1);
 });
