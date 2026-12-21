@@ -26,9 +26,12 @@ final class UsersAppResource extends HtmlResponse implements ResourceInterface
     /**
      * @param array<string, mixed> $card the user as the card shows them
      * @param array<string, scalar|null> $values the form's values
+     * @param list<array{title: string, html: ?string, failed: bool}> $sections the modules' sections
+     * @param list<array{name: string, label: string, confirm: ?string}> $actions the modules' buttons
      */
-    public function asCard(array $card, array $values, bool $canEdit): static
+    public function asCard(array $card, array $values, bool $canEdit, array $sections = [], array $actions = []): static
     {
-        return $this->with('card', $card)->with('values', $values)->with('canEdit', $canEdit)->with('signedIn', true);
+        return $this->with('card', $card)->with('values', $values)->with('canEdit', $canEdit)->with('signedIn', true)
+            ->with('sections', $sections)->with('actions', $actions);
     }
 }

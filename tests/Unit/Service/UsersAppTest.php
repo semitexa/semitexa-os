@@ -12,6 +12,11 @@ use Semitexa\Os\Application\Handler\PayloadHandler\UsersAppHandler;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Payload\Request\UsersFeed;
 use Semitexa\Os\Application\Resource\Response\UsersAppResource;
+use Semitexa\Os\Application\Service\UsersExtensions;
+use Semitexa\Os\Application\Ui\Form\UserExtensionAction;
+use Semitexa\Os\Domain\Contract\Users\UserCardActionInterface;
+use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult;
 use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
 use Semitexa\Os\Application\Ui\Form\UserSaveAction;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
@@ -53,6 +58,7 @@ final class UsersAppTest extends TestCase
 
     protected function tearDown(): void
     {
+        UsersExtensions::reset();
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
@@ -109,6 +115,66 @@ final class UsersAppTest extends TestCase
         self::assertCount(1, $this->updated);
     }
 
+    #[Test]
+    public function a_module_adds_a_section_and_an_action_and_a_failing_section_breaks_nothing(): void
+    {
+        UsersExtensions::add(new PlanExtension());
+        UsersExtensions::add(new BrokenSection());
+        $this->signIn('o');
+
+        $context = $this->card('m')->getRenderContext();
+        self::assertSame(
+            [['title' => 'Plan', 'html' => '<p>Plan of m</p>', 'failed' => false], ['title' => 'Broken', 'html' => null, 'failed' => true]],
+            $context['sections'] ?? null,
+        );
+        self::assertSame([['name' => 'plan.reset', 'label' => 'Reset the plan', 'confirm' => 'Reset it?']], $context['actions'] ?? null);
+
+        $run = $this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']));
+        self::assertTrue($run->accepted);
+        self::assertSame('Plan of m reset.', $run->message);
+
+        $this->signIn('a');
+        self::assertSame([], $this->card('m')->getRenderContext()['actions'] ?? null, 'the action offers itself to owners only');
+        self::assertFalse($this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']))->accepted, 'and run() is asked again');
+        self::assertFalse($this->action(new UserExtensionAction())->handle(self::context([], 'c', ['userAction' => 'plan.reset']))->accepted, 'nor on a user they do not see');
+    }
+
+    #[Test]
+    public function a_module_column_is_shown_only_and_filled_once_per_page(): void
+    {
+        $column = new PlanColumn();
+        UsersExtensions::add($column);
+        $feed = new UsersFeed();
+
+        $plan = null;
+        foreach ($feed->fields() as $field) {
+            if ($field->name === 'plan') {
+                $plan = $field;
+            }
+        }
+        self::assertNotNull($plan);
+        self::assertFalse($plan->sortable || $plan->filterable || $plan->searchable, 'no column of platform_user holds it');
+
+        $models = [self::model('m'), self::model('c')];
+        $rows = [];
+        foreach ($models as $model) {
+            $rows[] = $feed->row($model, new \Semitexa\PlatformUi\Application\Service\Field\UiFieldSet($feed->fields()));
+        }
+        $rows = $feed->completeRows($models, $rows);
+
+        self::assertSame(1, $column->calls);
+        self::assertSame(['Pro', null], array_column($rows, 'plan'));
+        self::assertSame(['m@example.test', 'c@example.test'], array_column($rows, 'email'));
+    }
+
+    private static function model(string $id): \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel
+    {
+        return new \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel(
+            id: $id, email: $id . '@example.test', passwordHash: 'x', displayName: '', tenantId: 'museum', role: 'member', status: 'active',
+            createdAt: new \DateTimeImmutable('2026-12-01'), updatedAt: null, lastLoginAt: null, failedAttempts: 0, lockedUntil: null,
+        );
+    }
+
     private function card(string $id): UsersAppResource
     {
         $handler = new UsersAppHandler();
@@ -131,8 +197,11 @@ final class UsersAppTest extends TestCase
         return $action;
     }
 
-    /** @param array<string, scalar|null> $values */
-    private static function context(array $values, string $userId): UiFormSubmitActionContext
+    /**
+     * @param array<string, scalar|null> $values
+     * @param array<string, string> $props
+     */
+    private static function context(array $values, string $userId, array $props = []): UiFormSubmitActionContext
     {
         return new UiFormSubmitActionContext(
             formInstanceId: 'f',
@@ -141,7 +210,7 @@ final class UsersAppTest extends TestCase
             values: $values,
             fields: [],
             submitResult: UiFormSubmitResult::nothingToValidate(),
-            props: ['userId' => $userId],
+            props: ['userId' => $userId] + $props,
         );
     }
 
@@ -176,5 +245,37 @@ final class UsersAppTest extends TestCase
     {
         $this->updated[] = $user;
         $this->users[$user->getId()] = $user;
+    }
+}
+
+/** A module's section and owner-only action, as a product would add them. */
+final class PlanExtension implements UserCardSectionInterface, UserCardActionInterface
+{
+    public function title(): string { return 'Plan'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { return '<p>Plan of ' . htmlspecialchars($user->getId()) . '</p>'; }
+    public function name(): string { return 'plan.reset'; }
+    public function label(): string { return 'Reset the plan'; }
+    public function confirm(): ?string { return 'Reset it?'; }
+    public function offers(PlatformUser $user, UserPrincipal $visitor): bool { return $visitor->isOwner(); }
+    public function run(PlatformUser $user, UserPrincipal $visitor): UiFormSubmitActionResult { return UiFormSubmitActionResult::accepted('Plan of ' . $user->getId() . ' reset.'); }
+}
+
+final class BrokenSection implements UserCardSectionInterface
+{
+    public function title(): string { return 'Broken'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { throw new \RuntimeException('down'); }
+}
+
+final class PlanColumn implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface
+{
+    public int $calls = 0;
+
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { return \Semitexa\PlatformUi\Domain\Model\Field\Field::text('plan')->sortable(); }
+
+    public function values(array $userIds): array
+    {
+        $this->calls++;
+
+        return array_intersect_key(['m' => 'Pro'], array_flip($userIds));
     }
 }

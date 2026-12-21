@@ -98,6 +98,9 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Os\\Application\\Payload\\Request\\PromptsAppPayload' => [self::SHARED, 'the assistant\'s prompts are the site\'s, edited by its staff'],
         'Semitexa\\Os\\Application\\Payload\\Request\\PromptsHistoryPayload' => [self::SHARED, 'as the prompts'],
         'Semitexa\\Os\\Application\\Payload\\Request\\PromptsSavePayload' => [self::SHARED, 'as the prompts'],
+        // The accounts themselves: who sees which is platform-user's rule (UserAdministration).
+        'Semitexa\\Os\\Application\\Payload\\Request\\UsersAppPayload' => [self::SHARED, 'the site\'s accounts, administered by its owner or admin; another site\'s card answers 404 to an admin'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\UsersFeed' => [self::SHARED, 'as the accounts'],
         'Semitexa\\Os\\Application\\Payload\\Request\\WeaveGraphPayload' => [self::SHARED, 'the site\'s workspace graph, staff only; what the assistant weaves from one person\'s turns goes to that account\'s own graph (semitexa/weave owner graphs)'],
         'Semitexa\\Os\\Application\\Payload\\Request\\WeaveProjectsPayload' => [self::SHARED, 'as the workspace graph'],
         'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeAddPayload' => [self::SHARED, 'as the workspace graph'],

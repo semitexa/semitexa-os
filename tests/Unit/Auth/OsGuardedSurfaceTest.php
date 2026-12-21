@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Attribute\AsPublicPayload;
+use Semitexa\Crud\Attribute\AsProtectedFeed;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
@@ -53,7 +54,11 @@ final class OsGuardedSurfaceTest extends TestCase
                 continue;
             }
 
-            if (!str_contains($source, '#[' . self::shortName(AsProtectedPayload::class) . '(')) {
+            // A grid's rows are a route too: #[AsProtectedFeed] is the same gate under a feed's name.
+            // verify:accept-test-change a second protected attribute is recognised; a route with neither still fails
+            if (!str_contains($source, '#[' . self::shortName(AsProtectedPayload::class) . '(')
+                && !str_contains($source, '#[' . self::shortName(AsProtectedFeed::class) . '(')
+            ) {
                 $public[] = $file;
             }
 

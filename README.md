@@ -35,6 +35,7 @@ Calendar events the assistant made before 2026-10-27 have no owner, and Calendar
 
 - The shell at `/os` and sign-in at `/os/login` (sign-out `/os/login/out`); the paths are configurable with `SEMITEXA_OS_SHELL_PATH`, `SEMITEXA_OS_LOGIN_PATH` and `SEMITEXA_OS_LOGOUT_PATH`.
 - Built-in apps, each an assistant skill that opens a dialog: `Calendar`, `Notes`, `Terminal`, `Prompts` (browse and override the prompt catalog), `Settings`, `Updates`.
+- `Users` for an owner (every site's accounts) or an admin (their own site's): a live grid, and each account's card in its own window, where its name, role and status are changed and a password-reset link is sent. A module adds its own grid column, card section or card button with `#[AsUsersExtension]`, without forking the app. Inside any OS window, a link to a record of an app (`/os/app/<app>?ref=<id>`) opens that record in its own child window.
 - Assistant skills for the environment itself, among them `design-skin` / `reset-skin`, `set-theme-mode`, `set-locale`, `rename-assistant`, `add-input-layout` / `remove-input-layout`, `remember` / `recall`, `attach-folder`, `calendar-create`, `os:status`, `os:updates`.
 - A conversation history and a knowledge graph woven from it into `semitexa/weave` (a background timer; `OS_WEAVER=off` disables it).
 - Tables `os_conversation_turn`, `os_conversation_summary`, `os_process`.

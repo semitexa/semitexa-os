@@ -3,6 +3,8 @@
  # this person administers, each with an Open link that opens the user's card
  # in its own window (a link with ?ref=, see js/app-window-links.js). With
  # `card`: one user, a form for name, role and status, and their actions.
+ # Modules add sections and buttons to the card (and columns to the grid)
+ # with #[AsUsersExtension]: `sections` and `actions`.
  #}
 {% extends '@project-layouts-Os/layouts/window.html.twig' %}
 
@@ -24,6 +26,18 @@
             <dt ui-text="muted">Last sign-in</dt><dd style="margin:0;">{{ card.lastLoginAt ?: 'never' }}</dd>
             <dt ui-text="muted">ID</dt><dd style="margin:0;"><code>{{ card.id }}</code></dd>
         </dl>
+
+        {% for section in sections %}
+            <section sx-layout="stack" sx-gap="2" data-users-section="{{ section.title }}"
+                     style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
+                <h2 ui-text="label" style="margin:0;">{{ section.title }}</h2>
+                {% if section.failed %}
+                    <p ui-text="muted" style="margin:0;" data-users-section-failed>Unavailable right now.</p>
+                {% else %}
+                    {{ section.html|raw }}
+                {% endif %}
+            </section>
+        {% endfor %}
 
         {% if canEdit %}
             {% set _fields %}
@@ -55,6 +69,39 @@
                     ariaLabel: 'Send ' ~ card.email ~ ' a password reset link',
                     userId: card.id,
                 }) }}
+            </section>
+        {% endif %}
+
+        {% if actions %}
+            <section sx-layout="stack" sx-gap="2" data-users-module-actions>
+                {% if not canEdit %}<h2 ui-text="label" style="margin:0;">Actions</h2>{% endif %}
+                {% for action in actions %}
+                    {% set _action_form %}
+                        {{ component('platform.form', {
+                            showStatus: true,
+                            showSubmit: true,
+                            statusInitialMessage: '',
+                            submitAction: 'os.users.action',
+                            submitText: action.label,
+                            submitTone: 'neutral',
+                            ariaLabel: action.label,
+                            userId: card.id,
+                            userAction: action.name,
+                        }) }}
+                    {% endset %}
+                    {% if action.confirm %}
+                        {# Two deliberate steps: open the disclosure, then press the button. #}
+                        <details data-users-action="{{ action.name }}">
+                            <summary ui-text="label" style="cursor:pointer;">{{ action.label }}…</summary>
+                            <div sx-layout="stack" sx-gap="2" style="margin-top:var(--ui-space-2);">
+                                <p ui-text="muted" style="margin:0;">{{ action.confirm }}</p>
+                                {{ _action_form }}
+                            </div>
+                        </details>
+                    {% else %}
+                        <div data-users-action="{{ action.name }}">{{ _action_form }}</div>
+                    {% endif %}
+                {% endfor %}
             </section>
         {% endif %}
     {% else %}
