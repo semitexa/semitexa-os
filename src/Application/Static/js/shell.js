@@ -1755,7 +1755,8 @@
                     try { title = (frame.contentDocument && frame.contentDocument.title || '').trim(); } catch (err) {}
                     if (title === '') return;
                     const span = node.querySelector('.os-win__title');
-                    if (span) span.innerHTML = ico(d.icon || 'app-window', 15) + ' ' + esc(title);
+                    const text = span ? [...span.childNodes].reverse().find((n) => n.nodeType === Node.TEXT_NODE) : null;
+                    if (text) text.textContent = ' ' + title;
                     frame.title = title;
                 });
             }
@@ -2062,7 +2063,7 @@
             // to an app simply follows the link inside the window that asked.
             if (m && m.type === 'os:open-dialog' && e.origin === window.location.origin && typeof m.href === 'string') {
                 let parentId = null, frame = null;
-                root.querySelectorAll('.os-win').forEach((w) => {
+                wmLayer.querySelectorAll('.os-win').forEach((w) => {
                     const f = w.querySelector('iframe');
                     if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; frame = f; }
                 });
