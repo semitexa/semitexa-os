@@ -18,6 +18,7 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
  */
 final class InputLayoutStoreTest extends TestCase
 {
+    // verify:accept-test-change os#70 reverted (tk-os-layout-activation-keeps-a-removal): its split layout keys and their tests go, waiting on tk-settings-claim-for-user
     private InputLayoutStore $store;
     private SettingsStoreInterface $settings;
 

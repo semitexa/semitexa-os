@@ -37,3 +37,262 @@ test('a window drags up past the search row to the topbar', async ({ page }) => 
     expect(after.y, 'and stands above the search row').toBeLessThan(search.y);
     await page.locator('.os-win__bar').first().hover({ position: { x: 40, y: 10 } });
 });
+
+/**
+ * idea-os-window-placement-and-off-screen: a window dragged past the right or bottom edge went
+ * out of view with no way back but a reload. Its bar now stays inside, also when the browser
+ * window gets smaller afterwards.
+ */
+test('a window dragged past the right and bottom edges keeps its bar on screen', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const bar = win.locator('.os-win__bar');
+    const start = await bar.boundingBox();
+    expect(start, 'the window bar is on screen').not.toBeNull();
+    if (!start) return;
+
+    await page.mouse.move(start.x + 40, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1279 + 600, 799 + 600, { steps: 16 });
+    await page.mouse.up();
+
+    const inside = async (width: number, height: number, what: string): Promise<void> => {
+        const box = await bar.boundingBox();
+        expect(box, what).not.toBeNull();
+        if (!box) return;
+        // The window stops with 120px inside; its bar starts 1px in, after the frame's border.
+        expect(Math.abs(box.x - (width - 120)), what + ': 120px of it stay on screen (at ' + box.x + ')').toBeLessThanOrEqual(2);
+        expect(box.y + box.height, what + ': its bottom is on screen').toBeLessThanOrEqual(height);
+        // The window stops with its whole 36px bar inside the layer's bottom edge, the viewport's.
+        expect(Math.abs(box.y - (height - 36)), what + ': all 36px of the bar stay on screen (at ' + box.y + ')').toBeLessThanOrEqual(2);
+    };
+    await inside(1280, 800, 'dragged out');
+
+    await page.setViewportSize({ width: 900, height: 560 });
+    await expect.poll(async () => (await bar.boundingBox())?.y ?? 9999, { message: 'brought back after the browser shrank' }).toBeLessThanOrEqual(560 - 30);
+    await inside(900, 560, 'after the browser shrank');
+});
+
+/**
+ * idea-os-window-placement-and-off-screen: a new window opened at a fixed 90,142, so on a
+ * 1024x640 screen it was cut off below while a third of the screen above stood empty. It now
+ * opens centred and whole.
+ */
+test('a new window opens centred and whole on a short screen', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(300); // the opening animation scales the box
+    const box = await win.boundingBox();
+    const layer = await page.locator('#wm-layer').boundingBox();
+    expect(box && layer, 'the window and its layer are measured').toBeTruthy();
+    if (!box || !layer) return;
+
+    expect(box.y, 'it starts inside the layer').toBeGreaterThanOrEqual(layer.y);
+    expect(box.y + box.height, 'and ends inside it').toBeLessThanOrEqual(layer.y + layer.height + 1);
+    expect(Math.abs(box.x + box.width / 2 - (layer.x + layer.width / 2)), 'centred across').toBeLessThan(40);
+    expect(Math.abs(box.y + box.height / 2 - (layer.y + layer.height / 2)), 'centred down').toBeLessThan(40);
+});
+
+/**
+ * Review, os#71: a window kept minimized across a reload has no position yet and, hidden,
+ * measures 0 by 0. Placed then, it landed half off a short screen once restored. It is now
+ * placed when it is first shown, and whole.
+ */
+test('a window minimized across a reload opens whole when restored', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const id = await win.getAttribute('data-id');
+    await win.locator('[data-act="dlg-min"]').click();
+    await expect(win).toBeHidden();
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+    await page.locator('[data-act="task-click"][data-id="' + id + '"]').click();
+    const back = page.locator('#wm-layer .os-win[data-id="' + id + '"]');
+    await expect(back).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(300); // the opening animation scales the box
+    const box = await back.boundingBox();
+    const layer = await page.locator('#wm-layer').boundingBox();
+    expect(box && layer, 'the window and its layer are measured').toBeTruthy();
+    if (!box || !layer) return;
+    expect(box.y, 'it starts inside the layer').toBeGreaterThanOrEqual(layer.y);
+    expect(box.y + box.height, 'and ends inside it').toBeLessThanOrEqual(layer.y + layer.height + 1);
+    expect(box.x + box.width, 'and fits across').toBeLessThanOrEqual(layer.x + layer.width + 1);
+});
+
+/**
+ * Review, os#71: the resize floors were measured when the window was made, so after the browser
+ * shrank below a window's 260px minimum the pointer still could not make it narrower than 260.
+ * They are now measured when the resize starts: on a 240px-wide layer the floor is 224.
+ */
+test('the resize floor follows a layer that shrank after the window opened', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+
+    await page.setViewportSize({ width: 240, height: 700 });
+    // The resync after the shrink has run: the window's left end is back inside the layer.
+    await expect.poll(async () => (await win.boundingBox())?.x ?? 9999, { message: 'brought inside the 240px layer' }).toBeLessThanOrEqual(240 - 100);
+    const edge = win.locator('.os-win__rs[data-dir="w"]');
+    const grip = await edge.boundingBox();
+    expect(grip, 'the left edge is on screen').not.toBeNull();
+    if (!grip) return;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 600, grip.y + grip.height / 2, { steps: 12 });
+    await page.mouse.up();
+
+    const width = await win.evaluate((n) => (n as HTMLElement).style.width);
+    expect(width, 'squeezed to the floor of a 240px layer: 240 - 16').toBe('224px');
+});
+
+/**
+ * Fable's read of os#71: the left edge's resize handle could carry a window parked at the right
+ * stop wholly off screen, and a window wider than a browser that shrank kept its close button
+ * outside. The resize keeps the bar's 120px inside, and no window is wider than the layer.
+ */
+test('resizing from the left edge keeps the bar on screen, and a big window fits a shrunk browser', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const bar = await win.locator('.os-win__bar').boundingBox();
+    expect(bar, 'the window bar is on screen').not.toBeNull();
+    if (!bar) return;
+    await page.mouse.move(bar.x + 40, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1279 + 600, bar.y + bar.height / 2, { steps: 12 });
+    await page.mouse.up();
+
+    const grip = await win.locator('.os-win__rs[data-dir="w"]').boundingBox();
+    expect(grip, 'the left edge is on screen').not.toBeNull();
+    if (!grip) return;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1279 + 600, grip.y + grip.height / 2, { steps: 12 });
+    await page.mouse.up();
+    const after = await win.boundingBox();
+    expect(after).not.toBeNull();
+    if (!after) return;
+    expect(Math.abs(after.x - (1280 - 120)), 'the left edge stops 120px inside (at ' + after.x + ')').toBeLessThanOrEqual(2);
+
+    // Make it wide from the left, then shrink the browser below its width.
+    await page.mouse.move(after.x + 2, after.y + after.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(0, after.y + after.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await page.setViewportSize({ width: 600, height: 800 });
+    await expect.poll(async () => {
+        const box = await win.boundingBox();
+        return box ? Math.round(box.x + box.width) : 9999;
+    }, { message: 'the whole window, close button included, fits the 600px browser' }).toBeLessThanOrEqual(600);
+});
+
+/**
+ * Review, os#71: a resize measured the layer once, at mousedown, so a browser shrinking while the
+ * button was held let the next move put the bar outside; and a height-only resize of a window
+ * the layer capped saved the capped width as the window's own. Each axis now keeps its own size,
+ * and the layer is measured on every move.
+ */
+test('a resize keeps the other axis and reads the layer as it is now', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    const pull = async (dir: string, dx: number, dy: number, during?: () => Promise<void>): Promise<void> => {
+        const grip = await win.locator('.os-win__rs[data-dir="' + dir + '"]').boundingBox();
+        expect(grip, 'the ' + dir + ' edge is on screen').not.toBeNull();
+        if (!grip) return;
+        // Grab near the edge's start: a window parked at the right stop has most of its edge off screen.
+        const gx = grip.x + Math.min(grip.width / 2, 20), gy = grip.y + Math.min(grip.height / 2, 20);
+        await page.mouse.move(gx, gy);
+        await page.mouse.down();
+        if (during) await during();
+        await page.mouse.move(gx + dx, gy + dy, { steps: 8 });
+        await page.mouse.up();
+    };
+    const saved = async (): Promise<{ x: number; w?: number }> => win.evaluate((n) => {
+        const left = parseFloat((n as HTMLElement).style.left);
+        return { x: left, w: parseFloat((n as HTMLElement).style.width) || undefined };
+    });
+
+    // The window's bar dragged to x, so each step starts from a known place, whatever app opened.
+    const moveTo = async (x: number): Promise<void> => {
+        const bar = await win.locator('.os-win__bar').boundingBox();
+        expect(bar, 'the window bar is on screen').not.toBeNull();
+        if (!bar) return;
+        await page.mouse.move(bar.x + 40, bar.y + bar.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + 40, bar.y + bar.height / 2, { steps: 8 });
+        await page.mouse.up();
+    };
+
+    // 900px wide from the left edge, then a browser of 600: the window is capped there.
+    await moveTo(0);
+    const box = await win.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    expect(Math.round(box.x), 'it starts at the left edge').toBe(0);
+    await pull('e', 900 - box.width, 0);
+    expect((await win.boundingBox())?.width ?? 0, 'pulled to 900').toBeGreaterThan(880);
+    await page.setViewportSize({ width: 600, height: 800 });
+    await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 9999), { message: 'capped by the 600px browser' }).toBeLessThanOrEqual(600);
+
+    // Height only: the 900px width is still the window's own when the browser grows back.
+    await pull('s', 0, 40);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 0), { message: 'its width comes back' }).toBeGreaterThan(880);
+
+    // The browser shrinks while the bottom edge is held: the bar ends inside the new layer. The
+    // window starts beyond the new bound (500 - 120), so a bound read at mousedown would leave it there.
+    await moveTo(1100);
+    const before = await saved();
+    expect(before.x, 'it starts beyond 380 (at ' + before.x + ')').toBeGreaterThan(500 - 120);
+    // The resync that follows the shrink runs before the moves, so only the move's own bounds can hold the bar.
+    await pull('s', 0, 20, async () => { await page.setViewportSize({ width: 500, height: 800 }); await page.waitForTimeout(300); });
+    const after = await saved();
+    expect(after.x, 'its left end at most 500 - 120 (at ' + after.x + ')').toBeLessThanOrEqual(500 - 120);
+});

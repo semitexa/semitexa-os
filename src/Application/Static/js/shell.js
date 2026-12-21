@@ -1752,6 +1752,42 @@
             return node;
         }
 
+        // A window keeps its bar on screen (idea-os-window-placement-and-off-screen). The pointer
+        // reports outside the browser while the button is held, and positions live in memory, so
+        // a window dragged past the right or bottom edge was gone until a reload. Left and top
+        // stop at the layer's edge as before; right and bottom leave WIN_KEEP px of the bar inside.
+        const WIN_KEEP = 120, WIN_BAR = 36, WIN_GAP = 16;
+        function clampPos(x, y, w) {
+            const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+            if (!lw || !lh) return { x, y }; // the layer is hidden: nothing to measure against
+            return {
+                x: Math.max(0, Math.min(x, lw - Math.min(WIN_KEEP, w))),
+                y: Math.max(0, Math.min(y, lh - WIN_BAR)),
+            };
+        }
+        // Where a new window opens: centred in the layer and cascading, so a short screen does not
+        // leave a third of itself empty above a cut-off window. The whole window stays inside: the
+        // cascade steps 30px only while there is room for it, and syncDialogs has already capped
+        // the node at the layer (inline max-width/max-height), so what is measured fits. The node
+        // must be shown: a hidden one measures 0 by 0.
+        function placeWindow(node, cascade) {
+            const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+            const w = node.offsetWidth, h = node.offsetHeight;
+            if (!lw || !lh || !w) return null; // nothing to measure yet: place it once shown
+            const within = (centre, step, room) => Math.max(0, Math.min(centre + step, room));
+            return {
+                x: within(Math.round((lw - w) / 2), cascade * 30, lw - w),
+                y: within(Math.round((lh - h) / 2), cascade * 30, lh - h),
+            };
+        }
+        // A browser resize re-syncs, once a frame, and every sync brings each shown window back
+        // inside: that also covers a resize while the window layer was hidden, or the window minimized.
+        let resizeFrame = 0;
+        window.addEventListener('resize', () => {
+            if (resizeFrame) return;
+            resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; if (!wmLayer.hidden) syncDialogs(); });
+        });
+
         function bindWindowDrag(node, id) {
             const bar = node.querySelector('.os-win__bar');
             bar.addEventListener('mousedown', (e) => {
@@ -1764,9 +1800,9 @@
                 const ox = pos.x, oy = pos.y;
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov'; document.body.appendChild(ov);
                 const move = (ev) => {
-                    const nx = Math.max(0, ox + (ev.clientX - startX)), ny = Math.max(0, oy + (ev.clientY - startY));
-                    node.style.left = nx + 'px'; node.style.top = ny + 'px';
-                    S.pos[id] = Object.assign({}, S.pos[id], { x: nx, y: ny }); // keep resized w/h
+                    const at = clampPos(ox + (ev.clientX - startX), oy + (ev.clientY - startY), node.offsetWidth);
+                    node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
+                    S.pos[id] = Object.assign({}, S.pos[id], at); // keep resized w/h
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
@@ -1778,18 +1814,25 @@
         // zones). Size joins x/y in S.pos so syncDialogs re-applies it; the
         // overlay shields the iframe from eating mousemove, like window drag.
         function bindWindowResize(node, id) {
-            const MIN_W = 260, MIN_H = 160; // keep in sync with .os-win min-width/min-height
             node.querySelectorAll('.os-win__rs').forEach(h => h.addEventListener('mousedown', (e) => {
                 const d = (S.dialogs || []).find(x => x.id === id);
                 if (d && d.state === 'maximized') return;
                 focusDialog(id);
                 const dir = h.dataset.dir;
+                const sideways = /[ew]/.test(dir), upright = /[ns]/.test(dir);
                 const startX = e.clientX, startY = e.clientY;
                 const ox = node.offsetLeft, oy = node.offsetTop;
                 const ow = node.offsetWidth, oh = node.offsetHeight;
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov';
                 ov.style.cursor = getComputedStyle(h).cursor; document.body.appendChild(ov);
                 const move = (ev) => {
+                    // The layer is measured on every move: the browser may shrink while the button is
+                    // held (review, os#71). The floors match .os-win min-width/min-height and syncDialogs,
+                    // lowered by a smaller layer; the bar stays on screen as clampPos keeps it for a drag;
+                    // a window grows no further than the layer, since the pointer reports outside it.
+                    const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+                    const MIN_W = Math.max(1, Math.min(260, lw - WIN_GAP)), MIN_H = Math.max(1, Math.min(160, lh - WIN_GAP));
+                    const MAX_X = Math.max(0, lw - WIN_KEEP), MAX_Y = Math.max(0, lh - WIN_BAR);
                     const dx = ev.clientX - startX, dy = ev.clientY - startY;
                     let x = ox, y = oy, w = ow, hh = oh;
                     if (dir.includes('e')) w = ow + dx;
@@ -1800,9 +1843,17 @@
                     if (hh < MIN_H) { if (dir.includes('n')) y -= MIN_H - hh; hh = MIN_H; }
                     if (x < 0) { w += x; x = 0; }
                     if (y < 0) { hh += y; y = 0; }
+                    if (x > MAX_X) { w += x - MAX_X; x = MAX_X; }
+                    if (y > MAX_Y) { hh += y - MAX_Y; y = MAX_Y; }
+                    if (dir.includes('e')) w = Math.max(MIN_W, Math.min(w, lw - x));
+                    if (dir.includes('s')) hh = Math.max(MIN_H, Math.min(hh, lh - y));
                     node.style.left = x + 'px'; node.style.top = y + 'px';
-                    node.style.width = w + 'px'; node.style.height = hh + 'px';
-                    S.pos[id] = { x, y, w, h: hh };
+                    // Only the axis being dragged changes: a window capped by a small layer keeps its
+                    // saved size on the other one (review, os#71).
+                    const saved = S.pos[id] || {};
+                    if (sideways) node.style.width = w + 'px';
+                    if (upright) node.style.height = hh + 'px';
+                    S.pos[id] = { x, y, w: sideways ? w : saved.w, h: upright ? hh : saved.h };
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
@@ -1833,11 +1884,32 @@
                 if (max) {
                     // Clear ALL inline geometry: inline styles would beat .max's inset:0/auto.
                     node.style.left = ''; node.style.top = ''; node.style.width = ''; node.style.height = '';
-                } else {
-                    if (!S.pos[d.id]) S.pos[d.id] = { x: 90 + cascade * 30, y: 142 + cascade * 30 }; // where they opened when the layer began 52px lower
+                    node.style.minWidth = ''; node.style.minHeight = ''; node.style.maxWidth = ''; node.style.maxHeight = '';
+                } else if (d.state !== 'minimized') {
+                    // Placed when first shown (a minimized one waits: hidden, it measures 0 by 0);
+                    // a saved position is clamped on every sync, so a window the browser shrank
+                    // past while hidden, minimized or maximized comes back with its bar inside.
+                    // A maximized window is left alone: its saved position is where it restores to.
+                    // .os-win's 260x160 minimum yields to a smaller layer, as the resize floors do,
+                    // and no window is larger than the layer: a big one (or one resized on a bigger
+                    // screen) keeps its controls in reach. Its saved size is kept, so it comes back
+                    // when the browser grows again.
+                    const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+                    node.style.minWidth = lw ? Math.max(1, Math.min(260, lw - WIN_GAP)) + 'px' : '';
+                    node.style.minHeight = lh ? Math.max(1, Math.min(160, lh - WIN_GAP)) + 'px' : '';
+                    node.style.maxWidth = lw ? Math.max(1, lw - WIN_GAP) + 'px' : '';
+                    node.style.maxHeight = lh ? Math.max(1, lh - WIN_GAP) + 'px' : '';
+                    if (!S.pos[d.id]) {
+                        node.style.width = ''; node.style.height = '';
+                        const at = placeWindow(node, cascade);
+                        if (at) S.pos[d.id] = at;
+                    }
                     const p = S.pos[d.id];
-                    node.style.left = p.x + 'px'; node.style.top = p.y + 'px';
-                    node.style.width = p.w ? p.w + 'px' : ''; node.style.height = p.h ? p.h + 'px' : '';
+                    if (p) {
+                        node.style.width = p.w ? p.w + 'px' : ''; node.style.height = p.h ? p.h + 'px' : '';
+                        Object.assign(p, clampPos(p.x, p.y, node.offsetWidth || p.w || WIN_KEEP));
+                        node.style.left = p.x + 'px'; node.style.top = p.y + 'px';
+                    }
                 }
                 cascade++;
             });

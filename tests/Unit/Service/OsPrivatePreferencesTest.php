@@ -27,6 +27,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  */
 final class OsPrivatePreferencesTest extends TestCase
 {
+    // verify:accept-test-change os#70 reverted (tk-os-layout-activation-keeps-a-removal): its split layout keys and their tests go, waiting on tk-settings-claim-for-user
     private ?AuthenticatableInterface $userBefore = null;
 
     private ?AuthResult $resultBefore = null;
