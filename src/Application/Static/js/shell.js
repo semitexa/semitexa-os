@@ -1400,10 +1400,16 @@
             try { await post('/os/dialog/close', { id: d.id }); } catch (e) {}
         }
 
+        // Which answer about the windows is the newest: an older list that arrives late would take
+        // away a window opened since, with what was typed in it.
+        let dialogsAsked = 0, dialogsKnown = 0;
         async function fetchDialogs() {
+            const asked = ++dialogsAsked;
             try {
                 const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
                 const j = await r.json();
+                if (asked < dialogsKnown) return;
+                dialogsKnown = asked;
                 S.dialogs = j.dialogs || [];
                 // Whether any window was open, kept before OS mode diverts them out of S.dialogs
                 // (an emptied in-page set there does not mean nothing is open) and never lowered:
@@ -2101,6 +2107,7 @@
                     // On screen first, from the answer itself: the list may be slow or fail. Not once
                     // the window that asked is closed: the server closed this one with it.
                     if (opened && S.dialogs.some((d) => d.id === parentId)) {
+                        dialogsKnown = ++dialogsAsked;
                         if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
                         S.mode = 'focus'; render();
                     }

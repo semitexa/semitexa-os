@@ -153,6 +153,32 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(windows + 1, { timeout: 5_000 });
     await page.unroute('**/os/dialogs');
 
+    // Nor does a list of windows asked for before it was opened take it away when it arrives late.
+    const count = await page.locator('#wm-layer .os-win').count();
+    let release = () => {};
+    const released = new Promise<void>((done) => { release = done; });
+    let read = false;
+    let lists = 0;
+    await page.route('**/os/dialogs', async (route) => {
+        if (lists++ > 0) return route.abort();
+        const answer = await route.fetch();
+        read = true;
+        await released;
+        await route.fulfill({ response: answer });
+    });
+    // Minimizing a window and showing it again are the shell's own reasons to ask for the list.
+    await listWin.locator('[data-act="dlg-min"]').evaluate((button: HTMLElement) => button.click());
+    await expect.poll(() => read, { timeout: 10_000 }).toBe(true);
+    await click('/os/app/users?ref=kept');
+    await give('kept');
+    await expect(page.locator('#wm-layer .os-win')).toHaveCount(count + 1, { timeout: 5_000 });
+    const late = page.waitForResponse('**/os/dialogs');
+    release();
+    await (await late).finished();
+    await page.waitForTimeout(300);
+    await expect(page.locator('#wm-layer .os-win')).toHaveCount(count + 1);
+    await page.unroute('**/os/dialogs');
+
     // One more link, followed as it should be: a wrong one begun before it is in the list ahead of it.
     await click('/unclaimed?ref=last');
     await give('last');

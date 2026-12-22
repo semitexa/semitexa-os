@@ -8,6 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Os\Application\Service\OpenDialogStore;
 use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -27,9 +29,25 @@ final class OpenDialogStoreTest extends TestCase
     /** What another request does between this one's read and its write. */
     private ?\Closure $meanwhile = null;
 
+    private ?AuthenticatableInterface $userBefore = null;
+    private ?AuthResult $resultBefore = null;
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+        AuthContextStore::clear();
+    }
+
     protected function tearDown(): void
     {
         AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
     }
 
     /** @return iterable<string, array{?string}> */

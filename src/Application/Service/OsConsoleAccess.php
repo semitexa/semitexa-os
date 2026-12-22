@@ -18,6 +18,7 @@ use Semitexa\Core\Tool\ToolAudience;
 use Semitexa\Core\Tool\UnknownAppException;
 use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Os\Auth\OsDesktopPrincipal;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 use Semitexa\Os\Domain\Contract\OsSurfaceSkillInterface;
@@ -104,6 +105,17 @@ final class OsConsoleAccess
     public function narrow(ScopedSkillManifest $manifest): ScopedSkillManifest
     {
         return $manifest->without(fn (SkillEntry $skill): bool => !$this->offers($skill));
+    }
+
+    /**
+     * $manifest as what may run in $scope: {@see narrow()}ed, except that an unrestricted one
+     * with nobody signed in is the machine's owner's (or the planner's warm-up) and stays whole.
+     * Whoever did sign in there is themselves, as at the gate: the assistant ran for them the
+     * skills of an app the site refuses them (review, os#72).
+     */
+    public function narrowFor(SkillScope $scope, ScopedSkillManifest $manifest): ScopedSkillManifest
+    {
+        return !$scope->unrestricted || AuthContextStore::getUser() !== null ? $this->narrow($manifest) : $manifest;
     }
 
     /**

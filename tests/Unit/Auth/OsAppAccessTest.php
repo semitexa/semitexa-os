@@ -193,6 +193,13 @@ final class OsAppAccessTest extends TestCase
         AuthContextStore::setUser($editor);
         self::assertFalse(self::gateOpens($apps, NotesAppPayload::class, '/os/app/notes', $editor));
         self::assertFalse($access->opensEntry('/os/app/notes'));
+
+        // And the assistant, whose scope there is unrestricted, ran the app's skills for them.
+        self::assertFalse($this->approves($access, 'Notes', SkillScope::unrestricted()));
+        AuthContextStore::setUser(self::user(UserRole::Owner, 'ungranted'));
+        self::assertTrue($this->approves($access, 'Notes', SkillScope::unrestricted()));
+        AuthContextStore::clear();
+        self::assertTrue($this->approves($access, 'Notes', SkillScope::unrestricted()), 'the person at the machine');
     }
 
     /** @return list<string> */
@@ -204,10 +211,10 @@ final class OsAppAccessTest extends TestCase
     }
 
     /** Every run resolves its skill in the runner's own manifest; one that is not there is refused by name. */
-    private function approves(OsConsoleAccess $access, string $skill): bool
+    private function approves(OsConsoleAccess $access, string $skill, ?SkillScope $scope = null): bool
     {
         $runner = $this->createWithDependencies(SkillLoopRunner::class, ['scopes' => new TenantSkillScope(), 'access' => $access]);
-        $scope = SkillScope::forTenant('museum');
+        $scope ??= SkillScope::forTenant('museum');
         $manifest = (new \ReflectionMethod($runner, 'manifest'))->invoke($runner, $scope);
         self::assertInstanceOf(ScopedSkillManifest::class, $manifest);
         if ($manifest->findSkill($skill) !== null) {
