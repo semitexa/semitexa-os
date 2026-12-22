@@ -115,31 +115,17 @@ final class OpenDialogHandler implements TypedHandlerInterface
             }
         }
 
-        // Closing a window closes what it opened: one still on its way would outlive it.
-        // And at the limit another window, with what was typed in it, would go for a link:
-        // the link is followed in its own window instead.
+        // A link the store refuses a window is followed in its own one.
         $parent = $payload->getParentId();
-        $open = $parent === null ? [] : array_column($this->dialogs->list(), 'id');
-        $refused = match (true) {
-            $parent === null => null,
-            !in_array($parent, $open, true) => 'The window this was opened from is closed.',
-            count($open) >= OpenDialogStore::MAX_DIALOGS => 'Too many windows are open.',
-            default => null,
-        };
-        if ($refused !== null) {
+        $dialog = $parent === null
+            ? $this->dialogs->open(skill: $entry->name, title: $title, icon: $entry->icon, entry: $entryUrl)
+            : $this->dialogs->openFrom($parent, skill: $entry->name, title: $title, icon: $entry->icon, entry: $entryUrl);
+        if (is_string($dialog)) {
             return $resource
                 ->setStatusCode(409)
-                ->setContent((string) json_encode(['error' => $refused], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setContent((string) json_encode(['error' => $dialog], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
                 ->setHeader('Content-Type', 'application/json');
         }
-
-        $dialog = $this->dialogs->open(
-            skill: $entry->name,
-            title: $title,
-            icon: $entry->icon,
-            entry: $entryUrl,
-            parentId: $parent,
-        );
 
         return $resource
             ->setContent((string) json_encode(['dialog' => $dialog], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

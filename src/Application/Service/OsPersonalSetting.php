@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 
@@ -54,6 +55,19 @@ final class OsPersonalSetting
             return;
         }
         $settings->setForUser($module, $key, $value, $account);
+    }
+
+    /**
+     * Writes $next where {@see write()} would, if what is there still is $expected (as read without
+     * the shared default). False: someone wrote meanwhile and nothing was written; read again.
+     */
+    public static function claim(SettingsStoreInterface $settings, PersonalSettingClaimsInterface $claims, string $module, string $key, mixed $expected, mixed $next): bool
+    {
+        $account = self::accountOf(AuthContextStore::getUser());
+
+        return $account === null
+            ? $settings->claim($module, $key, $expected, $next)
+            : $claims->claimForUser($module, $key, $expected, $next, $account);
     }
 
     /**

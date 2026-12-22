@@ -59,6 +59,7 @@
                 "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.10.08.0620",
                 "semitexa/platform-user": "next",
+                "semitexa/platform-settings": "next",
                 "semitexa/core": "next",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
