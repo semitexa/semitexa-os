@@ -194,6 +194,24 @@ final class OsMemberAudienceTest extends TestCase
         self::assertSame('/os/app/settings?ref=42', $dialog['entry'] ?? null);
         self::assertSame($parent, $dialog['parentId'] ?? null);
 
+        // Review, os#72: closing a window left the windows opened from its windows, and the
+        // limit took the parent of the one just opened.
+        $child = (string) ($dialog['id'] ?? '');
+        $store->open('Settings', 'Settings', null, '/os/app/settings?ref=43', $child);
+        $other = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $store->close($parent);
+        self::assertSame([$other], array_column($store->list(), 'id'));
+        $store->close($other);
+        $parent = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $payload->setParentId($parent);
+        for ($i = 0; $i < 23; $i++) {
+            $store->open('Settings', 'Settings', null, '/os/app/settings');
+        }
+        self::assertSame(200, $handler->handle($payload, new ResourceResponse())->getStatusCode());
+        $open = $store->list();
+        self::assertSame([24, $parent, $parent], [count($open), $open[0]['id'], $open[23]['parentId']]);
+        array_map($store->close(...), array_slice(array_column($open, 'id'), 1, 22));
+
         // Review, os#72: the window was closed while its link was on the way, and the record's window outlived it.
         $store->close($parent);
         self::assertSame(409, $handler->handle($payload, new ResourceResponse())->getStatusCode());

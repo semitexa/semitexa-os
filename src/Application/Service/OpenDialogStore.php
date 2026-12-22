@@ -65,9 +65,16 @@ final class OpenDialogStore
         ];
 
         $dialogs[] = $dialog;
-        if (count($dialogs) > self::MAX_DIALOGS) {
-            $dialogs = array_slice($dialogs, -self::MAX_DIALOGS);
+        // The oldest goes when there are too many, but not the window this one was opened from.
+        foreach ($dialogs as $i => $d) {
+            if (count($dialogs) <= self::MAX_DIALOGS) {
+                break;
+            }
+            if ($parentId === null || ($d['id'] ?? null) !== $parentId) {
+                unset($dialogs[$i]);
+            }
         }
+        $dialogs = array_values($dialogs);
         $this->write($dialogs);
 
         return $dialog;
@@ -110,16 +117,21 @@ final class OpenDialogStore
     }
 
     /**
-     * Close a dialog and any child dialogs it opened.
+     * Close a dialog and every dialog opened from it, and from those.
      */
     public function close(string $id): void
     {
         $dialogs = $this->read();
-        $remaining = array_values(array_filter(
-            $dialogs,
-            static fn (array $d): bool => ($d['id'] ?? null) !== $id && ($d['parentId'] ?? null) !== $id,
-        ));
-        $this->write($remaining);
+        $closed = [$id];
+        do {
+            $before = count($closed);
+            foreach ($dialogs as $d) {
+                if (in_array($d['parentId'] ?? null, $closed, true) && isset($d['id']) && !in_array($d['id'], $closed, true)) {
+                    $closed[] = $d['id'];
+                }
+            }
+        } while (count($closed) > $before);
+        $this->write(array_values(array_filter($dialogs, static fn (array $d): bool => !in_array($d['id'] ?? null, $closed, true))));
     }
 
     /**

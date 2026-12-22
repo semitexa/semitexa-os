@@ -59,44 +59,53 @@ test('an owner opens Users, opens a user in its own window and renames them', as
         await expect.poll(() => source!.url(), { timeout: 10_000 }).toBe(origin + link);
     }
 
-    // The shell's late answer does not replace a page the person went to meanwhile.
-    await source!.goto('/os/app/users', { waitUntil: 'load' });
-    let answered = false;
+    // The answers are held here: each is given to the shell when the test says so.
+    const held: Record<string, () => Promise<void>> = {};
     await page.route('**/os/dialog/open', async (route) => {
-        await new Promise((done) => setTimeout(done, 2_000));
-        await route.continue();
-        answered = true;
+        const answer = await route.fetch();
+        held[/ref=(\w+)/.exec(route.request().postData() ?? '')![1]] = () => route.fulfill({ response: answer });
     });
-    await source!.evaluate(() => {
-        const a = document.createElement('a');
-        a.href = '/unclaimed?ref=8';
-        document.body.append(a);
-        a.click();
-    });
-    await page.waitForTimeout(300); // the shell takes the link
-    await source!.goto('/os/app/settings', { waitUntil: 'load' });
-    await expect.poll(() => answered, { timeout: 10_000 }).toBe(true);
-    await page.waitForTimeout(1_000);
-    expect(new URL(source!.url()).pathname).toBe('/os/app/settings');
-
-    // Of two links followed one after the other, the last one stands, whichever answer comes first.
-    await page.unroute('**/os/dialog/open');
-    let answers = 0;
-    await page.route('**/os/dialog/open', async (route) => {
-        const first = (route.request().postData() ?? '').includes('ref=1');
-        await new Promise((done) => setTimeout(done, first ? 300 : 1_500));
-        await route.continue();
-        answers++;
-    });
-    await source!.goto('/os/app/users', { waitUntil: 'load' });
-    await source!.evaluate(() => {
-        for (const ref of ['1', '2']) {
+    const give = async (ref: string) => {
+        await expect.poll(() => ref in held, { timeout: 10_000 }).toBe(true);
+        const received = page.waitForResponse((r) => r.url().endsWith('/os/dialog/open') && (r.request().postData() ?? '').includes(`ref=${ref}`));
+        await held[ref]();
+        await (await received).finished();
+        await page.waitForTimeout(300); // the shell reads it and tells the page
+    };
+    const click = (...hrefs: string[]) => source!.evaluate((links: string[]) => {
+        for (const href of links) {
             const a = document.createElement('a');
-            a.href = `/unclaimed?ref=${ref}`;
+            a.href = href;
             document.body.append(a);
             a.click();
         }
-    });
-    await expect.poll(() => answers, { timeout: 10_000 }).toBe(2);
-    await expect.poll(() => new URL(source!.url()).search, { timeout: 5_000 }).toBe('?ref=2');
+    }, hrefs);
+
+    // A late answer does not replace a page the person went to meanwhile.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await click('/unclaimed?ref=late');
+    await expect.poll(() => 'late' in held, { timeout: 10_000 }).toBe(true);
+    await source!.goto('/os/app/settings', { waitUntil: 'load' });
+    await give('late');
+    expect(new URL(source!.url()).pathname).toBe('/os/app/settings');
+
+    // Nor one that is still on its way.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    let arrive = () => {};
+    const arrived = new Promise<void>((done) => { arrive = done; });
+    await page.route('**/os/app/settings?slow', async (route) => { await arrived; await route.continue(); });
+    await click('/unclaimed?ref=pending');
+    await expect.poll(() => 'pending' in held, { timeout: 10_000 }).toBe(true);
+    await click('/os/app/settings?slow');
+    await give('pending');
+    arrive();
+    await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?slow');
+
+    // Of two links followed one after the other the last one stands, whichever answer comes first.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await click('/unclaimed?ref=one', '/unclaimed?ref=two');
+    await give('one');
+    expect(new URL(source!.url()).pathname).toBe('/os/app/users');
+    await give('two');
+    await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?ref=two');
 });

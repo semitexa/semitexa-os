@@ -21,18 +21,33 @@
         e.preventDefault();
         // The whole address, so a link no app claims keeps its fragment.
         var href = url.href;
-        // A second click while the shell has not answered: its timer would outlive the answer.
-        if (href in pending) return;
-        pending[href] = window.setTimeout(function () { delete pending[href]; window.location.href = href; }, 800);
+        if (waiting && waiting.href === href) return; // a second click on it
+        forget();
+        // A parent that is not the shell says nothing: the link is followed here after a moment.
+        waiting = { href: href, timer: window.setTimeout(follow, 800) };
         window.parent.postMessage({ type: 'os:open-dialog', href: href }, window.location.origin);
     });
-    // The shell says it took the link; a parent that is not the shell says
-    // nothing, and the link is followed here after a moment.
-    var pending = {};
+    // The last link the shell was asked to open; only that one may still be followed here.
+    var waiting = null;
+    function forget() {
+        if (waiting) window.clearTimeout(waiting.timer);
+        waiting = null;
+    }
+    function follow() {
+        var href = waiting.href;
+        forget();
+        window.location.href = href;
+    }
+    // The person is on the way to another page: a late answer must not take them back.
+    window.addEventListener('beforeunload', forget);
     window.addEventListener('message', function (e) {
         var m = e.data;
-        if (e.origin !== window.location.origin || !m || m.type !== 'os:open-dialog-taken' || !(m.href in pending)) return;
-        window.clearTimeout(pending[m.href]);
-        delete pending[m.href];
+        if (e.origin !== window.location.origin || e.source !== window.parent || !m || !waiting || m.href !== waiting.href) return;
+        if (m.type === 'os:open-dialog-taken') {
+            window.clearTimeout(waiting.timer);
+            waiting.timer = window.setTimeout(follow, 15000); // the shell's own request is stuck
+        } else if (m.type === 'os:open-dialog-done') {
+            if (m.opened) forget(); else follow();
+        }
     });
 })();

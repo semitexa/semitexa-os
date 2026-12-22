@@ -2069,7 +2069,6 @@
         // rename takes effect everywhere without a reload. (In OS mode Settings is
         // a separate native window whose parent is NOT the shell — this never
         // fires there; the focus re-sync below covers that case instead.)
-        const lastLink = new WeakMap(); // window frame => the last link it asked to open
         window.addEventListener('message', (e) => {
             const m = e.data;
             if (m && m.type === 'os:weave-changed') {
@@ -2083,24 +2082,24 @@
             // A window asks to open a record of an app (a link with ?ref=, see
             // app-window-links.js) as its own child window. Only a window of
             // this shell, from this origin, may ask; one the server cannot map
-            // to an app simply follows the link inside the window that asked.
+            // to an app is followed by the page that asked, which knows whether the
+            // person has gone elsewhere since.
             if (m && m.type === 'os:open-dialog' && e.origin === window.location.origin && typeof m.href === 'string') {
-                let parentId = null, frame = null;
+                let parentId = null, ours = false;
                 wmLayer.querySelectorAll('.os-win').forEach((w) => {
                     const f = w.querySelector('iframe');
-                    if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; frame = f; }
+                    if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; ours = true; }
                 });
-                if (frame === null) return;
+                if (!ours) return;
                 let to;
                 try { to = new URL(m.href, window.location.href); } catch (err) { return; }
                 if (to.origin !== window.location.origin) return;
-                const asked = frame.contentDocument, link = {};
-                lastLink.set(frame, link);
-                try { e.source.postMessage({ type: 'os:open-dialog-taken', href: m.href }, window.location.origin); } catch (err) {}
+                const tell = (type, opened) => { try { e.source.postMessage({ type: type, href: m.href, opened: opened }, window.location.origin); } catch (err) {} };
+                tell('os:open-dialog-taken', false);
                 post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
-                    if (r && r.dialog) { await fetchDialogs(); S.mode = 'focus'; render(); return; }
-                    // Not over a page the person went to meanwhile, nor for a link they followed another after.
-                    if (frame.contentDocument === asked && lastLink.get(frame) === link) frame.src = to.href;
+                    const opened = !!(r && r.dialog);
+                    tell('os:open-dialog-done', opened);
+                    if (opened) { await fetchDialogs(); S.mode = 'focus'; render(); }
                 });
             }
         });
