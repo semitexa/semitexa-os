@@ -179,9 +179,12 @@ final class OsMemberAudienceTest extends TestCase
         $handler = $this->dialogOpener($admin);
         (new \ReflectionProperty($handler, 'graph'))->setValue($handler, $this->createMock(\Semitexa\Weave\Domain\Contract\GraphStoreInterface::class));
 
+        $store = (new \ReflectionProperty($handler, 'dialogs'))->getValue($handler);
+        self::assertInstanceOf(OpenDialogStore::class, $store);
+        $parent = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
         $payload = new OpenDialogPayload();
         $payload->setHref('/os/app/settings?ref=42&tab=x');
-        $payload->setParentId('d-parent');
+        $payload->setParentId($parent);
         self::assertSame([], $payload->validate());
         $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
         self::assertIsArray($opened);
@@ -189,7 +192,12 @@ final class OsMemberAudienceTest extends TestCase
         self::assertIsArray($dialog);
         self::assertSame('Settings', $dialog['skill'] ?? null);
         self::assertSame('/os/app/settings?ref=42', $dialog['entry'] ?? null);
-        self::assertSame('d-parent', $dialog['parentId'] ?? null);
+        self::assertSame($parent, $dialog['parentId'] ?? null);
+
+        // Review, os#72: the window was closed while its link was on the way, and the record's window outlived it.
+        $store->close($parent);
+        self::assertSame(409, $handler->handle($payload, new ResourceResponse())->getStatusCode());
+        self::assertSame([], $store->list());
 
         foreach (['/os/app/nowhere?ref=42', '/os/app/settings'] as $href) {
             $payload = new OpenDialogPayload();

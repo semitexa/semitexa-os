@@ -2093,10 +2093,12 @@
                 let to;
                 try { to = new URL(m.href, window.location.href); } catch (err) { return; }
                 if (to.origin !== window.location.origin) return;
+                const asked = frame.contentDocument;
                 try { e.source.postMessage({ type: 'os:open-dialog-taken', href: m.href }, window.location.origin); } catch (err) {}
                 post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
                     if (r && r.dialog) { await fetchDialogs(); S.mode = 'focus'; render(); return; }
-                    frame.src = to.href;
+                    // Not over a page the person went to meanwhile.
+                    if (frame.contentDocument === asked) frame.src = to.href;
                 });
             }
         });

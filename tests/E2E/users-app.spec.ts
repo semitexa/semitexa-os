@@ -58,4 +58,24 @@ test('an owner opens Users, opens a user in its own window and renames them', as
         }, origin + link);
         await expect.poll(() => source!.url(), { timeout: 10_000 }).toBe(origin + link);
     }
+
+    // The shell's late answer does not replace a page the person went to meanwhile.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    let answered = false;
+    await page.route('**/os/dialog/open', async (route) => {
+        await new Promise((done) => setTimeout(done, 2_000));
+        await route.continue();
+        answered = true;
+    });
+    await source!.evaluate(() => {
+        const a = document.createElement('a');
+        a.href = '/unclaimed?ref=8';
+        document.body.append(a);
+        a.click();
+    });
+    await page.waitForTimeout(300); // the shell takes the link
+    await source!.goto('/os/app/settings', { waitUntil: 'load' });
+    await expect.poll(() => answered, { timeout: 10_000 }).toBe(true);
+    await page.waitForTimeout(1_000);
+    expect(new URL(source!.url()).pathname).toBe('/os/app/settings');
 });

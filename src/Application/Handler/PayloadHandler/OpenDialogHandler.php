@@ -113,12 +113,21 @@ final class OpenDialogHandler implements TypedHandlerInterface
             }
         }
 
+        // Closing a window closes what it opened: one still on its way would outlive it.
+        $parent = $payload->getParentId();
+        if ($parent !== null && !in_array($parent, array_column($this->dialogs->list(), 'id'), true)) {
+            return $resource
+                ->setStatusCode(409)
+                ->setContent((string) json_encode(['error' => 'The window this was opened from is closed.'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setHeader('Content-Type', 'application/json');
+        }
+
         $dialog = $this->dialogs->open(
             skill: $entry->name,
             title: $title,
             icon: $entry->icon,
             entry: $entryUrl,
-            parentId: $payload->getParentId(),
+            parentId: $parent,
         );
 
         return $resource

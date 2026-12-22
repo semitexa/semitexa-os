@@ -38,6 +38,7 @@ use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
 final class UsersAppTest extends TestCase
 {
     private ?AuthenticatableInterface $userBefore = null;
+    private mixed $extensionsBefore = null;
 
     /** @var array<string, PlatformUser> */
     private array $users = [];
@@ -48,6 +49,8 @@ final class UsersAppTest extends TestCase
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
+        UsersExtensions::reset();
         foreach ([
             ['o', '', UserRole::Owner],
             ['a', 'museum', UserRole::Admin],
@@ -60,7 +63,7 @@ final class UsersAppTest extends TestCase
 
     protected function tearDown(): void
     {
-        UsersExtensions::reset();
+        (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
