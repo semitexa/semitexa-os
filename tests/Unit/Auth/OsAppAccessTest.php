@@ -187,6 +187,12 @@ final class OsAppAccessTest extends TestCase
         self::assertTrue(self::gateOpens($apps, TerminalAppPayload::class, '/os/app/terminal', new OsDesktopPrincipal()));
         self::assertTrue(self::gateOpens($apps, NotesAppPayload::class, '/os/app/notes', new OsDesktopPrincipal()));
         self::assertFalse(self::gateOpens($apps, TerminalAppPayload::class, '/os/app/terminal', null), 'nobody is still nobody');
+
+        // Review, os#72: someone who signed in there is themselves at the gate, and was offered what it refuses.
+        $editor = self::user(UserRole::Editor, 'ungranted');
+        AuthContextStore::setUser($editor);
+        self::assertFalse(self::gateOpens($apps, NotesAppPayload::class, '/os/app/notes', $editor));
+        self::assertFalse($access->opensEntry('/os/app/notes'));
     }
 
     /** @return list<string> */

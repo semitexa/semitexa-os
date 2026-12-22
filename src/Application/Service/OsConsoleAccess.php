@@ -186,10 +186,10 @@ final class OsConsoleAccess
         return $app === null || $this->apps->decide($app, $this->person()) !== AppAccessDecision::Refused;
     }
 
-    /** Who the gate would see: with sign-in off, the person at the machine. */
+    /** Who the gate would see: with sign-in off and nobody signed in, the person at the machine. */
     private function person(): ?AuthenticatableInterface
     {
-        return !isset($this->policy) || !$this->policy->isRequired() ? new OsDesktopPrincipal() : AuthContextStore::getUser();
+        return AuthContextStore::getUser() ?? (!isset($this->policy) || !$this->policy->isRequired() ? new OsDesktopPrincipal() : null);
     }
 
     /** @param class-string $surface */

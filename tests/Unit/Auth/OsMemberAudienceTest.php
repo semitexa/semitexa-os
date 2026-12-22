@@ -202,38 +202,26 @@ final class OsMemberAudienceTest extends TestCase
         self::assertSame('/os/app/settings?ref=42', $dialog['entry'] ?? null);
         self::assertSame($parent, $dialog['parentId'] ?? null);
 
-        // Review, os#72: closing a window left the windows opened from its windows, and the
-        // limit took the parent of the one just opened.
+        // Review, os#72: closing a window left the windows opened from its windows.
         $child = (string) ($dialog['id'] ?? '');
         $store->open('Settings', 'Settings', null, '/os/app/settings?ref=43', $child);
         $other = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
         $store->close($parent);
         self::assertSame([$other], array_column($store->list(), 'id'));
         $store->close($other);
+        // verify:accept-test-change a link opens no window at the limit now, so there is no parent to spare and no tree to re-hang: the oldest window goes, and a parent is older than what it opened
+        // Review, os#72: at the limit a followed link closed another window, with what was typed in it.
         $parent = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
         $payload->setParentId($parent);
-        for ($i = 0; $i < 23; $i++) {
+        for ($i = 1; $i < OpenDialogStore::MAX_DIALOGS; $i++) {
             $store->open('Settings', 'Settings', null, '/os/app/settings');
         }
-        self::assertSame(200, $handler->handle($payload, new ResourceResponse())->getStatusCode());
-        $open = $store->list();
-        self::assertSame([24, $parent, $parent], [count($open), $open[0]['id'], $open[23]['parentId']]);
-        array_map($store->close(...), array_slice(array_column($open, 'id'), 1, 22));
-
-        // Review, os#72: a window the limit took left what it had opened out of its parent's reach.
-        array_map($store->close(...), array_column($store->list(), 'id'));
-        $top = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
-        $middle = $store->open('Settings', 'Settings', null, '/os/app/settings', $top)['id'];
-        $store->open('Settings', 'Settings', null, '/os/app/settings', $middle);
-        $others = [];
-        for ($i = 0; $i < 21; $i++) {
-            $others[] = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
-        }
-        $store->open('Settings', 'Settings', null, '/os/app/settings', $top);
-        self::assertNotContains($middle, array_column($store->list(), 'id'));
-        $store->close($top);
-        self::assertSame($others, array_column($store->list(), 'id'));
-        array_map($store->close(...), $others);
+        $full = $store->list();
+        self::assertCount(24, $full);
+        $answer = $handler->handle($payload, new ResourceResponse());
+        self::assertSame([409, '{"error":"Too many windows are open."}'], [$answer->getStatusCode(), $answer->getContent()]);
+        self::assertSame($full, $store->list());
+        array_map($store->close(...), array_slice(array_column($full, 'id'), 1));
 
         // Review, os#72: the window was closed while its link was on the way, and the record's window outlived it.
         $store->close($parent);

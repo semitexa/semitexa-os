@@ -81,15 +81,15 @@ test('an owner opens Users, opens a user in its own window and renames them', as
         if (url.pathname === '/unclaimed') followed.push(url.searchParams.get('ref') ?? '');
     });
     // The answers are held here: each is given to the shell when the test says so.
-    const held: Record<string, (() => Promise<void>)[]> = {};
+    const held: Record<string, Promise<() => Promise<void>>[]> = {};
     await page.route('**/os/dialog/open', async (route) => {
-        const answer = await route.fetch();
-        (held[/ref=(\w+)/.exec(route.request().postData() ?? '')![1]] ??= []).push(() => route.fulfill({ response: answer }));
+        // In the order of the clicks, whichever answer the server gives first.
+        (held[/ref=(\w+)/.exec(route.request().postData() ?? '')![1]] ??= []).push(route.fetch().then((answer) => () => route.fulfill({ response: answer })));
     });
     const give = async (ref: string) => {
         await expect.poll(() => held[ref]?.length ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
         const before = await page.evaluate(() => (window as unknown as { handled: number }).handled);
-        await held[ref].shift()!();
+        await (await held[ref].shift()!)();
         await expect.poll(() => page.evaluate(() => (window as unknown as { handled: number }).handled), { timeout: 10_000 }).toBe(before + 1);
     };
     const click = (...hrefs: string[]) => source!.evaluate((links: string[]) => {
@@ -158,4 +158,17 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await give('last');
     await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?ref=last');
     expect(followed).toEqual(['two', 'four', 'last']);
+
+    // Nor does the window of a record come back once the one that asked for it is closed.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await click('/os/app/users?ref=orphan');
+    await expect.poll(() => held['orphan']?.length ?? 0, { timeout: 10_000 }).toBe(1);
+    await held['orphan'][0]; // the server has opened it
+    const listed = page.waitForResponse('**/os/dialogs');
+    await listWin.locator('[data-act="dlg-close"]').evaluate((button: HTMLElement) => button.click());
+    await listed;
+    await expect(page.locator('#wm-layer .os-win')).toHaveCount(0, { timeout: 10_000 });
+    await page.route('**/os/dialogs', (route) => route.abort());
+    await give('orphan');
+    await expect(page.locator('#wm-layer .os-win')).toHaveCount(0);
 });

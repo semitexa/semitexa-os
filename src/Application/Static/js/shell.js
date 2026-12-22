@@ -2098,8 +2098,9 @@
                 tell('os:open-dialog-taken', false);
                 post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
                     const opened = !!(r && r.dialog);
-                    // On screen first, from the answer itself: the list may be slow or fail.
-                    if (opened) {
+                    // On screen first, from the answer itself: the list may be slow or fail. Not once
+                    // the window that asked is closed: the server closed this one with it.
+                    if (opened && S.dialogs.some((d) => d.id === parentId)) {
                         if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
                         S.mode = 'focus'; render();
                     }
