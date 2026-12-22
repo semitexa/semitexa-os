@@ -58,14 +58,14 @@
                 "semitexa/crud": "2026.12.22.1750",
                 "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.10.08.0620",
-                "semitexa/platform-user": "2026.12.22.1750",
+                "semitexa/platform-user": "next",
                 "semitexa/platform-settings": "2026.12.22.1750",
                 "semitexa/core": "2026.12.22.1750",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
                 "semitexa/assistant": "2026.12.22.1750",
-                "semitexa/api": "2026.12.17.1551"
+                "semitexa/api": "next"
             }
         }
     },

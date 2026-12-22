@@ -11,11 +11,14 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\PlatformUi\Application\Service\Field\UiFieldSet;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormFieldsInterface;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
@@ -43,6 +46,12 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
     /** A form posts to platform-ui's own route, which is part of no app: the site's answer about Users is asked here. */
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
+
+    #[InjectAsReadonly]
+    protected SignInRegistry $signIns;
+
+    #[InjectAsReadonly]
+    protected ActingAsUser $acts;
 
     public function name(): string
     {
@@ -108,7 +117,14 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             return UiFormSubmitActionResult::accepted('Nothing to change.');
         }
         try {
+            // Before letting the account back in: no request need have come while it was off to end them.
+            if ($status !== $user->getStatus() && $status->canAuthenticate()) {
+                $this->endAllOf($user);
+            }
             $this->users->update($changed);
+            if ($status !== $user->getStatus() && !$status->canAuthenticate()) {
+                $this->endAllOf($user);
+            }
         } catch (StaleAggregateException) {
             return UiFormSubmitActionResult::rejected('Someone changed this user meanwhile: reopen the card and try again.');
         }
@@ -119,5 +135,13 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
         return $role === $user->getRole() && $status === $user->getStatus()
             ? $saved
             : $saved->redirectingTo('/os/app/users?ref=' . rawurlencode($user->getId()));
+    }
+
+    /** Every session of the account and every owner acting as it, for good. */
+    private function endAllOf(PlatformUser $user): void
+    {
+        $now = new \DateTimeImmutable();
+        $this->signIns->endAll($user->getId(), SignInRegistry::ENDED_DISABLED, $now);
+        $this->acts->endAllAs($user->getId(), ActingAsUser::ENDED_DISABLED, $now);
     }
 }

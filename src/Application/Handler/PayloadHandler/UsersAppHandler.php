@@ -8,10 +8,12 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Resource\Response\UsersAppResource;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
@@ -27,6 +29,10 @@ final class UsersAppHandler implements TypedHandlerInterface
 {
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
+
+    /** Unset where the handler is built by hand (tests): the card offers no signing in as the user then. */
+    #[InjectAsReadonly]
+    protected ActingAsUser $acts;
 
     public function handle(UsersAppPayload $payload, UsersAppResource $resource): UsersAppResource
     {
@@ -61,7 +67,40 @@ final class UsersAppHandler implements TypedHandlerInterface
             UserAdministration::mayManage($visitor),
             $visitor === null ? [] : self::sections($user, $visitor),
             $visitor === null ? [] : self::actions($user, $visitor),
-        );
+        )->withActs($visitor?->isOwner() === true && !$user->isOwner() ? $this->acts($visitor->user, $user) : null);
+    }
+
+    /**
+     * For an owner: whether they may sign in as this user, and the times one did.
+     *
+     * @return array{refusal: ?string, past: list<array{who: string, reason: string, from: string, until: string, live: bool, done: list<array{at: string, action: string}>}>, failed: bool}|null
+     */
+    private function acts(PlatformUser $owner, PlatformUser $user): ?array
+    {
+        if (!isset($this->acts)) {
+            return null;
+        }
+        $utc = new \DateTimeZone('UTC');
+        $now = new \DateTimeImmutable();
+        $past = [];
+        try {
+            foreach ($this->acts->acts($user->getId(), 20) as $act) {
+                $past[] = [
+                    'who' => $act->actorId === $owner->getId() ? 'You' : ($this->users->findById($act->actorId)?->getEmail() ?? 'A deleted account'),
+                    'reason' => $act->reason,
+                    'from' => $act->startedAt->setTimezone($utc)->format('Y-m-d H:i'),
+                    'until' => ($act->endedAt ?? $act->endsAt)->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
+                    'live' => !$act->isOver($now),
+                    'done' => array_map(static fn (array $d): array => ['at' => $d['at']->setTimezone($utc)->format('H:i:s'), 'action' => $d['action']], $this->acts->done($act->id, 200)),
+                ];
+            }
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('A user card could not read who signed in as the user', ['error' => $e->getMessage()]);
+
+            return ['refusal' => null, 'past' => [], 'failed' => true];
+        }
+
+        return ['refusal' => ActingAsUser::refusal($owner, $user), 'past' => $past, 'failed' => false];
     }
 
     /**

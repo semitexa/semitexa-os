@@ -22,7 +22,12 @@ use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
 use Semitexa\Os\Application\Ui\Form\UserSaveAction;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Orm\Domain\Model\ConnectionConfig;
+use Semitexa\Orm\OrmManager;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\SignInState;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
@@ -46,8 +51,14 @@ final class UsersAppTest extends TestCase
     /** @var list<PlatformUser> */
     private array $updated = [];
 
+    private OrmManager $orm;
+
     protected function setUp(): void
     {
+        $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL,
+            started_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, target_id VARCHAR(36) NOT NULL, ends_at DATETIME NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
         UsersExtensions::reset();
@@ -63,6 +74,7 @@ final class UsersAppTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->orm->shutdown();
         (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
@@ -209,6 +221,39 @@ final class UsersAppTest extends TestCase
         self::assertSame(UserStatus::Active, $this->users['m']->getStatus());
     }
 
+    /** tk-users-app-disable-ends-sessions: a session unused while the account was off was live again after it was let back in. */
+    #[Test]
+    public function changing_the_status_ends_every_session_and_every_owner_acting_as_the_user(): void
+    {
+        $registry = new SignInRegistry();
+        (new \ReflectionProperty($registry, 'orm'))->setValue($registry, $this->orm);
+        $now = new \DateTimeImmutable();
+        $open = function (string $act) use ($registry, $now): string {
+            $this->orm->getAdapter()->execute('INSERT INTO platform_user_act (id, target_id, ends_at) VALUES (:id, :user, :ends)', ['id' => $act, 'user' => 'm', 'ends' => '2999-01-01 00:00:00']);
+
+            return $registry->open($this->users['m'], 'Firefox on Linux', 3600, $now);
+        };
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'M', 'role' => 'member', 'status' => 'disabled'];
+
+        $before = $open('act1');
+        self::assertTrue($save->handle(self::context(['displayName' => 'Mo', 'status' => 'active'] + $values, 'm'))->accepted);
+        self::assertSame(SignInState::Live, $registry->check($before, $this->users['m'], 3600, $now), 'a new name ends nothing');
+
+        self::assertTrue($save->handle(self::context($values, 'm'))->accepted);
+        self::assertSame(SignInState::None, $registry->check($before, $this->users['m'], 3600, $now));
+
+        // Disabled some other way, which ended nothing: letting the account in again does.
+        $between = $open('act2');
+        self::assertTrue($save->handle(self::context(['status' => 'active'] + $values, 'm', ['shownStatus' => 'disabled']))->accepted);
+        self::assertSame(SignInState::None, $registry->check($between, $this->users['m'], 3600, $now));
+        self::assertSame(
+            [['act1', 'disabled'], ['act2', 'disabled']],
+            array_map(static fn (array $r): array => [$r['id'], $r['ended_reason']], $this->orm->getAdapter()->execute('SELECT id, ended_reason FROM platform_user_act ORDER BY id')->fetchAll()),
+        );
+    }
+
     /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
     #[Test]
     public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
@@ -257,6 +302,12 @@ final class UsersAppTest extends TestCase
     {
         (new \ReflectionProperty($action, 'users'))->setValue($action, $this->repository());
         (new \ReflectionProperty($action, 'access'))->setValue($action, new OsConsoleAccess());
+        if ($action instanceof UserSaveAction) {
+            foreach (['signIns' => new SignInRegistry(), 'acts' => new ActingAsUser()] as $property => $service) {
+                (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
+                (new \ReflectionProperty($action, $property))->setValue($action, $service);
+            }
+        }
 
         return $action;
     }

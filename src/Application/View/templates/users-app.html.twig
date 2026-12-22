@@ -74,6 +74,40 @@
             </section>
         {% endif %}
 
+        {% if acts|default(null) %}
+            <section sx-layout="stack" sx-gap="2" data-users-act style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
+                <h2 ui-text="label" style="margin:0;">Sign in as this user</h2>
+                {% if acts.failed %}
+                    <p ui-text="muted" style="margin:0;">Unavailable right now.</p>
+                {% elseif acts.refusal %}
+                    <p ui-text="muted" style="margin:0;">{{ acts.refusal }}</p>
+                {% else %}
+                    <p ui-text="muted" style="margin:0;">Opens their site in a new tab with their rights. They see in their security activity that an owner signed in, and everything you change is recorded here.</p>
+                    <form method="post" action="/os/app/users/act" target="_blank" sx-layout="stack" sx-gap="2">
+                        {{ csrf_field() }}
+                        <input type="hidden" name="user_id" value="{{ card.id }}">
+                        {{ component('platform.field', {name: 'reason', label: 'Reason', required: true, placeholder: 'What you are going to do', inputProps: {maxlength: 500, autocomplete: 'off'}}) }}
+                        {{ component('platform.field', {name: 'minutes', label: 'For', control: 'segmented', value: '60', options: [
+                            {value: '15', label: '15 minutes'}, {value: '60', label: '1 hour'}, {value: '240', label: '4 hours'}, {value: '480', label: '8 hours'},
+                        ]}) }}
+                        <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">Sign in as this user</button></div>
+                    </form>
+                {% endif %}
+                {% for act in acts.past %}
+                    <details data-users-act-past>
+                        <summary style="cursor:pointer;overflow-wrap:anywhere;">{{ act.who }}, {{ act.from }} to {{ act.until }}{% if act.live %} (now){% endif %}: {{ act.reason }}</summary>
+                        {% if act.done %}
+                            <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
+                                {% for step in act.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
+                            </ul>
+                        {% else %}
+                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">Nothing was changed.</p>
+                        {% endif %}
+                    </details>
+                {% endfor %}
+            </section>
+        {% endif %}
+
         {% if actions %}
             <section sx-layout="stack" sx-gap="2" data-users-module-actions>
                 {% if not canEdit %}<h2 ui-text="label" style="margin:0;">Actions</h2>{% endif %}

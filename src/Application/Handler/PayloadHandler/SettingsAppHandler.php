@@ -28,6 +28,7 @@ use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
 use Semitexa\Platform\User\Domain\Model\SecurityEvent;
 use Semitexa\Platform\User\Domain\Model\SignIn;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
@@ -92,7 +93,9 @@ final class SettingsAppHandler implements TypedHandlerInterface
         // The route had no form: a user whose password an operator issued was
         // sent here after signing in, and nothing else in the console opens
         // for them until they replace it.
-        $user = isset($this->admins) ? $this->admins->currentHere(isset($this->session) ? $this->session : null) : null;
+        $principal = isset($this->admins) ? $this->admins->principalHere(isset($this->session) ? $this->session : null) : null;
+        $user = $principal?->user;
+        $act = $principal?->act;
 
         // The names are the install's, not the person's: a member (not staff)
         // is shown the password form only, neither the names nor their Save.
@@ -103,12 +106,17 @@ final class SettingsAppHandler implements TypedHandlerInterface
             $staff ? ['assistant' => $prefs['assistant_name'], 'user' => $prefs['user_name']] : new \stdClass(),
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG,
         );
-        $mustChange = $user !== null && $user->isPasswordIssuedByOperator();
-        $passwordSection = $user === null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
+        $mustChange = $user !== null && $act === null && $user->isPasswordIssuedByOperator();
+        $passwordSection = $user === null || $act !== null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', self::PASSWORD_SECTION);
         $registrationSection = $this->registrationSection($user?->getRole(), $enc);
         // Not while an issued password must be replaced: the gate opens Settings to such a
         // session for the password form only, not for the account's records (review, os#60).
-        $securitySection = $user === null || $user->isPasswordIssuedByOperator() ? '' : $this->securitySection($user, $enc);
+        $securitySection = match (true) {
+            $user === null || $mustChange => '',
+            // An owner acting as the user: the password, the sessions and the journal are the user's own.
+            $act !== null => $this->tokensSection($user, $enc, $act),
+            default => $this->securitySection($user, $enc),
+        };
         $notice = $mustChange
             ? '<div class="notice">Your password was set by your operator. Choose your own to use the console.</div>'
             : '';
@@ -346,13 +354,13 @@ HTML;
      *
      * @param \Closure(string): string $enc
      */
-    private function tokensSection(PlatformUser $user, \Closure $enc): string
+    private function tokensSection(PlatformUser $user, \Closure $enc, ?UserAct $act = null): string
     {
         if (!isset($this->tokens)) {
             return '';
         }
         try {
-            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $enc), $this->tokens->of($user));
+            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $enc), $this->tokens->of($user, $act));
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('Settings could not list the account\'s access tokens', ['error' => $e->getMessage()]);
 
@@ -366,7 +374,9 @@ HTML;
         }
 
         return '<h3>Access tokens</h3>'
-            . '<div class="note tight">Let your own AI agent act as you: it gets your tools and your data, nothing more. Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
+            . '<div class="note tight">' . ($act === null
+                ? 'Let your own AI agent act as you: it gets your tools and your data, nothing more.'
+                : 'A token for your agent to work as this user. It stops with this sign-in, and what it does is recorded.') . ' Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
             . $list
             . '<form id="token-form"><div class="field"><label for="token-name">New token</label>'
             . '<input id="token-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="The agent it is for, e.g. Claude Desktop" required></div>'

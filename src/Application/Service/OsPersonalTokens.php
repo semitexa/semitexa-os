@@ -12,6 +12,7 @@ use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
 
 /**
  * An account's personal access tokens, as its Settings shows and changes them
@@ -55,27 +56,35 @@ class OsPersonalTokens
             && ($user === null || $user->getTenantId() !== '');
     }
 
-    /** @return list<MachineCredential> the account's tokens, newest first, revoked ones included */
-    public function of(PlatformUser $user): array
+    /**
+     * The account's own; an owner acting as the user sees and holds only the act's.
+     *
+     * @return list<MachineCredential> newest first, revoked ones included
+     */
+    public function of(PlatformUser $user, ?UserAct $act = null): array
     {
-        return $this->store()?->findOwnedBy($user->getId()) ?? [];
+        return array_values(array_filter(
+            $this->store()?->findOwnedBy($user->getId()) ?? [],
+            static fn (MachineCredential $c): bool => $c->getActId() === $act?->id,
+        ));
     }
 
     /**
      * @throws \RuntimeException with the words the person reads, when it cannot be issued
      */
-    public function issue(PlatformUser $user, string $name): IssuedMachineCredential
+    public function issue(PlatformUser $user, string $name, ?UserAct $act = null): IssuedMachineCredential
     {
-        $owners = $this->store();
-        if ($owners === null || !$this->offered($user)) {
+        if (!$this->offered($user)) {
             throw new \RuntimeException('Access tokens are not available on this site.');
         }
-        $live = count(array_filter($owners->findOwnedBy($user->getId()), static fn (MachineCredential $c): bool => $c->isActive()));
+        $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => $c->isActive()));
         if ($live >= self::LIVE_MAX) {
             throw new \RuntimeException('You have ' . self::LIVE_MAX . ' live tokens. Revoke one you no longer use first.');
         }
         try {
-            return $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name);
+            return $act === null
+                ? $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name)
+                : $this->issuer->issueForAct($act->id, $user->getId(), $user->getTenantId(), $name, $act->endsAt);
         } catch (\InvalidArgumentException $e) {
             throw new \RuntimeException($e->getMessage(), 0, $e);
         }
@@ -90,8 +99,12 @@ class OsPersonalTokens
      * Whether a token of this account was revoked (again); false for any other id. Not gated on
      * MCP being installed: a token issued before it was removed must still be revocable.
      */
-    public function revoke(PlatformUser $user, string $id): bool
+    public function revoke(PlatformUser $user, string $id, ?UserAct $act = null): bool
     {
+        if ($act !== null && !in_array($id, array_map(static fn (MachineCredential $c): string => $c->getId(), $this->of($user, $act)), true)) {
+            return false;
+        }
+
         return $this->store() !== null && isset($this->issuer) && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
     }
 }

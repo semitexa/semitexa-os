@@ -34,4 +34,10 @@ final class UsersAppResource extends HtmlResponse implements ResourceInterface
         return $this->with('card', $card)->with('values', $values)->with('canEdit', $canEdit)->with('signedIn', true)
             ->with('sections', $sections)->with('actions', $actions);
     }
+
+    /** @param array<string, mixed>|null $acts signing in as this user and the times it happened, for an owner; null for anyone else */
+    public function withActs(?array $acts): static
+    {
+        return $this->with('acts', $acts);
+    }
 }

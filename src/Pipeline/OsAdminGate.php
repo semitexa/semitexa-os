@@ -82,8 +82,9 @@ final class OsAdminGate implements PipelineListenerInterface
         // not. Until they replace it, the console opens only the two surfaces
         // that let them: the settings form and the route it posts to. Checked
         // here rather than only at the login redirect, because a redirect is a
-        // suggestion — the address bar is not.
-        if ($principal->user->isPasswordIssuedByOperator()
+        // suggestion — the address bar is not. An owner acting as the user is
+        // not the one to replace it, and is let through.
+        if ($principal->act === null && $principal->user->isPasswordIssuedByOperator()
             && !$context->requestDto instanceof PasswordChangePayload
             && !$context->requestDto instanceof SettingsAppPayload
         ) {

@@ -29,15 +29,16 @@ final class TokenRevokeHandler implements TypedHandlerInterface
 
     public function handle(TokenRevokePayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $user = $this->admins->current(isset($this->session) ? $this->session : null);
+        $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
+        $user = $principal?->user;
         if ($user === null) {
             return OsJsonAnswer::of($resource, 401, ['error' => 'Sign in to the console first.']);
         }
-        if ($user->isPasswordIssuedByOperator()) {
+        if (!$principal->isActedAs() && $user->isPasswordIssuedByOperator()) {
             return OsJsonAnswer::of($resource, 403, ['error' => 'Choose your own password first.']);
         }
 
-        return $this->tokens->revoke($user, $payload->getId())
+        return $this->tokens->revoke($user, $payload->getId(), $principal->act)
             ? OsJsonAnswer::of($resource, 200, ['ok' => true])
             : OsJsonAnswer::of($resource, 404, ['error' => 'No such token of yours.']);
     }

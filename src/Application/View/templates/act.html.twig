@@ -1,0 +1,9 @@
+{# The way in or out of acting as a user, when there is nowhere to redirect (OsActResource). #}
+{% extends '@project-layouts-Os/layouts/window.html.twig' %}
+
+{% block title %}{{ heading }}{% endblock %}
+
+{% block main %}
+    <h1 ui-text="title" style="font-size:1.5rem;margin:0;">{{ heading }}</h1>
+    <p data-act-message style="margin:0;">{{ text }}</p>
+{% endblock %}
