@@ -52,7 +52,8 @@ final class OpenDialogHandler implements TypedHandlerInterface
             ? SkillManifest::emptyFor(['ui'])
             : $this->skills->manifestFor($scope, ['ui']);
         $ref = $payload->getRef();
-        if (trim($skill) === '' && $payload->getHref() !== '') {
+        $link = trim($skill) === '' && $payload->getHref() !== '';
+        if ($link) {
             [$skill, $ref] = self::fromHref($manifest->skills(), $payload->getHref());
         }
         $entry = $manifest->findSkill($skill);
@@ -91,14 +92,15 @@ final class OpenDialogHandler implements TypedHandlerInterface
         $title = $entry->name;
         // A ref names a page of the site's graph, and the window takes its
         // title: a member guessing refs read the titles of the staff's pages,
-        // drafts too. Their windows open without one.
-        $ref = $staff ? trim($ref) : '';
+        // drafts too. Their windows open without one. A link they followed keeps its
+        // ref, since the app itself decides whether they may read it; not the title.
+        $ref = $staff || $link ? trim($ref) : '';
         if ($ref !== '') {
             $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'ref=' . rawurlencode($ref);
 
             // The window is named after the place, not after the app: a person
             // opening five pages needs to tell those windows apart.
-            $mapped = $this->graph->nodeByRef($ref);
+            $mapped = $staff ? $this->graph->nodeByRef($ref) : null;
             if ($mapped !== null && $mapped->getTitle() !== '') {
                 $title = $mapped->getTitle();
             }

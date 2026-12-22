@@ -66,12 +66,19 @@ final class OpenDialogStore
 
         $dialogs[] = $dialog;
         // The oldest goes when there are too many, but not the window this one was opened from.
+        // What it had opened passes to its own parent, so closing that one still closes all of it.
         foreach ($dialogs as $i => $d) {
             if (count($dialogs) <= self::MAX_DIALOGS) {
                 break;
             }
             if ($parentId === null || ($d['id'] ?? null) !== $parentId) {
+                $heir = $dialogs[$i]['parentId'] ?? null;
                 unset($dialogs[$i]);
+                foreach ($dialogs as $j => $other) {
+                    if (isset($d['id'], $other['parentId']) && $other['parentId'] === $d['id']) {
+                        $dialogs[$j]['parentId'] = $heir;
+                    }
+                }
             }
         }
         $dialogs = array_values($dialogs);

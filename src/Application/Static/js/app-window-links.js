@@ -24,8 +24,9 @@
         if (waiting && waiting.href === href) return; // a second click on it
         forget();
         // A parent that is not the shell says nothing: the link is followed here after a moment.
-        waiting = { href: href, timer: window.setTimeout(follow, 800) };
-        window.parent.postMessage({ type: 'os:open-dialog', href: href }, window.location.origin);
+        // The id tells its answers from those to an earlier click on the same link.
+        waiting = { id: String(Math.random()), href: href, timer: window.setTimeout(follow, 800) };
+        window.parent.postMessage({ type: 'os:open-dialog', id: waiting.id, href: href }, window.location.origin);
     });
     // The last link the shell was asked to open; only that one may still be followed here.
     var waiting = null;
@@ -42,7 +43,7 @@
     window.addEventListener('beforeunload', forget);
     window.addEventListener('message', function (e) {
         var m = e.data;
-        if (e.origin !== window.location.origin || e.source !== window.parent || !m || !waiting || m.href !== waiting.href) return;
+        if (e.origin !== window.location.origin || e.source !== window.parent || !m || !waiting || m.id !== waiting.id) return;
         if (m.type === 'os:open-dialog-taken') {
             window.clearTimeout(waiting.timer);
             waiting.timer = window.setTimeout(follow, 15000); // the shell's own request is stuck

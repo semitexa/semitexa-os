@@ -2094,12 +2094,17 @@
                 let to;
                 try { to = new URL(m.href, window.location.href); } catch (err) { return; }
                 if (to.origin !== window.location.origin) return;
-                const tell = (type, opened) => { try { e.source.postMessage({ type: type, href: m.href, opened: opened }, window.location.origin); } catch (err) {} };
+                const tell = (type, opened) => { try { e.source.postMessage({ type: type, id: m.id, opened: opened }, window.location.origin); } catch (err) {} };
                 tell('os:open-dialog-taken', false);
                 post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
                     const opened = !!(r && r.dialog);
+                    // On screen first, from the answer itself: the list may be slow or fail.
+                    if (opened) {
+                        if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
+                        S.mode = 'focus'; render();
+                    }
                     tell('os:open-dialog-done', opened);
-                    if (opened) { await fetchDialogs(); S.mode = 'focus'; render(); }
+                    if (opened) { await fetchDialogs(); render(); }
                 });
             }
         });

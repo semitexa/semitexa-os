@@ -78,6 +78,12 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
         $role = UserRole::tryFrom(is_string($values['role'] ?? null) ? $values['role'] : '') ?? $user->getRole();
         $status = UserStatus::tryFrom(is_string($values['status'] ?? null) ? $values['status'] : '') ?? $user->getStatus();
 
+        // The card may be old: what it shows of a role or status someone changed since is not a request to change it back.
+        if (($role !== $user->getRole() && ($context->props['shownRole'] ?? null) !== $user->getRole()->value)
+            || ($status !== $user->getStatus() && ($context->props['shownStatus'] ?? null) !== $user->getStatus()->value)) {
+            return UiFormSubmitActionResult::rejected('Not saved: the role or status was changed since this card was opened. Reopen the card and try again.');
+        }
+
         $refusal = UserAdministration::refusal(
             $visitor,
             ['id' => $user->getId(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value, 'tenantId' => $user->getTenantId()],
@@ -107,6 +113,11 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             return UiFormSubmitActionResult::rejected('Someone changed this user meanwhile: reopen the card and try again.');
         }
 
-        return UiFormSubmitActionResult::accepted('Saved.');
+        $saved = UiFormSubmitActionResult::accepted('Saved.');
+
+        // The card names the role and status it shows, so a page showing the old ones is loaded again.
+        return $role === $user->getRole() && $status === $user->getStatus()
+            ? $saved
+            : $saved->redirectingTo('/os/app/users?ref=' . rawurlencode($user->getId()));
     }
 }

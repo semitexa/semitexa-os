@@ -81,15 +81,15 @@ test('an owner opens Users, opens a user in its own window and renames them', as
         if (url.pathname === '/unclaimed') followed.push(url.searchParams.get('ref') ?? '');
     });
     // The answers are held here: each is given to the shell when the test says so.
-    const held: Record<string, () => Promise<void>> = {};
+    const held: Record<string, (() => Promise<void>)[]> = {};
     await page.route('**/os/dialog/open', async (route) => {
         const answer = await route.fetch();
-        held[/ref=(\w+)/.exec(route.request().postData() ?? '')![1]] = () => route.fulfill({ response: answer });
+        (held[/ref=(\w+)/.exec(route.request().postData() ?? '')![1]] ??= []).push(() => route.fulfill({ response: answer }));
     });
     const give = async (ref: string) => {
-        await expect.poll(() => ref in held, { timeout: 10_000 }).toBe(true);
+        await expect.poll(() => held[ref]?.length ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
         const before = await page.evaluate(() => (window as unknown as { handled: number }).handled);
-        await held[ref]();
+        await held[ref].shift()!();
         await expect.poll(() => page.evaluate(() => (window as unknown as { handled: number }).handled), { timeout: 10_000 }).toBe(before + 1);
     };
     const click = (...hrefs: string[]) => source!.evaluate((links: string[]) => {
@@ -136,5 +136,26 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await source!.waitForLoadState('load');
     await give('three');
     expect(new URL(source!.url()).search).toBe('?ref=four');
-    expect(followed).toEqual(['two', 'four']);
+
+    // An answer to the first of two clicks on one link says nothing of the second.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await click('/unclaimed?ref=again', '/unclaimed?ref=between', '/unclaimed?ref=again');
+    await expect.poll(() => held['again']?.length ?? 0, { timeout: 10_000 }).toBe(2);
+    await give('again');
+    await source!.goto('/os/app/settings', { waitUntil: 'load' });
+
+    // A record's window is on screen though the list of windows cannot be read.
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    const windows = await page.locator('#wm-layer .os-win').count();
+    await page.route('**/os/dialogs', (route) => route.abort());
+    await click('/os/app/users?ref=shown');
+    await give('shown');
+    await expect(page.locator('#wm-layer .os-win')).toHaveCount(windows + 1, { timeout: 5_000 });
+    await page.unroute('**/os/dialogs');
+
+    // One more link, followed as it should be: a wrong one begun before it is in the list ahead of it.
+    await click('/unclaimed?ref=last');
+    await give('last');
+    await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?ref=last');
+    expect(followed).toEqual(['two', 'four', 'last']);
 });

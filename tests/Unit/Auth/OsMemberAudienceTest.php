@@ -164,6 +164,14 @@ final class OsMemberAudienceTest extends TestCase
         self::assertIsArray($dialog);
         self::assertSame('Settings', $dialog['title'] ?? null);
         self::assertSame('/os/app/settings', $dialog['entry'] ?? null, 'the entry carries no ref');
+
+        // Review, os#72: a link they followed opened the app's first page and said it was the record.
+        $payload = new OpenDialogPayload();
+        $payload->setHref('/os/app/settings?ref=42');
+        $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($opened);
+        self::assertIsArray($opened['dialog'] ?? null);
+        self::assertSame(['Settings', '/os/app/settings?ref=42'], [$opened['dialog']['title'] ?? null, $opened['dialog']['entry'] ?? null]);
     }
 
     /**
@@ -211,6 +219,21 @@ final class OsMemberAudienceTest extends TestCase
         $open = $store->list();
         self::assertSame([24, $parent, $parent], [count($open), $open[0]['id'], $open[23]['parentId']]);
         array_map($store->close(...), array_slice(array_column($open, 'id'), 1, 22));
+
+        // Review, os#72: a window the limit took left what it had opened out of its parent's reach.
+        array_map($store->close(...), array_column($store->list(), 'id'));
+        $top = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $middle = $store->open('Settings', 'Settings', null, '/os/app/settings', $top)['id'];
+        $store->open('Settings', 'Settings', null, '/os/app/settings', $middle);
+        $others = [];
+        for ($i = 0; $i < 21; $i++) {
+            $others[] = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        }
+        $store->open('Settings', 'Settings', null, '/os/app/settings', $top);
+        self::assertNotContains($middle, array_column($store->list(), 'id'));
+        $store->close($top);
+        self::assertSame($others, array_column($store->list(), 'id'));
+        array_map($store->close(...), $others);
 
         // Review, os#72: the window was closed while its link was on the way, and the record's window outlived it.
         $store->close($parent);

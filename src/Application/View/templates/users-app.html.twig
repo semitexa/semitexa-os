@@ -55,6 +55,8 @@
                 submitText: 'Save',
                 ariaLabel: 'Edit ' ~ (card.name ?: card.email),
                 userId: card.id,
+                shownRole: card.role,
+                shownStatus: card.status,
             }, {content: _fields}) }}
 
             <section sx-layout="stack" sx-gap="2" data-users-actions>

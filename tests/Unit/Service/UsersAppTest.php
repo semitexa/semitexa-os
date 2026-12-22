@@ -192,6 +192,23 @@ final class UsersAppTest extends TestCase
         self::assertTrue($this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']))->accepted);
     }
 
+    /** Review, os#72: a card opened before an account was disabled turned it on again when only the name was saved. */
+    #[Test]
+    public function an_old_card_does_not_undo_a_role_or_status_changed_since(): void
+    {
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'Mia', 'role' => 'member', 'status' => 'disabled'];
+        self::assertSame('/os/app/users?ref=m', $save->handle(self::context($values, 'm'))->redirectTo, 'the card shows the new status');
+
+        $old = $save->handle(self::context(['displayName' => 'Mo', 'status' => 'active'] + $values, 'm'));
+        self::assertSame([false, 'Not saved: the role or status was changed since this card was opened. Reopen the card and try again.'], [$old->accepted, $old->message]);
+        self::assertSame(['Mia', UserStatus::Disabled], [$this->users['m']->getDisplayName(), $this->users['m']->getStatus()]);
+
+        self::assertTrue($save->handle(self::context(['status' => 'active'] + $values, 'm', ['shownStatus' => 'disabled']))->accepted, 'a card that showed it may');
+        self::assertSame(UserStatus::Active, $this->users['m']->getStatus());
+    }
+
     /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
     #[Test]
     public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
@@ -257,7 +274,7 @@ final class UsersAppTest extends TestCase
             values: $values,
             fields: [],
             submitResult: UiFormSubmitResult::nothingToValidate(),
-            props: ['userId' => $userId] + $props,
+            props: ['userId' => $userId] + $props + ['shownRole' => 'member', 'shownStatus' => 'active'],
         );
     }
 
