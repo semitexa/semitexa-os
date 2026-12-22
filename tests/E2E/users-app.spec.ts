@@ -62,13 +62,15 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     // How many answers the shell has read and acted on. The page itself cannot be asked: one the
     // person has left gets no word from the shell.
     await page.evaluate(() => {
-        const shell = window as unknown as { handled: number };
+        const shell = window as unknown as { handled: number; listed: number };
         shell.handled = 0;
+        shell.listed = 0;
         for (const read of ['json', 'text'] as const) {
             const original = Response.prototype[read];
             Response.prototype[read] = async function (this: Response) {
                 const body = await original.call(this);
                 if (this.url.endsWith('/os/dialog/open')) setTimeout(() => { shell.handled++; }, 0);
+                if (this.url.endsWith('/os/dialogs')) setTimeout(() => { shell.listed++; }, 0);
                 return body;
             };
         }
@@ -172,10 +174,10 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await click('/os/app/users?ref=kept');
     await give('kept');
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(count + 1, { timeout: 5_000 });
-    const late = page.waitForResponse('**/os/dialogs');
+    const listed = () => page.evaluate(() => (window as unknown as { listed: number }).listed);
+    const readBefore = await listed();
     release();
-    await (await late).finished();
-    await page.waitForTimeout(300);
+    await expect.poll(listed, { timeout: 10_000 }).toBe(readBefore + 1);
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(count + 1);
     await page.unroute('**/os/dialogs');
 
@@ -190,11 +192,9 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await click('/os/app/users?ref=orphan');
     await expect.poll(() => held['orphan']?.length ?? 0, { timeout: 10_000 }).toBe(1);
     await held['orphan'][0]; // the server has opened it
-    const listed = page.waitForResponse('**/os/dialogs');
+    await page.route('**/os/dialogs', (route) => route.abort()); // closed from the answer, not from the list
     await listWin.locator('[data-act="dlg-close"]').evaluate((button: HTMLElement) => button.click());
-    await listed;
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(0, { timeout: 10_000 });
-    await page.route('**/os/dialogs', (route) => route.abort());
     await give('orphan');
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(0);
 });

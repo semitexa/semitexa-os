@@ -1719,7 +1719,20 @@
             post('/os/preferences', { chill_activity: activity, chill_skill: skill || '' });
         }
         async function dialogState(id, state) { await post('/os/dialog/state', { id, state }); await fetchDialogs(); render(); }
-        async function dialogClose(id) { delete S.pos[id]; delete winZ[id]; await post('/os/dialog/close', { id }); await fetchDialogs(); render(); }
+        async function dialogClose(id) {
+            delete S.pos[id]; delete winZ[id];
+            const r = await post('/os/dialog/close', { id });
+            if (r && r.ok === true) {
+                // Off screen from the answer itself, with all it opened, as the server closed them: the
+                // list may be slow or fail, and a window it opened may still be on its way.
+                const closed = [id];
+                for (let i = 0; i < closed.length; i++) S.dialogs.forEach((d) => { if (d.parentId === closed[i] && !closed.includes(d.id)) closed.push(d.id); });
+                S.dialogs = S.dialogs.filter((d) => !closed.includes(d.id));
+                dialogsKnown = ++dialogsAsked;
+                render();
+            }
+            await fetchDialogs(); render();
+        }
 
         function focusDialog(id) {
             S.focusedId = id;
