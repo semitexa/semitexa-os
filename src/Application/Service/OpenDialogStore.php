@@ -191,15 +191,14 @@ final class OpenDialogStore
      */
     private function change(\Closure $change): void
     {
-        for ($try = 1; ; $try++) {
+        for ($try = 1; $try <= self::TRIES; $try++) {
             $stored = $this->stored();
             $dialogs = $change(self::decoded($stored));
             if ($dialogs === null) {
                 return;
             }
             $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            // The last try writes over whoever keeps winning: a click is not to be lost altogether.
-            if (!isset($this->claims) || $try === self::TRIES) {
+            if (!isset($this->claims)) {
                 OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $value);
 
                 return;
@@ -208,6 +207,9 @@ final class OpenDialogStore
                 return;
             }
         }
+
+        // Never written over the others, and never said to be done.
+        throw new \RuntimeException('The open windows kept changing; nothing was written.');
     }
 
     /** @return list<Dialog> */

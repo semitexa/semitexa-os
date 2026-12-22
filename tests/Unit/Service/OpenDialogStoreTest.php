@@ -99,6 +99,29 @@ final class OpenDialogStoreTest extends TestCase
         self::assertSame([], $store->list());
     }
 
+    /** The tenth try wrote over whoever had won, and both said they were done. */
+    #[Test]
+    #[DataProvider('people')]
+    public function a_change_that_keeps_losing_writes_nothing_and_says_so(?string $account): void
+    {
+        $store = $this->store($account);
+        $store->open('Notes', 'Notes', null, '/os/app/notes');
+        $opened = 0;
+        $again = function () use (&$again, &$opened): void {
+            $key = array_key_first($this->values);
+            $this->values[$key] = json_encode(['dialogs' => [], 'by' => ++$opened]);
+            $this->meanwhile = $again;
+        };
+        $this->meanwhile = $again;
+        try {
+            $store->open('Files', 'Files', null, '/os/app/files');
+            self::fail('it said it was done');
+        } catch (\RuntimeException $e) {
+            self::assertSame('The open windows kept changing; nothing was written.', $e->getMessage());
+        }
+        self::assertSame([10, ['{"dialogs":[],"by":10}']], [$opened, array_values($this->values)]);
+    }
+
     private function store(?string $account): OpenDialogStore
     {
         if ($account !== null) {
