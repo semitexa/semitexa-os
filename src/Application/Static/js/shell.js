@@ -1400,10 +1400,16 @@
             try { await post('/os/dialog/close', { id: d.id }); } catch (e) {}
         }
 
+        // Which answer about the windows is the newest: an older list that arrives late would take
+        // away a window opened since, with what was typed in it.
+        let dialogsAsked = 0, dialogsKnown = 0;
         async function fetchDialogs() {
+            const asked = ++dialogsAsked;
             try {
                 const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
                 const j = await r.json();
+                if (asked < dialogsKnown) return;
+                dialogsKnown = asked;
                 S.dialogs = j.dialogs || [];
                 // Whether any window was open, kept before OS mode diverts them out of S.dialogs
                 // (an emptied in-page set there does not mean nothing is open) and never lowered:
@@ -1713,7 +1719,20 @@
             post('/os/preferences', { chill_activity: activity, chill_skill: skill || '' });
         }
         async function dialogState(id, state) { await post('/os/dialog/state', { id, state }); await fetchDialogs(); render(); }
-        async function dialogClose(id) { delete S.pos[id]; delete winZ[id]; await post('/os/dialog/close', { id }); await fetchDialogs(); render(); }
+        async function dialogClose(id) {
+            delete S.pos[id]; delete winZ[id];
+            const r = await post('/os/dialog/close', { id });
+            if (r && r.ok === true) {
+                // Off screen from the answer itself, with all it opened, as the server closed them: the
+                // list may be slow or fail, and a window it opened may still be on its way.
+                const closed = [id];
+                for (let i = 0; i < closed.length; i++) S.dialogs.forEach((d) => { if (d.parentId === closed[i] && !closed.includes(d.id)) closed.push(d.id); });
+                S.dialogs = S.dialogs.filter((d) => !closed.includes(d.id));
+                dialogsKnown = ++dialogsAsked;
+                render();
+            }
+            await fetchDialogs(); render();
+        }
 
         function focusDialog(id) {
             S.focusedId = id;
@@ -1746,10 +1765,46 @@
                 + '<div class="os-win__body"><iframe src="' + esc(d.entry || 'about:blank') + '" title="' + esc(d.title) + '"></iframe></div>'
                 + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(dir => '<div class="os-win__rs" data-dir="' + dir + '"></div>').join('');
             node.addEventListener('mousedown', () => focusDialog(d.id));
+            watchClosedApp(node.querySelector('iframe'));
+            // A window opened at a record (?ref=) is named after the record: its
+            // page's own <title>, so five open user cards are told apart.
+            if (typeof d.entry === 'string' && /[?&]ref=/.test(d.entry)) {
+                const frame = node.querySelector('iframe');
+                frame.addEventListener('load', () => {
+                    let title = '';
+                    try { title = (frame.contentDocument && frame.contentDocument.title || '').trim(); } catch (err) {}
+                    if (title === '') return;
+                    const span = node.querySelector('.os-win__title');
+                    const text = span ? [...span.childNodes].reverse().find((n) => n.nodeType === Node.TEXT_NODE) : null;
+                    if (text) text.textContent = ' ' + title;
+                    frame.title = title;
+                });
+            }
             bindWindowDrag(node, d.id);
             bindWindowResize(node, d.id);
             winZ[d.id] = ++zTop;
             return node;
+        }
+
+        // An app the site turned off, or took from this person, answers its open window 403 with
+        // X-Os-App-Closed. The shell then asks which windows are left: the server leaves that one
+        // out of the list, so the window only prompts the question and decides nothing.
+        function watchClosedApp(frame) {
+            const recheck = () => fetchDialogs().then(render);
+            frame.addEventListener('load', () => {
+                try {
+                    const win = frame.contentWindow;
+                    const nav = win.performance.getEntriesByType('navigation')[0];
+                    if (nav && nav.responseStatus === 403) { recheck(); return; }
+                    const ask = win.fetch;
+                    win.fetch = function () {
+                        return ask.apply(win, arguments).then((res) => {
+                            if (res.status === 403 && res.headers.has('X-Os-App-Closed')) recheck();
+                            return res;
+                        });
+                    };
+                } catch (err) { /* another origin (a web app): its answers are its own */ }
+            });
         }
 
         // A window keeps its bar on screen (idea-os-window-placement-and-off-screen). The pointer
@@ -2042,6 +2097,36 @@
                 if (m.assistantName) boot.assistantName = m.assistantName;
                 if (m.userName) boot.userName = m.userName;
                 render();
+            }
+            // A window asks to open a record of an app (a link with ?ref=, see
+            // app-window-links.js) as its own child window. Only a window of
+            // this shell, from this origin, may ask; one the server cannot map
+            // to an app is followed by the page that asked, which knows whether the
+            // person has gone elsewhere since.
+            if (m && m.type === 'os:open-dialog' && e.origin === window.location.origin && typeof m.href === 'string') {
+                let parentId = null, ours = false;
+                wmLayer.querySelectorAll('.os-win').forEach((w) => {
+                    const f = w.querySelector('iframe');
+                    if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; ours = true; }
+                });
+                if (!ours) return;
+                let to;
+                try { to = new URL(m.href, window.location.href); } catch (err) { return; }
+                if (to.origin !== window.location.origin) return;
+                const tell = (type, opened) => { try { e.source.postMessage({ type: type, id: m.id, opened: opened }, window.location.origin); } catch (err) {} };
+                tell('os:open-dialog-taken', false);
+                post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
+                    const opened = !!(r && r.dialog);
+                    // On screen first, from the answer itself: the list may be slow or fail. Not once
+                    // the window that asked is closed: the server closed this one with it.
+                    if (opened && S.dialogs.some((d) => d.id === parentId)) {
+                        dialogsKnown = ++dialogsAsked;
+                        if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
+                        S.mode = 'focus'; render();
+                    }
+                    tell('os:open-dialog-done', opened);
+                    if (opened) { await fetchDialogs(); render(); }
+                });
             }
         });
 

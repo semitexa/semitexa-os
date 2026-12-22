@@ -1,0 +1,366 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Service;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Os\Application\Handler\PayloadHandler\UsersAppHandler;
+use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
+use Semitexa\Os\Application\Payload\Request\UsersFeed;
+use Semitexa\Os\Application\Resource\Response\UsersAppResource;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Os\Application\Service\UsersExtensions;
+use Semitexa\Os\Application\Ui\Form\UserExtensionAction;
+use Semitexa\Os\Domain\Contract\Users\UserCardActionInterface;
+use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult;
+use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
+use Semitexa\Os\Application\Ui\Form\UserSaveAction;
+use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
+use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Enum\UserStatus;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
+
+/**
+ * The Users app (ep-os-users-app): an owner and an admin open it, an editor
+ * and a member do not; a card is shown only to someone who may see that user,
+ * and a save is asked platform-user's rule again, whatever the page showed.
+ */
+final class UsersAppTest extends TestCase
+{
+    private ?AuthenticatableInterface $userBefore = null;
+    private mixed $extensionsBefore = null;
+
+    /** @var array<string, PlatformUser> */
+    private array $users = [];
+
+    /** @var list<PlatformUser> */
+    private array $updated = [];
+
+    protected function setUp(): void
+    {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
+        UsersExtensions::reset();
+        foreach ([
+            ['o', '', UserRole::Owner],
+            ['a', 'museum', UserRole::Admin],
+            ['m', 'museum', UserRole::Member],
+            ['c', 'clinic', UserRole::Member],
+        ] as [$id, $site, $role]) {
+            $this->users[$id] = new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', displayName: strtoupper($id), tenantId: $site, role: $role);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
+        AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+    }
+
+    #[Test]
+    public function only_an_owner_or_an_admin_opens_the_window_and_its_rows(): void
+    {
+        foreach ([UsersAppPayload::class, UsersFeed::class] as $surface) {
+            self::assertTrue(is_a($surface, OsStaffSurfaceInterface::class, true), $surface);
+            self::assertTrue(OsAdminGate::roleOpens(UserRole::Owner, $surface));
+            self::assertTrue(OsAdminGate::roleOpens(UserRole::Admin, $surface));
+            self::assertFalse(OsAdminGate::roleOpens(UserRole::Editor, $surface));
+            self::assertFalse(OsAdminGate::roleOpens(UserRole::Member, $surface));
+        }
+    }
+
+    #[Test]
+    public function a_card_of_a_user_the_visitor_may_not_see_answers_404(): void
+    {
+        $this->signIn('a');
+
+        $own = $this->card('m');
+        self::assertSame(200, $own->getStatusCode());
+
+        $other = $this->card('c');
+        self::assertSame(404, $other->getStatusCode(), 'another site\'s user is not confirmed to exist');
+        self::assertSame(404, $this->card('o')->getStatusCode(), 'nor is an owner');
+        self::assertSame(404, $this->card('nobody')->getStatusCode());
+    }
+
+    #[Test]
+    public function a_save_is_asked_the_rule_again_and_writes_only_what_changed(): void
+    {
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+
+        $raised = $save->handle(self::context(['displayName' => 'M', 'role' => 'owner', 'status' => 'active'], 'm'));
+        self::assertFalse($raised->accepted);
+        self::assertSame(['role' => 'You cannot give a role above your own.'], $raised->fieldErrors);
+
+        self::assertFalse($save->handle(self::context(['displayName' => 'C', 'role' => 'member', 'status' => 'active'], 'c'))->accepted, 'another site\'s user');
+
+        $renamed = $save->handle(self::context(['displayName' => 'Mia', 'role' => 'member', 'status' => 'disabled'], 'm'));
+        self::assertTrue($renamed->accepted);
+        self::assertCount(1, $this->updated);
+        self::assertSame('Mia', $this->updated[0]->getDisplayName());
+        self::assertSame('disabled', $this->updated[0]->getStatus()->value);
+
+        $this->signIn('m');
+        self::assertFalse($save->handle(self::context(['displayName' => 'x', 'role' => 'member', 'status' => 'active'], 'm'))->accepted, 'a member changes nobody');
+        self::assertFalse($this->action(new UserResetLinkAction())->handle(self::context([], 'm'))->accepted);
+        self::assertCount(1, $this->updated);
+    }
+
+    #[Test]
+    public function a_module_adds_a_section_and_an_action_and_a_failing_section_breaks_nothing(): void
+    {
+        UsersExtensions::add(new PlanExtension());
+        UsersExtensions::add(new BrokenSection());
+        $this->signIn('o');
+
+        $context = $this->card('m')->getRenderContext();
+        self::assertSame(
+            [['title' => 'Plan', 'html' => '<p>Plan of m</p>', 'failed' => false], ['title' => 'Broken', 'html' => null, 'failed' => true]],
+            $context['sections'] ?? null,
+        );
+        self::assertSame([['name' => 'plan.reset', 'label' => 'Reset the plan', 'confirm' => 'Reset it?']], $context['actions'] ?? null);
+
+        $run = $this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']));
+        self::assertTrue($run->accepted);
+        self::assertSame('Plan of m reset.', $run->message);
+
+        $this->signIn('a');
+        self::assertSame([], $this->card('m')->getRenderContext()['actions'] ?? null, 'the action offers itself to owners only');
+        self::assertFalse($this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']))->accepted, 'and run() is asked again');
+        self::assertFalse($this->action(new UserExtensionAction())->handle(self::context([], 'c', ['userAction' => 'plan.reset']))->accepted, 'nor on a user they do not see');
+    }
+
+    #[Test]
+    public function a_module_column_is_shown_only_and_filled_once_per_page(): void
+    {
+        $column = new PlanColumn();
+        UsersExtensions::add($column);
+        $feed = new UsersFeed();
+
+        $plan = null;
+        foreach ($feed->fields() as $field) {
+            if ($field->name === 'plan') {
+                $plan = $field;
+            }
+        }
+        self::assertNotNull($plan);
+        self::assertFalse($plan->sortable || $plan->filterable || $plan->searchable, 'no column of platform_user holds it');
+
+        $models = [self::model('m'), self::model('c')];
+        $rows = [];
+        foreach ($models as $model) {
+            $rows[] = $feed->row($model, new \Semitexa\PlatformUi\Application\Service\Field\UiFieldSet($feed->fields()));
+        }
+        $rows = $feed->completeRows($models, $rows);
+
+        self::assertSame(1, $column->calls);
+        self::assertSame(['Pro', null], array_column($rows, 'plan'));
+        self::assertSame(['m@example.test', 'c@example.test'], array_column($rows, 'email'));
+    }
+
+    /** Review, os#72: one module's fault took the whole grid or card. */
+    #[Test]
+    public function an_extension_that_cannot_be_built_or_read_takes_nothing_else_down(): void
+    {
+        UsersExtensions::discover([UnbuildableExtension::class, NamelessColumn::class], static fn (string $class): object => $class === UnbuildableExtension::class ? throw new \RuntimeException('not in the container') : new $class());
+        UsersExtensions::add(new PlanColumn());
+        UsersExtensions::add(new PlanExtension());
+        $this->signIn('o');
+
+        $feed = new UsersFeed();
+        $names = array_map(static fn ($field): string => $field->name, $feed->fields());
+        self::assertSame(['id', 'email', 'displayName', 'role', 'status', 'tenantId', 'lastLoginAt', 'createdAt', 'plan'], $names);
+        self::assertSame([['email' => 'm@example.test', 'plan' => 'Pro']], $feed->completeRows([self::model('m')], [['email' => 'm@example.test']]));
+
+        $context = $this->card('m')->getRenderContext();
+        self::assertSame(['Plan'], array_column((array) ($context['sections'] ?? null), 'title'));
+        self::assertSame(['plan.reset'], array_column((array) ($context['actions'] ?? null), 'name'));
+        self::assertTrue($this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']))->accepted);
+    }
+
+    /** Review, os#72: a card opened before an account was disabled turned it on again when only the name was saved. */
+    #[Test]
+    public function an_old_card_does_not_undo_a_role_or_status_changed_since(): void
+    {
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'Mia', 'role' => 'member', 'status' => 'disabled'];
+        self::assertSame('/os/app/users?ref=m', $save->handle(self::context($values, 'm'))->redirectTo, 'the card shows the new status');
+
+        $old = $save->handle(self::context(['displayName' => 'Mo', 'status' => 'active'] + $values, 'm'));
+        self::assertSame([false, 'Not saved: the role or status was changed since this card was opened. Reopen the card and try again.'], [$old->accepted, $old->message]);
+        self::assertSame(['Mia', UserStatus::Disabled], [$this->users['m']->getDisplayName(), $this->users['m']->getStatus()]);
+
+        self::assertTrue($save->handle(self::context(['status' => 'active'] + $values, 'm', ['shownStatus' => 'disabled']))->accepted, 'a card that showed it may');
+        self::assertSame(UserStatus::Active, $this->users['m']->getStatus());
+    }
+
+    /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
+    #[Test]
+    public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
+    {
+        $this->users['p'] = new PlatformUser(id: 'p', email: 'p@example.test', passwordHash: 'x', displayName: 'P', tenantId: 'museum', role: UserRole::Member, status: UserStatus::Pending);
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+
+        $required = [];
+        foreach ($save->fields() as $field) {
+            $required[$field->name] = $field->required;
+        }
+        self::assertSame(['displayName' => false, 'role' => true, 'status' => false], $required);
+
+        self::assertTrue($save->handle(self::context(['displayName' => 'Pia', 'role' => 'member'], 'p'))->accepted);
+        self::assertSame(['Pia', UserStatus::Pending], [$this->users['p']->getDisplayName(), $this->users['p']->getStatus()]);
+
+        $link = $this->action(new UserResetLinkAction())->handle(self::context([], 'p'));
+        self::assertSame([false, 'No link is sent to an account that cannot sign in: make it active first.'], [$link->accepted, $link->message]);
+    }
+
+    private static function model(string $id): \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel
+    {
+        return new \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel(
+            id: $id, email: $id . '@example.test', passwordHash: 'x', displayName: '', tenantId: 'museum', role: 'member', status: 'active',
+            createdAt: new \DateTimeImmutable('2026-12-01'), updatedAt: null, lastLoginAt: null, failedAttempts: 0, lockedUntil: null,
+        );
+    }
+
+    private function card(string $id): UsersAppResource
+    {
+        $handler = new UsersAppHandler();
+        (new \ReflectionProperty($handler, 'users'))->setValue($handler, $this->repository());
+        $payload = new UsersAppPayload();
+        $payload->setRef($id);
+
+        return $handler->handle($payload, new UsersAppResource());
+    }
+
+    /**
+     * @template T of object
+     * @param T $action
+     * @return T
+     */
+    private function action(object $action): object
+    {
+        (new \ReflectionProperty($action, 'users'))->setValue($action, $this->repository());
+        (new \ReflectionProperty($action, 'access'))->setValue($action, new OsConsoleAccess());
+
+        return $action;
+    }
+
+    /**
+     * @param array<string, scalar|null> $values
+     * @param array<string, string> $props
+     */
+    private static function context(array $values, string $userId, array $props = []): UiFormSubmitActionContext
+    {
+        return new UiFormSubmitActionContext(
+            formInstanceId: 'f',
+            actionName: 'a',
+            dispatchId: 'd',
+            values: $values,
+            fields: [],
+            submitResult: UiFormSubmitResult::nothingToValidate(),
+            props: ['userId' => $userId] + $props + ['shownRole' => 'member', 'shownStatus' => 'active'],
+        );
+    }
+
+    private function signIn(string $id): void
+    {
+        AuthContextStore::setUser(new UserPrincipal($this->users[$id]));
+    }
+
+    private function repository(): PlatformUserRepositoryInterface
+    {
+        $test = $this;
+
+        return new class ($test) implements PlatformUserRepositoryInterface {
+            public function __construct(private UsersAppTest $test) {}
+            public function findById(string $id): ?PlatformUser { return $this->test->user($id); }
+            public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
+            public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return []; }
+            public function save(PlatformUser $user): void {}
+            public function update(PlatformUser $user): void { $this->test->record($user); }
+            public function delete(string $id): void {}
+        };
+    }
+
+    /** @internal for the repository double */
+    public function user(string $id): ?PlatformUser
+    {
+        return $this->users[$id] ?? null;
+    }
+
+    /** @internal for the repository double */
+    public function record(PlatformUser $user): void
+    {
+        $this->updated[] = $user;
+        $this->users[$user->getId()] = $user;
+    }
+}
+
+/** A module's section and owner-only action, as a product would add them. */
+final class PlanExtension implements UserCardSectionInterface, UserCardActionInterface
+{
+    public function title(): string { return 'Plan'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { return '<p>Plan of ' . htmlspecialchars($user->getId()) . '</p>'; }
+    public function name(): string { return 'plan.reset'; }
+    public function label(): string { return 'Reset the plan'; }
+    public function confirm(): ?string { return 'Reset it?'; }
+    public function offers(PlatformUser $user, UserPrincipal $visitor): bool { return $visitor->isOwner(); }
+    public function run(PlatformUser $user, UserPrincipal $visitor): UiFormSubmitActionResult { return UiFormSubmitActionResult::accepted('Plan of ' . $user->getId() . ' reset.'); }
+}
+
+#[\Semitexa\Os\Attribute\AsUsersExtension]
+final class UnbuildableExtension implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface, UserCardSectionInterface, UserCardActionInterface
+{
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { return \Semitexa\PlatformUi\Domain\Model\Field\Field::text('never'); }
+    public function values(array $userIds): array { return []; }
+    public function title(): string { return 'Never'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { return 'never'; }
+    public function name(): string { return 'never'; }
+    public function label(): string { return 'Never'; }
+    public function confirm(): ?string { return null; }
+    public function offers(PlatformUser $user, UserPrincipal $visitor): bool { return true; }
+    public function run(PlatformUser $user, UserPrincipal $visitor): UiFormSubmitActionResult { return UiFormSubmitActionResult::accepted('never'); }
+}
+
+#[\Semitexa\Os\Attribute\AsUsersExtension]
+final class NamelessColumn implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface
+{
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { throw new \RuntimeException('no field'); }
+    public function values(array $userIds): array { return []; }
+}
+
+final class BrokenSection implements UserCardSectionInterface
+{
+    public function title(): string { return 'Broken'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { throw new \RuntimeException('down'); }
+}
+
+final class PlanColumn implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface
+{
+    public int $calls = 0;
+
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { return \Semitexa\PlatformUi\Domain\Model\Field\Field::text('plan')->sortable(); }
+
+    public function values(array $userIds): array
+    {
+        $this->calls++;
+
+        return array_intersect_key(['m' => 'Pro'], array_flip($userIds));
+    }
+}

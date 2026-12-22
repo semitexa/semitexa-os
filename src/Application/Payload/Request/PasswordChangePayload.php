@@ -9,6 +9,8 @@ use Semitexa\Core\Attribute\RateLimit;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\RateLimit\RateLimitKey;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 
@@ -28,6 +30,7 @@ use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
  * an unthrottled way to guess the password with a borrowed session.
  */
 #[RateLimit(5, 300, by: RateLimitKey::User)]
+#[PartOfApp(SettingsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/password',
     methods: ['POST'],

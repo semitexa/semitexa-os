@@ -7,12 +7,15 @@ namespace Semitexa\Os\Application\Payload\Request;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 
 /**
  * The site's look, set by its owner or admin: 'share' makes their own skin the site's, 'clear'
  * takes it away. The action is named, never implied: a body without one changes nothing.
  */
+#[PartOfApp(SettingsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/site-skin',
     methods: ['POST'],

@@ -8,12 +8,15 @@ use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\PromptsSkill;
 
 /**
  * Save or reset one tenant prompt override from the Prompts editor.
  * `action` is "save" (persist {@see $system} as the override) or "reset"
  * (remove the override, falling back to the catalog).
  */
+#[PartOfApp(PromptsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/prompts/save',
     methods: ['POST'],

@@ -8,11 +8,14 @@ use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\PromptsSkill;
 
 /**
  * Fetch the override version history for one prompt (current tenant), for the
  * Prompts editor's history panel. `id` comes from the query string.
  */
+#[PartOfApp(PromptsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/prompts/history',
     methods: ['GET'],

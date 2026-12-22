@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 
 /**
@@ -25,34 +26,83 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
  * close those (tk-os-console-private-per-user). With nobody signed in (a
  * desktop install whose sign-in is off) the site's one set is used.
  *
+ * The set is one value, so every change is made to what is there at that moment
+ * ({@see change()}): two clicks at once, or a minimize and a close, both count.
+ *
  * @phpstan-type Dialog array{id:string,skill:string,title:string,icon:?string,entry:?string,state:string,parentId:?string,order:int,openedAt:string}
  */
 #[AsService]
 final class OpenDialogStore
 {
-    private const MAX_DIALOGS = 24;
+    public const MAX_DIALOGS = 24;
     private const STATES = ['normal', 'minimized', 'maximized'];
     private const MODULE = 'os';
     private const KEY = 'dialogs';
+    private const TRIES = 10;
 
     #[InjectAsReadonly]
     protected SettingsStoreInterface $settings;
 
+    #[InjectAsReadonly]
+    protected PersonalSettingClaimsInterface $claims;
+
     /**
-     * Open a new dialog and return its descriptor.
+     * Open a new dialog and return its descriptor. The oldest goes when there are too many.
      *
      * @return Dialog
      */
     public function open(string $skill, string $title, ?string $icon, ?string $entry, ?string $parentId = null): array
     {
-        $dialogs = $this->read();
+        $dialog = $opened = self::descriptor($skill, $title, $icon, $entry, $parentId);
+        $this->change(
+            static function (array $dialogs) use ($dialog, &$opened): array {
+                /** @var list<Dialog> $dialogs */
+                $dialog['order'] = self::nextOrder($dialogs);
+                $dialogs[] = $opened = $dialog;
 
-        $maxOrder = 0;
-        foreach ($dialogs as $d) {
-            $maxOrder = max($maxOrder, (int) ($d['order'] ?? 0));
-        }
+                return array_slice($dialogs, -self::MAX_DIALOGS);
+            },
+        );
 
-        $dialog = [
+        return $opened;
+    }
+
+    /**
+     * Open a dialog for a link followed in the window $parentId, or say why not. Closing a window
+     * closes what it opened, so one still on its way would outlive it. And at the limit another
+     * window, with what was typed in it, would go for a link.
+     *
+     * @return Dialog|string
+     */
+    public function openFrom(string $parentId, string $skill, string $title, ?string $icon, ?string $entry): array|string
+    {
+        $dialog = $opened = self::descriptor($skill, $title, $icon, $entry, $parentId);
+        $refused = '';
+        $this->change(
+            static function (array $dialogs) use ($dialog, &$opened, &$refused, $parentId): ?array {
+                /** @var list<Dialog> $dialogs */
+                $refused = match (true) {
+                    !in_array($parentId, array_column($dialogs, 'id'), true) => 'The window this was opened from is closed.',
+                    count($dialogs) >= self::MAX_DIALOGS => 'Too many windows are open.',
+                    default => '',
+                };
+                if ($refused !== '') {
+                    return null;
+                }
+                $dialog['order'] = self::nextOrder($dialogs);
+                $dialogs[] = $opened = $dialog;
+
+                return $dialogs;
+            },
+        );
+
+        return $refused === '' ? $opened : $refused;
+    }
+
+    /** @return Dialog */
+    private static function descriptor(string $skill, string $title, ?string $icon, ?string $entry, ?string $parentId): array
+    {
+        return [
             'id' => 'dlg_' . bin2hex(random_bytes(5)),
             'skill' => $skill,
             'title' => $title,
@@ -60,17 +110,15 @@ final class OpenDialogStore
             'entry' => $entry,
             'state' => 'normal',
             'parentId' => $parentId,
-            'order' => $maxOrder + 1,
+            'order' => 1,
             'openedAt' => gmdate('c'),
         ];
+    }
 
-        $dialogs[] = $dialog;
-        if (count($dialogs) > self::MAX_DIALOGS) {
-            $dialogs = array_slice($dialogs, -self::MAX_DIALOGS);
-        }
-        $this->write($dialogs);
-
-        return $dialog;
+    /** @param list<Dialog> $dialogs */
+    private static function nextOrder(array $dialogs): int
+    {
+        return max([0, ...array_map(static fn (array $d): int => $d['order'], $dialogs)]) + 1;
     }
 
     /**
@@ -78,7 +126,7 @@ final class OpenDialogStore
      */
     public function list(): array
     {
-        return array_values($this->read());
+        return $this->read();
     }
 
     /**
@@ -92,58 +140,100 @@ final class OpenDialogStore
             return null;
         }
 
-        $dialogs = $this->read();
         $updated = null;
-        foreach ($dialogs as $i => $d) {
-            if (($d['id'] ?? null) === $id) {
-                $dialogs[$i]['state'] = $state;
-                $updated = $dialogs[$i];
-                break;
-            }
-        }
-        if ($updated === null) {
-            return null;
-        }
-        $this->write($dialogs);
+        $this->change(
+            static function (array $dialogs) use (&$updated, $id, $state): ?array {
+                /** @var list<Dialog> $dialogs */
+                $updated = null;
+                foreach ($dialogs as $i => $d) {
+                    if ($d['id'] === $id) {
+                        $dialogs[$i]['state'] = $state;
+                        $updated = $dialogs[$i];
+
+                        return $dialogs;
+                    }
+                }
+
+                return null;
+            },
+        );
 
         return $updated;
     }
 
     /**
-     * Close a dialog and any child dialogs it opened.
+     * Close a dialog and every dialog opened from it, and from those.
      */
     public function close(string $id): void
     {
-        $dialogs = $this->read();
-        $remaining = array_values(array_filter(
-            $dialogs,
-            static fn (array $d): bool => ($d['id'] ?? null) !== $id && ($d['parentId'] ?? null) !== $id,
-        ));
-        $this->write($remaining);
+        $this->change(
+            static function (array $dialogs) use ($id): array {
+                /** @var list<Dialog> $dialogs */
+                $closed = [$id];
+                do {
+                    $before = count($closed);
+                    foreach ($dialogs as $d) {
+                        if (in_array($d['parentId'], $closed, true) && !in_array($d['id'], $closed, true)) {
+                            $closed[] = $d['id'];
+                        }
+                    }
+                } while (count($closed) > $before);
+
+                return array_values(array_filter($dialogs, static fn (array $d): bool => !in_array($d['id'], $closed, true)));
+            },
+        );
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * Applies $change to the set as it is, again if someone else wrote meanwhile. Null: nothing to write.
+     *
+     * @param \Closure(list<Dialog>): (list<Dialog>|null) $change
      */
+    private function change(\Closure $change): void
+    {
+        for ($try = 1; $try <= self::TRIES; $try++) {
+            $stored = $this->stored();
+            $dialogs = $change(self::decoded($stored));
+            if ($dialogs === null) {
+                return;
+            }
+            $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if (!isset($this->claims)) {
+                OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $value);
+
+                return;
+            }
+            if (OsPersonalSetting::claim($this->settings(), $this->claims, self::MODULE, self::KEY, $stored, $value)) {
+                return;
+            }
+        }
+
+        // Never written over the others, and never said to be done.
+        throw new \RuntimeException('The open windows kept changing; nothing was written.');
+    }
+
+    /** @return list<Dialog> */
     private function read(): array
     {
+        return self::decoded($this->stored());
+    }
+
+    private function stored(): mixed
+    {
         // Windows never fall back to the set the site shared: they open and close all day.
-        $raw = OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false);
+        return OsPersonalSetting::read($this->settings(), self::MODULE, self::KEY, sharedDefault: false);
+    }
+
+    /** @return list<Dialog> */
+    private static function decoded(mixed $raw): array
+    {
         if (!is_string($raw) || $raw === '') {
             return [];
         }
+        /** @var array{dialogs?: list<Dialog>}|null $data */
         $data = json_decode($raw, true);
 
-        return is_array($data['dialogs'] ?? null) ? array_values($data['dialogs']) : [];
-    }
-
-    /**
-     * @param list<array<string, mixed>> $dialogs
-     */
-    private function write(array $dialogs): void
-    {
-        $value = (string) json_encode(['dialogs' => $dialogs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $value);
+        return $data['dialogs'] ?? [];
     }
 
     private function settings(): SettingsStoreInterface

@@ -23,6 +23,8 @@ use Semitexa\Core\Tool\ToolAudience;
     // A member changes their own password here; what else Settings shows is
     // the handler's to narrow (the install's names are staff's).
     audience: ToolAudience::Members,
+    // Where a person changes their password and ends a stolen session: no site turns it off.
+    essential: true,
 )]
 final class SettingsSkill
 {

@@ -12,6 +12,8 @@ use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\BootSeverity;
 use Semitexa\Core\Discovery\BootWarning;
+use Semitexa\Core\Tool\AppCatalog;
+use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
@@ -158,6 +160,49 @@ final class OsSurfaceGateCoverageTest extends TestCase
             . "PUBLIC_BY_DESIGN with the reason it is open:\n  - "
             . implode("\n  - ", $ungated),
         );
+    }
+
+    /**
+     * Console surfaces that are part of no app: what the shell itself is made of, so no site turns
+     * them off. Any other surface says its app with #[PartOfApp], or is served under the app's
+     * entry path (tk-os-app-access); one that says nothing stays open when its app is off.
+     *
+     * @var list<string>
+     */
+    private const SHELL = [
+        '/os/conversation', '/os/conversation/clear', '/os/dialog/close', '/os/dialog/open', '/os/dialog/state', '/os/dialogs',
+        '/os/intent', '/os/pipeline', '/os/preferences', '/os/proactive', '/os/process/feed', '/os/process/list', '/os/process/report',
+        '/os/skill', '/os/skin', '/os/snapshot', '/os/suggestions',
+        '/os/weave/attach', '/os/weave/graph', '/os/weave/node/add', '/os/weave/node/remove', '/os/weave/node/save', '/os/weave/projects',
+        // semitexa/webapps has no app to be part of yet (tk-apps-carry-their-app).
+        '/os/webapp/open', '/os/webapp/remove', '/os/webapp/{id}', '/os/webapps',
+    ];
+
+    #[Test]
+    public function every_console_surface_is_part_of_an_app_or_of_the_shell(): void
+    {
+        $apps = new AppCatalog();
+        $loose = [];
+        foreach ($this->routes as $route) {
+            $class = is_string($route['class'] ?? null) ? $route['class'] : '';
+            $path = is_string($route['path'] ?? null) ? $route['path'] : '';
+            if ($class !== '' && class_exists($class) && is_subclass_of($class, OsSurfacePayloadInterface::class)
+                && !in_array($path, self::SHELL, true) && $apps->appOf($class, $path) === null
+            ) {
+                $loose[] = $path . '  [' . $class . ']';
+            }
+        }
+        self::assertSame([], array_values(array_unique($loose)));
+        self::assertSame('Notes', $apps->appOf(NotesSavePayload::class, '/os/notes'), 'the catalog reads the attribute');
+    }
+
+    /** An essential app is one no site can turn off, and a package says it of itself: a new one is looked at here. */
+    #[Test]
+    public function the_apps_of_the_code_are_sound_and_only_settings_is_essential(): void
+    {
+        $apps = new AppCatalog();
+        self::assertSame([], $apps->problems());
+        self::assertSame(['Settings'], array_keys(array_filter($apps->apps(), static fn (array $app): bool => $app['app']->essential)));
     }
 
     /**

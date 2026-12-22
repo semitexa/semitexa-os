@@ -29,14 +29,19 @@ final class OpenDialogPayload implements ValidatablePayloadInterface, OsContentS
 
     private string $ref = '';
 
+    private string $href = '';
+
     /**
      * @return array<string, list<string>>
      */
     public function validate(): array
     {
         $errors = [];
-        if (trim($this->skill) === '') {
-            $errors['skill'] = ['A UI-skill name is required.'];
+        if (trim($this->skill) === '' && $this->href === '') {
+            $errors['skill'] = ['A UI-skill name, or the href of a record in one, is required.'];
+        }
+        if ($this->href !== '' && !str_starts_with($this->href, '/')) {
+            $errors['href'] = ['The href is a path of this site.'];
         }
 
         return $errors;
@@ -78,6 +83,22 @@ final class OpenDialogPayload implements ValidatablePayloadInterface, OsContentS
     public function setRef(string $ref): void
     {
         $this->ref = trim($ref);
+    }
+
+    /**
+     * A link inside a window to a record of an app (`/os/app/users?ref=7`): the
+     * app is the one whose entry is this path, the record its `ref`. Used when
+     * no skill is named; a link no app claims is refused, and the window that
+     * asked follows it itself.
+     */
+    public function getHref(): string
+    {
+        return $this->href;
+    }
+
+    public function setHref(string $href): void
+    {
+        $this->href = trim($href);
     }
 
     /** Optional context appended to the skill's entry as `?path=` (e.g. open Files at a folder). */

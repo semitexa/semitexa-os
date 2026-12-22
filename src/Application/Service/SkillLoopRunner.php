@@ -793,7 +793,7 @@ final class SkillLoopRunner
      */
     private function manifest(SkillScope $scope): ScopedSkillManifest
     {
-        return isset($this->access) && !$scope->unrestricted ? $this->access->narrow($this->scopes->manifestFor($scope, self::OS_CHANNELS)) : $this->scopes->manifestFor($scope, self::OS_CHANNELS);
+        return isset($this->access) ? $this->access->narrowFor($scope, $this->scopes->manifestFor($scope, self::OS_CHANNELS)) : $this->scopes->manifestFor($scope, self::OS_CHANNELS);
     }
 
     /**

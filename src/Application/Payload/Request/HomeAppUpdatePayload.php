@@ -7,9 +7,12 @@ namespace Semitexa\Os\Application\Payload\Request;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 
 /** The app the site opens on arrival, set by its owner or admin; blank takes it away. */
+#[PartOfApp(SettingsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/home-app',
     methods: ['POST'],

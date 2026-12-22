@@ -164,6 +164,79 @@ final class OsMemberAudienceTest extends TestCase
         self::assertIsArray($dialog);
         self::assertSame('Settings', $dialog['title'] ?? null);
         self::assertSame('/os/app/settings', $dialog['entry'] ?? null, 'the entry carries no ref');
+
+        // Review, os#72: a link they followed opened the app's first page and said it was the record.
+        $payload = new OpenDialogPayload();
+        $payload->setHref('/os/app/settings?ref=42');
+        $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($opened);
+        self::assertIsArray($opened['dialog'] ?? null);
+        self::assertSame(['Settings', '/os/app/settings?ref=42'], [$opened['dialog']['title'] ?? null, $opened['dialog']['entry'] ?? null]);
+    }
+
+    /**
+     * A link inside a window to a record of an app opens that app at the record
+     * as a child window (tk-os-window-opens-record); a link no app claims, or
+     * one that names no record, opens nothing.
+     */
+    #[Test]
+    public function a_link_to_a_record_opens_its_app_as_a_child_window(): void
+    {
+        $admin = new PlatformUser(id: 'a1', email: 'a1@example.test', passwordHash: 'x', tenantId: 'museum', role: UserRole::Admin);
+        AuthContextStore::setUser(new UserPrincipal($admin));
+        $handler = $this->dialogOpener($admin);
+        (new \ReflectionProperty($handler, 'graph'))->setValue($handler, $this->createMock(\Semitexa\Weave\Domain\Contract\GraphStoreInterface::class));
+
+        $store = (new \ReflectionProperty($handler, 'dialogs'))->getValue($handler);
+        self::assertInstanceOf(OpenDialogStore::class, $store);
+        $parent = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $payload = new OpenDialogPayload();
+        $payload->setHref('/os/app/settings?ref=42&tab=x');
+        $payload->setParentId($parent);
+        self::assertSame([], $payload->validate());
+        $opened = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true);
+        self::assertIsArray($opened);
+        $dialog = $opened['dialog'] ?? null;
+        self::assertIsArray($dialog);
+        self::assertSame('Settings', $dialog['skill'] ?? null);
+        self::assertSame('/os/app/settings?ref=42', $dialog['entry'] ?? null);
+        self::assertSame($parent, $dialog['parentId'] ?? null);
+
+        // Review, os#72: closing a window left the windows opened from its windows.
+        $child = (string) ($dialog['id'] ?? '');
+        $store->open('Settings', 'Settings', null, '/os/app/settings?ref=43', $child);
+        $other = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $store->close($parent);
+        self::assertSame([$other], array_column($store->list(), 'id'));
+        $store->close($other);
+        // verify:accept-test-change a link opens no window at the limit now, so there is no parent to spare and no tree to re-hang: the oldest window goes, and a parent is older than what it opened
+        // Review, os#72: at the limit a followed link closed another window, with what was typed in it.
+        $parent = $store->open('Settings', 'Settings', null, '/os/app/settings')['id'];
+        $payload->setParentId($parent);
+        for ($i = 1; $i < OpenDialogStore::MAX_DIALOGS; $i++) {
+            $store->open('Settings', 'Settings', null, '/os/app/settings');
+        }
+        $full = $store->list();
+        self::assertCount(24, $full);
+        $answer = $handler->handle($payload, new ResourceResponse());
+        self::assertSame([409, '{"error":"Too many windows are open."}'], [$answer->getStatusCode(), $answer->getContent()]);
+        self::assertSame($full, $store->list());
+        array_map($store->close(...), array_slice(array_column($full, 'id'), 1));
+
+        // Review, os#72: the window was closed while its link was on the way, and the record's window outlived it.
+        $store->close($parent);
+        self::assertSame(409, $handler->handle($payload, new ResourceResponse())->getStatusCode());
+        self::assertSame([], $store->list());
+
+        foreach (['/os/app/nowhere?ref=42', '/os/app/settings'] as $href) {
+            $payload = new OpenDialogPayload();
+            $payload->setHref($href);
+            self::assertSame(422, $handler->handle($payload, new ResourceResponse())->getStatusCode(), $href);
+        }
+
+        $payload = new OpenDialogPayload();
+        $payload->setHref('https://elsewhere.test/os/app/settings?ref=1');
+        self::assertArrayHasKey('href', $payload->validate());
     }
 
     private function dialogOpener(PlatformUser $user): OpenDialogHandler

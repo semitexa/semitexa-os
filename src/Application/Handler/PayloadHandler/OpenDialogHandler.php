@@ -51,6 +51,11 @@ final class OpenDialogHandler implements TypedHandlerInterface
         $manifest = $scope === null
             ? SkillManifest::emptyFor(['ui'])
             : $this->skills->manifestFor($scope, ['ui']);
+        $ref = $payload->getRef();
+        $link = trim($skill) === '' && $payload->getHref() !== '';
+        if ($link) {
+            [$skill, $ref] = self::fromHref($manifest->skills(), $payload->getHref());
+        }
         $entry = $manifest->findSkill($skill);
         $staff = !isset($this->access) || $this->access->isStaff();
 
@@ -87,14 +92,15 @@ final class OpenDialogHandler implements TypedHandlerInterface
         $title = $entry->name;
         // A ref names a page of the site's graph, and the window takes its
         // title: a member guessing refs read the titles of the staff's pages,
-        // drafts too. Their windows open without one.
-        $ref = $staff ? trim($payload->getRef()) : '';
+        // drafts too. Their windows open without one. A link they followed keeps its
+        // ref, since the app itself decides whether they may read it; not the title.
+        $ref = $staff || $link ? trim($ref) : '';
         if ($ref !== '') {
             $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'ref=' . rawurlencode($ref);
 
             // The window is named after the place, not after the app: a person
             // opening five pages needs to tell those windows apart.
-            $mapped = $this->graph->nodeByRef($ref);
+            $mapped = $staff ? $this->graph->nodeByRef($ref) : null;
             if ($mapped !== null && $mapped->getTitle() !== '') {
                 $title = $mapped->getTitle();
             }
@@ -109,16 +115,45 @@ final class OpenDialogHandler implements TypedHandlerInterface
             }
         }
 
-        $dialog = $this->dialogs->open(
-            skill: $entry->name,
-            title: $title,
-            icon: $entry->icon,
-            entry: $entryUrl,
-            parentId: $payload->getParentId(),
-        );
+        // A link the store refuses a window is followed in its own one.
+        $parent = $payload->getParentId();
+        $dialog = $parent === null
+            ? $this->dialogs->open(skill: $entry->name, title: $title, icon: $entry->icon, entry: $entryUrl)
+            : $this->dialogs->openFrom($parent, skill: $entry->name, title: $title, icon: $entry->icon, entry: $entryUrl);
+        if (is_string($dialog)) {
+            return $resource
+                ->setStatusCode(409)
+                ->setContent((string) json_encode(['error' => $dialog], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setHeader('Content-Type', 'application/json');
+        }
 
         return $resource
             ->setContent((string) json_encode(['dialog' => $dialog], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
             ->setHeader('Content-Type', 'application/json');
+    }
+
+    /**
+     * The app a link belongs to and the record it names: the UI app whose entry
+     * is the link's path, and its `ref`. Only a link carrying a ref opens a
+     * window this way; anything else answers no app.
+     *
+     * @param list<\Semitexa\Assistant\Domain\Model\SkillEntry> $skills
+     * @return array{0: string, 1: string}
+     */
+    private static function fromHref(array $skills, string $href): array
+    {
+        $path = (string) parse_url($href, PHP_URL_PATH);
+        parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
+        $ref = is_string($query['ref'] ?? null) ? trim($query['ref']) : '';
+        if ($path === '' || $ref === '') {
+            return ['', ''];
+        }
+        foreach ($skills as $skill) {
+            if ($skill->isUi() && is_string($skill->entry) && (string) parse_url($skill->entry, PHP_URL_PATH) === $path) {
+                return [$skill->name, $ref];
+            }
+        }
+
+        return ['', ''];
     }
 }

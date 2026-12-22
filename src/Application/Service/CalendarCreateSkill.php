@@ -9,6 +9,7 @@ use Semitexa\PlatformUi\Domain\Model\CalendarEvent;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolCall;
@@ -24,6 +25,7 @@ use Semitexa\Core\Tool\ToolResult;
  * Note: the date phrase is parsed in the server timezone for now — full
  * per-user timezone awareness is a deferred calendar-preferences slice.
  */
+#[PartOfApp(CalendarSkill::class)]
 #[AsTool(
     name: 'calendar-create',
     summary: 'Add an event to the calendar.',
