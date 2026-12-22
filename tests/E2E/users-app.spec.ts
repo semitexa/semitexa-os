@@ -78,4 +78,25 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await expect.poll(() => answered, { timeout: 10_000 }).toBe(true);
     await page.waitForTimeout(1_000);
     expect(new URL(source!.url()).pathname).toBe('/os/app/settings');
+
+    // Of two links followed one after the other, the last one stands, whichever answer comes first.
+    await page.unroute('**/os/dialog/open');
+    let answers = 0;
+    await page.route('**/os/dialog/open', async (route) => {
+        const first = (route.request().postData() ?? '').includes('ref=1');
+        await new Promise((done) => setTimeout(done, first ? 300 : 1_500));
+        await route.continue();
+        answers++;
+    });
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await source!.evaluate(() => {
+        for (const ref of ['1', '2']) {
+            const a = document.createElement('a');
+            a.href = `/unclaimed?ref=${ref}`;
+            document.body.append(a);
+            a.click();
+        }
+    });
+    await expect.poll(() => answers, { timeout: 10_000 }).toBe(2);
+    await expect.poll(() => new URL(source!.url()).search, { timeout: 5_000 }).toBe('?ref=2');
 });

@@ -2069,6 +2069,7 @@
         // rename takes effect everywhere without a reload. (In OS mode Settings is
         // a separate native window whose parent is NOT the shell — this never
         // fires there; the focus re-sync below covers that case instead.)
+        const lastLink = new WeakMap(); // window frame => the last link it asked to open
         window.addEventListener('message', (e) => {
             const m = e.data;
             if (m && m.type === 'os:weave-changed') {
@@ -2093,12 +2094,13 @@
                 let to;
                 try { to = new URL(m.href, window.location.href); } catch (err) { return; }
                 if (to.origin !== window.location.origin) return;
-                const asked = frame.contentDocument;
+                const asked = frame.contentDocument, link = {};
+                lastLink.set(frame, link);
                 try { e.source.postMessage({ type: 'os:open-dialog-taken', href: m.href }, window.location.origin); } catch (err) {}
                 post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
                     if (r && r.dialog) { await fetchDialogs(); S.mode = 'focus'; render(); return; }
-                    // Not over a page the person went to meanwhile.
-                    if (frame.contentDocument === asked) frame.src = to.href;
+                    // Not over a page the person went to meanwhile, nor for a link they followed another after.
+                    if (frame.contentDocument === asked && lastLink.get(frame) === link) frame.src = to.href;
                 });
             }
         });
