@@ -2090,10 +2090,13 @@
                     if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; frame = f; }
                 });
                 if (frame === null) return;
+                let to;
+                try { to = new URL(m.href, window.location.href); } catch (err) { return; }
+                if (to.origin !== window.location.origin) return;
                 try { e.source.postMessage({ type: 'os:open-dialog-taken', href: m.href }, window.location.origin); } catch (err) {}
-                post('/os/dialog/open', { href: m.href, parentId: parentId }).then(async (r) => {
+                post('/os/dialog/open', { href: to.pathname + to.search, parentId: parentId }).then(async (r) => {
                     if (r && r.dialog) { await fetchDialogs(); S.mode = 'focus'; render(); return; }
-                    frame.src = m.href;
+                    frame.src = to.href;
                 });
             }
         });

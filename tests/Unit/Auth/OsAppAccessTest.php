@@ -37,13 +37,20 @@ use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Os\Application\Ui\Form\UserExtensionAction;
+use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
+use Semitexa\Os\Application\Ui\Form\UserSaveAction;
 use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Application\Service\RequestSite;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Exception\AppClosedException;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Pipeline\AppAccessGate;
+use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
+use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
@@ -56,11 +63,13 @@ final class OsAppAccessTest extends TestCase
 
     private ?AuthenticatableInterface $userBefore = null;
     private ?AuthResult $resultBefore = null;
+    private mixed $catalogBefore = null;
 
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
         $this->resultBefore = AuthContextStore::getResult();
+        $this->catalogBefore = (new \ReflectionProperty(CurrentAppAccess::class, 'catalog'))->getValue();
         CurrentAppAccess::useCatalog(null);
     }
 
@@ -73,7 +82,7 @@ final class OsAppAccessTest extends TestCase
         if ($this->resultBefore !== null) {
             AuthContextStore::setResult($this->resultBefore);
         }
-        CurrentAppAccess::useCatalog(null);
+        CurrentAppAccess::useCatalog($this->catalogBefore instanceof \Semitexa\Core\Tool\AppCatalog ? $this->catalogBefore : null);
     }
 
     /** @return iterable<string, array{?AppSiteState, UserRole, string, bool}> */
@@ -108,6 +117,35 @@ final class OsAppAccessTest extends TestCase
                 'gate, a route outside the entry' => self::gateOpens($apps, NotesSavePayload::class, '/os/notes', $user),
             ],
         );
+    }
+
+    /** Review, os#72: a form posts to platform-ui's route, so an open card still saved after the site turned Users off. */
+    #[Test]
+    #[DataProvider('userForms')]
+    public function a_form_of_an_open_card_is_refused_once_users_is_off(UiFormSubmitActionInterface $form): void
+    {
+        AuthContextStore::setUser(self::user(UserRole::Admin, 'ungranted'));
+        $answers = [];
+        foreach ([null, AppSiteState::Off] as $state) {
+            $users = $this->createMock(PlatformUserRepositoryInterface::class);
+            $users->expects(self::exactly($state === null ? 1 : 0))->method('findById')->willReturn(null);
+            (new \ReflectionProperty($form, 'users'))->setValue($form, $users);
+            (new \ReflectionProperty($form, 'access'))->setValue($form, $this->access($this->apps($state === null ? [] : ['Users' => $state])));
+            $answers[] = $form->handle(new UiFormSubmitActionContext(
+                formInstanceId: 'f', actionName: $form->name(), dispatchId: 'd', values: [], fields: [],
+                submitResult: UiFormSubmitResult::nothingToValidate(), props: ['userId' => 'm'],
+            ))->message;
+        }
+
+        self::assertSame(['There is no such user.', 'Users is not open to your account.'], $answers);
+    }
+
+    /** @return iterable<string, array{UiFormSubmitActionInterface}> */
+    public static function userForms(): iterable
+    {
+        yield 'save' => [new UserSaveAction()];
+        yield 'reset link' => [new UserResetLinkAction()];
+        yield 'a module\'s button' => [new UserExtensionAction()];
     }
 
     /** An app's tools go with it, a console command's too; other apps stay. */
@@ -242,7 +280,7 @@ final class OsAppAccessTest extends TestCase
     {
         $routes = $this->createMock(AttributeDiscovery::class);
         $served = [];
-        foreach (['notes' => NotesAppPayload::class, 'prompts' => \Semitexa\Os\Application\Payload\Request\PromptsAppPayload::class, 'terminal' => TerminalAppPayload::class] as $name => $class) {
+        foreach (['notes' => NotesAppPayload::class, 'prompts' => \Semitexa\Os\Application\Payload\Request\PromptsAppPayload::class, 'terminal' => TerminalAppPayload::class, 'users' => \Semitexa\Os\Application\Payload\Request\UsersAppPayload::class] as $name => $class) {
             $served['/os/app/' . $name] = ['class' => $class, 'path' => '/os/app/' . $name];
         }
         $routes->method('findRoute')->willReturnCallback(static fn (string $path): ?array => $served[$path] ?? null);

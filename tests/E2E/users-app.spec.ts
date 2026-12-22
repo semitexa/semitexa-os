@@ -23,11 +23,13 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     const row = list.locator('tr', { hasText: process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test' }).first();
     await expect(row).toBeVisible({ timeout: 15_000 });
 
-    await row.locator('[data-ui-grid-row-action="Open"]').click();
+    // Twice before the shell answers: one child window, and the list keeps its page.
+    await row.locator('[data-ui-grid-row-action="Open"]').evaluate((a: HTMLElement) => { a.click(); a.click(); });
     await expect(page.locator('#wm-layer .os-win')).toHaveCount(2, { timeout: 10_000 });
     const cardWin = page.locator('#wm-layer .os-win').filter({ hasNot: page.locator('.os-win__title', { hasText: /^\s*Users\s*$/ }) }).last();
     const card = cardWin.frameLocator('iframe');
     await expect(card.locator('[data-users-card]')).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(1_200); // past the 800 ms after which an unanswered link is followed in place
     await expect(list.locator('[data-users-card]'), 'the list window kept its page').toHaveCount(0);
 
     const name = card.locator('input[name="displayName"]');
@@ -42,4 +44,18 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await name.fill(before);
     await card.locator('form', { has: name }).locator('button[type="submit"]').click();
     await expect(card.getByText(/Saved\.|Nothing to change\./)).toBeVisible({ timeout: 10_000 });
+
+    // A link no app claims is followed in its own window: with its fragment, and on this host.
+    const source = await (await listWin.locator('iframe').elementHandle())!.contentFrame();
+    const origin = new URL(page.url()).origin;
+    for (const link of ['/unclaimed?ref=7#details', '//elsewhere.test/unclaimed?ref=7#details']) {
+        await source!.goto('/os/app/users', { waitUntil: 'load' });
+        await source!.evaluate((href: string) => {
+            const a = document.createElement('a');
+            a.href = href;
+            document.body.append(a);
+            a.click();
+        }, origin + link);
+        await expect.poll(() => source!.url(), { timeout: 10_000 }).toBe(origin + link);
+    }
 });

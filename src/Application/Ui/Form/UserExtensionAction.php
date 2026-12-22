@@ -8,6 +8,8 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -32,6 +34,10 @@ final class UserExtensionAction implements UiFormSubmitActionInterface
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
 
+    /** A form posts to platform-ui's own route, which is part of no app: the site's answer about Users is asked here. */
+    #[InjectAsReadonly]
+    protected OsConsoleAccess $access;
+
     public function name(): string
     {
         return self::NAME;
@@ -39,6 +45,9 @@ final class UserExtensionAction implements UiFormSubmitActionInterface
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        if (!$this->access->opens(UsersAppPayload::class)) {
+            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+        }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';

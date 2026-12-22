@@ -8,6 +8,8 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Platform\User\Application\Service\PasswordResetService;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -33,6 +35,10 @@ final class UserResetLinkAction implements UiFormSubmitActionInterface
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
 
+    /** A form posts to platform-ui's own route, which is part of no app: the site's answer about Users is asked here. */
+    #[InjectAsReadonly]
+    protected OsConsoleAccess $access;
+
     #[InjectAsReadonly]
     protected PasswordResetService $resets;
 
@@ -43,6 +49,9 @@ final class UserResetLinkAction implements UiFormSubmitActionInterface
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        if (!$this->access->opens(UsersAppPayload::class)) {
+            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+        }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';
@@ -59,12 +68,16 @@ final class UserResetLinkAction implements UiFormSubmitActionInterface
         if ($refusal !== []) {
             return UiFormSubmitActionResult::rejected(reset($refusal));
         }
+        // The service answers alike for every address, sent or not: what the card shows can be said here.
+        if (!$user->getStatus()->canAuthenticate()) {
+            return UiFormSubmitActionResult::rejected('No link is sent to an account that cannot sign in: make it active first.');
+        }
         try {
             $this->resets->request($user->getEmail(), $user->getTenantId());
         } catch (\LogicException) {
             return UiFormSubmitActionResult::rejected('Password reset has no mailer: set PLATFORM_USER_RESET_URL.');
         }
 
-        return UiFormSubmitActionResult::accepted('A reset link is on its way.');
+        return UiFormSubmitActionResult::accepted('Reset link requested. None is sent past the limit of links per account, or while mail is down; the log names a mail failure.');
     }
 }

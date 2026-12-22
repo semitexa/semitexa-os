@@ -36,10 +36,10 @@ final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
     public function fields(): array
     {
         $fields = self::accountFields();
-        foreach (UsersExtensions::columns() as $column) {
+        foreach (UsersExtensions::columns() as [, $field]) {
             // A module's column is shown, never sorted, filtered or searched: no column of
             // platform_user holds it, so the query could not.
-            $fields[] = $column->column()->readOnly()->sortable(false)->filterable(false)->searchable(false);
+            $fields[] = $field->readOnly()->sortable(false)->filterable(false)->searchable(false);
         }
 
         return $fields;
@@ -58,8 +58,8 @@ final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
         foreach ($models as $model) {
             $ids[] = $model instanceof PlatformUserResourceModel ? $model->id : '';
         }
-        foreach (UsersExtensions::columns() as $column) {
-            $name = $column->column()->name;
+        foreach (UsersExtensions::columns() as [$column, $field]) {
+            $name = $field->name;
             try {
                 $values = $column->values(array_values(array_filter($ids, static fn (string $id): bool => $id !== '')));
             } catch (\Throwable $e) {

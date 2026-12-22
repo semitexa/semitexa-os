@@ -9,6 +9,7 @@ use Semitexa\Os\Attribute\AsUsersExtension;
 use Semitexa\Os\Domain\Contract\Users\UserCardActionInterface;
 use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
 use Semitexa\Os\Domain\Contract\Users\UsersColumnInterface;
+use Semitexa\PlatformUi\Domain\Model\Field\UiField;
 
 /**
  * The modules' additions to the Users app (#[AsUsersExtension]), discovered at
@@ -17,7 +18,7 @@ use Semitexa\Os\Domain\Contract\Users\UsersColumnInterface;
  */
 final class UsersExtensions
 {
-    /** @var list<\Closure(): object> in order */
+    /** @var list<array{string, \Closure(): object}> each class and its resolver, in order */
     private static array $factories = [];
 
     /**
@@ -41,13 +42,13 @@ final class UsersExtensions
             $found[] = [$attributes[0]->newInstance()->order, $class, static fn (): object => $resolve($class)];
         }
         usort($found, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
-        self::$factories = array_map(static fn (array $f): \Closure => $f[2], $found);
+        self::$factories = array_map(static fn (array $f): array => [$f[1], $f[2]], $found);
     }
 
     /** Test seam. */
     public static function add(object $extension): void
     {
-        self::$factories[] = static fn (): object => $extension;
+        self::$factories[] = [$extension::class, static fn (): object => $extension];
     }
 
     public static function reset(): void
@@ -55,10 +56,24 @@ final class UsersExtensions
         self::$factories = [];
     }
 
-    /** @return list<UsersColumnInterface> */
+    /**
+     * Each module column with its field. One whose field cannot be read is left out, so the
+     * accounts themselves are still listed.
+     *
+     * @return list<array{UsersColumnInterface, UiField}>
+     */
     public static function columns(): array
     {
-        return self::of(UsersColumnInterface::class);
+        $out = [];
+        foreach (self::of(UsersColumnInterface::class) as $column) {
+            try {
+                $out[] = [$column, $column->column()];
+            } catch (\Throwable $e) {
+                self::failed($column, $e);
+            }
+        }
+
+        return $out;
     }
 
     /** @return list<UserCardSectionInterface> */
@@ -76,8 +91,12 @@ final class UsersExtensions
     public static function action(string $name): ?UserCardActionInterface
     {
         foreach (self::actions() as $action) {
-            if ($action->name() === $name) {
-                return $action;
+            try {
+                if ($action->name() === $name) {
+                    return $action;
+                }
+            } catch (\Throwable $e) {
+                self::failed($action, $e);
             }
         }
 
@@ -85,12 +104,14 @@ final class UsersExtensions
     }
 
     /** Says in the log what failed, without the visitor seeing more than "unavailable". */
-    public static function failed(object $extension, \Throwable $e): void
+    public static function failed(object|string $extension, \Throwable $e): void
     {
-        StaticLoggerBridge::error('os', sprintf('Users extension %s failed: %s', $extension::class, $e->getMessage()));
+        StaticLoggerBridge::error('os', sprintf('Users extension %s failed: %s', is_object($extension) ? $extension::class : $extension, $e->getMessage()));
     }
 
     /**
+     * One that cannot be built is logged and left out: the others and the page itself go on.
+     *
      * @template T of object
      * @param class-string<T> $contract
      * @return list<T>
@@ -98,8 +119,16 @@ final class UsersExtensions
     private static function of(string $contract): array
     {
         $out = [];
-        foreach (self::$factories as $factory) {
-            $extension = $factory();
+        foreach (self::$factories as [$class, $resolve]) {
+            if (!is_a($class, $contract, true)) {
+                continue;
+            }
+            try {
+                $extension = $resolve();
+            } catch (\Throwable $e) {
+                self::failed($class, $e);
+                continue;
+            }
             if ($extension instanceof $contract) {
                 $out[] = $extension;
             }

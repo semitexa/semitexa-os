@@ -9,6 +9,8 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Orm\Exception\StaleAggregateException;
+use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
@@ -38,6 +40,10 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
 
+    /** A form posts to platform-ui's own route, which is part of no app: the site's answer about Users is asked here. */
+    #[InjectAsReadonly]
+    protected OsConsoleAccess $access;
+
     public function name(): string
     {
         return self::NAME;
@@ -48,13 +54,17 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
         return [
             Field::text('displayName')->label('Name')->rule(['maxLength', 255]),
             Field::choice('role', UsersFields::ROLES)->required(),
-            Field::choice('status', UsersFields::STATUSES)->required()
+            // Not required: an account whose email is not confirmed is neither, and stays so until one is chosen.
+            Field::choice('status', UsersFields::STATUSES)
                 ->help('A disabled account cannot sign in; its sessions end on their next request.'),
         ];
     }
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        if (!$this->access->opens(UsersAppPayload::class)) {
+            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+        }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';

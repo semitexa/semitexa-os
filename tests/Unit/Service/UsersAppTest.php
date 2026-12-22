@@ -12,6 +12,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\UsersAppHandler;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Payload\Request\UsersFeed;
 use Semitexa\Os\Application\Resource\Response\UsersAppResource;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Application\Ui\Form\UserExtensionAction;
 use Semitexa\Os\Domain\Contract\Users\UserCardActionInterface;
@@ -24,6 +25,7 @@ use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Enum\UserStatus;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
@@ -167,6 +169,47 @@ final class UsersAppTest extends TestCase
         self::assertSame(['m@example.test', 'c@example.test'], array_column($rows, 'email'));
     }
 
+    /** Review, os#72: one module's fault took the whole grid or card. */
+    #[Test]
+    public function an_extension_that_cannot_be_built_or_read_takes_nothing_else_down(): void
+    {
+        UsersExtensions::discover([UnbuildableExtension::class, NamelessColumn::class], static fn (string $class): object => $class === UnbuildableExtension::class ? throw new \RuntimeException('not in the container') : new $class());
+        UsersExtensions::add(new PlanColumn());
+        UsersExtensions::add(new PlanExtension());
+        $this->signIn('o');
+
+        $feed = new UsersFeed();
+        $names = array_map(static fn ($field): string => $field->name, $feed->fields());
+        self::assertSame(['id', 'email', 'displayName', 'role', 'status', 'tenantId', 'lastLoginAt', 'createdAt', 'plan'], $names);
+        self::assertSame([['email' => 'm@example.test', 'plan' => 'Pro']], $feed->completeRows([self::model('m')], [['email' => 'm@example.test']]));
+
+        $context = $this->card('m')->getRenderContext();
+        self::assertSame(['Plan'], array_column((array) ($context['sections'] ?? null), 'title'));
+        self::assertSame(['plan.reset'], array_column((array) ($context['actions'] ?? null), 'name'));
+        self::assertTrue($this->action(new UserExtensionAction())->handle(self::context([], 'm', ['userAction' => 'plan.reset']))->accepted);
+    }
+
+    /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
+    #[Test]
+    public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
+    {
+        $this->users['p'] = new PlatformUser(id: 'p', email: 'p@example.test', passwordHash: 'x', displayName: 'P', tenantId: 'museum', role: UserRole::Member, status: UserStatus::Pending);
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+
+        $required = [];
+        foreach ($save->fields() as $field) {
+            $required[$field->name] = $field->required;
+        }
+        self::assertSame(['displayName' => false, 'role' => true, 'status' => false], $required);
+
+        self::assertTrue($save->handle(self::context(['displayName' => 'Pia', 'role' => 'member'], 'p'))->accepted);
+        self::assertSame(['Pia', UserStatus::Pending], [$this->users['p']->getDisplayName(), $this->users['p']->getStatus()]);
+
+        $link = $this->action(new UserResetLinkAction())->handle(self::context([], 'p'));
+        self::assertSame([false, 'No link is sent to an account that cannot sign in: make it active first.'], [$link->accepted, $link->message]);
+    }
+
     private static function model(string $id): \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel
     {
         return new \Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel(
@@ -193,6 +236,7 @@ final class UsersAppTest extends TestCase
     private function action(object $action): object
     {
         (new \ReflectionProperty($action, 'users'))->setValue($action, $this->repository());
+        (new \ReflectionProperty($action, 'access'))->setValue($action, new OsConsoleAccess());
 
         return $action;
     }
@@ -258,6 +302,27 @@ final class PlanExtension implements UserCardSectionInterface, UserCardActionInt
     public function confirm(): ?string { return 'Reset it?'; }
     public function offers(PlatformUser $user, UserPrincipal $visitor): bool { return $visitor->isOwner(); }
     public function run(PlatformUser $user, UserPrincipal $visitor): UiFormSubmitActionResult { return UiFormSubmitActionResult::accepted('Plan of ' . $user->getId() . ' reset.'); }
+}
+
+#[\Semitexa\Os\Attribute\AsUsersExtension]
+final class UnbuildableExtension implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface, UserCardSectionInterface, UserCardActionInterface
+{
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { return \Semitexa\PlatformUi\Domain\Model\Field\Field::text('never'); }
+    public function values(array $userIds): array { return []; }
+    public function title(): string { return 'Never'; }
+    public function render(PlatformUser $user, UserPrincipal $visitor): ?string { return 'never'; }
+    public function name(): string { return 'never'; }
+    public function label(): string { return 'Never'; }
+    public function confirm(): ?string { return null; }
+    public function offers(PlatformUser $user, UserPrincipal $visitor): bool { return true; }
+    public function run(PlatformUser $user, UserPrincipal $visitor): UiFormSubmitActionResult { return UiFormSubmitActionResult::accepted('never'); }
+}
+
+#[\Semitexa\Os\Attribute\AsUsersExtension]
+final class NamelessColumn implements \Semitexa\Os\Domain\Contract\Users\UsersColumnInterface
+{
+    public function column(): \Semitexa\PlatformUi\Domain\Model\Field\UiField { throw new \RuntimeException('no field'); }
+    public function values(array $userIds): array { return []; }
 }
 
 final class BrokenSection implements UserCardSectionInterface

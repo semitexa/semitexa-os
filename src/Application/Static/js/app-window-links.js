@@ -16,8 +16,13 @@
         var url;
         try { url = new URL(a.getAttribute('href'), window.location.href); } catch (err) { return; }
         if (url.origin !== window.location.origin || !url.searchParams.get('ref')) return;
+        // As a path alone, //name/... is another host: no app's record, and the browser follows it right.
+        if (url.pathname.indexOf('//') === 0) return;
         e.preventDefault();
-        var href = url.pathname + url.search;
+        // The whole address, so a link no app claims keeps its fragment.
+        var href = url.href;
+        // A second click while the shell has not answered: its timer would outlive the answer.
+        if (href in pending) return;
         pending[href] = window.setTimeout(function () { delete pending[href]; window.location.href = href; }, 800);
         window.parent.postMessage({ type: 'os:open-dialog', href: href }, window.location.origin);
     });
