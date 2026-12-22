@@ -7,10 +7,13 @@ namespace Semitexa\Os\Application\Payload\Request;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Platform\User\Application\Service\ProductName;
 
 /** The site's product name, set by its owner or admin; an explicit blank takes it away. */
+#[PartOfApp(SettingsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/product-name',
     methods: ['POST'],

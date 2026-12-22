@@ -7,6 +7,8 @@ namespace Semitexa\Os\Application\Payload\Request;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 
 /**
@@ -15,6 +17,7 @@ use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
  * Staff only: who may make an account on the site is the site's decision, an
  * owner's or an admin's, never an editor's or a member's.
  */
+#[PartOfApp(SettingsSkill::class)]
 #[AsProtectedPayload(
     path: '/os/registration',
     methods: ['POST'],

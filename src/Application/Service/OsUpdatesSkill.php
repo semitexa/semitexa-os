@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolArgumentPolicy;
 use Semitexa\Core\Tool\ToolInterface;
@@ -16,6 +17,7 @@ use Semitexa\Core\Tool\ToolResult;
  * the update state — release set, last run, recent version changes and their
  * release notes. Answers "what's new?" inline without raising a dialog.
  */
+#[PartOfApp(UpdatesSkill::class)]
 #[AsTool(
     name: 'os:updates',
     summary: 'Report the update state: installed release set, last update run, recent changes and release notes.',

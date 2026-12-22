@@ -55,14 +55,15 @@
         },
         "semitexa": {
             "floors": {
+                "semitexa/crud": "next",
                 "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.10.08.0620",
-                "semitexa/platform-user": "2026.12.17.1551",
-                "semitexa/core": "2026.12.16.0831",
+                "semitexa/platform-user": "next",
+                "semitexa/core": "next",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
-                "semitexa/assistant": "2026.12.11.0646",
+                "semitexa/assistant": "next",
                 "semitexa/api": "2026.12.17.1551"
             }
         }

@@ -7,11 +7,14 @@ namespace Semitexa\Os\Application\Payload\Request;
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\NotesSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 
 /**
  * Save the signed-in person's note from the Notes app.
  */
+#[PartOfApp(NotesSkill::class)]
 #[AsProtectedPayload(
     path: '/os/notes',
     methods: ['POST'],

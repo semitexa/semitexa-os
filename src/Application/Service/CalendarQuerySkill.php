@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\PlatformUi\Domain\Contract\CalendarEventRepositoryInterface;
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolCall;
@@ -18,6 +19,7 @@ use Semitexa\Core\Tool\ToolResult;
  * intents like "what's on my schedule tomorrow?" or "am I free Friday?"
  * resolve. Read-only; the Calendar UI-skill is for opening/editing.
  */
+#[PartOfApp(CalendarSkill::class)]
 #[AsTool(
     name: 'calendar-lookup',
     summary: "Report what's on the user's calendar for a day or range.",

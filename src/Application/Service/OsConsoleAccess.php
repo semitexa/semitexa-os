@@ -4,16 +4,25 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Assistant\Application\Service\SkillRegistry;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Discovery\AttributeDiscovery;
+use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Tool\AppAccessDecision;
 use Semitexa\Core\Tool\ToolAudience;
+use Semitexa\Core\Tool\UnknownAppException;
 use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Os\Auth\OsDesktopPrincipal;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 use Semitexa\Os\Domain\Contract\OsSurfaceSkillInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
@@ -25,6 +34,11 @@ use Semitexa\Platform\User\Auth\UserPrincipal;
  * The role rule is the gate's ({@see OsAdminGate::roleOpens()}). Sign-in off
  * opens everything, as the gate does; a request with no console user opens
  * nothing.
+ *
+ * What the site says about an app comes first ({@see CurrentAppAccess}, the
+ * one platform-user's route gate asks): an app that is off, or restricted and
+ * not granted to this person, is not offered, and no answer of the site opens
+ * what the role does not.
  */
 #[AsService]
 final class OsConsoleAccess
@@ -36,8 +50,21 @@ final class OsConsoleAccess
     #[InjectAsReadonly]
     protected AttributeDiscovery $routes;
 
+    #[InjectAsReadonly]
+    protected CurrentAppAccess $apps;
+
+    /** @var array<string, class-string>|null */
+    #[WorkerState('The class of each skill that is a console command, by command name: derived from code, read once per worker; holds no request data.')]
+    private static ?array $commandClasses = null;
+
     /** @param class-string $surface */
     public function opens(string $surface): bool
+    {
+        return $this->siteLets($surface, $this->pathOf($surface)) && $this->roleOpens($surface);
+    }
+
+    /** @param class-string $surface */
+    private function roleOpens(string $surface): bool
     {
         if (!isset($this->policy) || !$this->policy->isRequired()) {
             return true;
@@ -58,8 +85,13 @@ final class OsConsoleAccess
         $path = parse_url($entry, PHP_URL_PATH);
         $route = isset($this->routes) && is_string($path) && $path !== '' ? $this->routes->findRoute($path, 'GET') : null;
         $class = is_array($route) && is_string($route['class'] ?? null) ? $route['class'] : '';
+        if ($class === '' || !class_exists($class)) {
+            return true;
+        }
+        // The route's own path, as the gate reads it: '/os/webapp/{id}', not the address asked for.
+        $template = is_string($route['path'] ?? null) ? $route['path'] : null;
 
-        return $class === '' || !is_a($class, OsSurfacePayloadInterface::class, true) || $this->opens($class);
+        return $this->siteLets($class, $template) && (!is_a($class, OsSurfacePayloadInterface::class, true) || $this->roleOpens($class));
     }
 
     /**
@@ -71,10 +103,6 @@ final class OsConsoleAccess
      */
     public function narrow(ScopedSkillManifest $manifest): ScopedSkillManifest
     {
-        if (!isset($this->policy) || !$this->policy->isRequired()) {
-            return $manifest;
-        }
-
         return $manifest->without(fn (SkillEntry $skill): bool => !$this->offers($skill));
     }
 
@@ -84,6 +112,10 @@ final class OsConsoleAccess
      */
     public function offers(SkillEntry $skill): bool
     {
+        $class = self::classOf($skill);
+        if ($class !== null && !$this->siteLets($class, null)) {
+            return false;
+        }
         if (!isset($this->policy) || !$this->policy->isRequired()) {
             return true;
         }
@@ -132,5 +164,66 @@ final class OsConsoleAccess
         $class = $skill->skillClass;
 
         return is_string($class) && is_a($class, OsSurfaceSkillInterface::class, true) && !$this->opens($class::surface());
+    }
+
+    /**
+     * What the site says to this person about the app $class is part of. No app's class is not the
+     * site's to refuse; one whose app the catalog cannot vouch for is refused, as the gate does.
+     *
+     * @param class-string $class
+     */
+    private function siteLets(string $class, ?string $path): bool
+    {
+        if (!isset($this->apps)) {
+            return true;
+        }
+        try {
+            $app = CurrentAppAccess::catalog()->appOf($class, $path);
+        } catch (UnknownAppException) {
+            return false;
+        }
+
+        return $app === null || $this->apps->decide($app, $this->person()) !== AppAccessDecision::Refused;
+    }
+
+    /** Who the gate would see: with sign-in off, the person at the machine. */
+    private function person(): ?AuthenticatableInterface
+    {
+        return !isset($this->policy) || !$this->policy->isRequired() ? new OsDesktopPrincipal() : AuthContextStore::getUser();
+    }
+
+    /** @param class-string $surface */
+    private function pathOf(string $surface): ?string
+    {
+        foreach (isset($this->routes) ? $this->routes->getRoutes() : [] as $route) {
+            if (($route['class'] ?? null) === $surface && is_string($route['path'] ?? null)) {
+                return $route['path'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The class behind a skill. A console command's entry names only the command.
+     *
+     * @return class-string|null
+     */
+    private static function classOf(SkillEntry $skill): ?string
+    {
+        if ($skill->skillClass !== null) {
+            return class_exists($skill->skillClass) ? $skill->skillClass : null;
+        }
+        if (self::$commandClasses === null) {
+            $found = [];
+            foreach (SkillRegistry::skillClasses(new ClassDiscovery()) as $class) {
+                foreach ((new \ReflectionClass($class))->getAttributes(AsCommand::class) as $command) {
+                    $found[$command->newInstance()->name] = $class;
+                }
+            }
+            self::$commandClasses = $found;
+        }
+
+        return self::$commandClasses[$skill->sourceCommand ?? ''] ?? null;
     }
 }

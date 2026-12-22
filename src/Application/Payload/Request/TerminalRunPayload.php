@@ -8,12 +8,15 @@ use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\TerminalSkill;
 
 /**
  * Runs one console-channel skill from the Terminal. The Terminal posted to
  * /os/skill, whose runner knows only the web and ui channels, so every
  * command it listed answered "Unknown skill".
  */
+#[PartOfApp(TerminalSkill::class)]
 #[AsProtectedPayload(
     path: '/os/terminal/run',
     methods: ['POST'],

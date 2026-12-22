@@ -1746,6 +1746,7 @@
                 + '<div class="os-win__body"><iframe src="' + esc(d.entry || 'about:blank') + '" title="' + esc(d.title) + '"></iframe></div>'
                 + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(dir => '<div class="os-win__rs" data-dir="' + dir + '"></div>').join('');
             node.addEventListener('mousedown', () => focusDialog(d.id));
+            watchClosedApp(node.querySelector('iframe'));
             // A window opened at a record (?ref=) is named after the record: its
             // page's own <title>, so five open user cards are told apart.
             if (typeof d.entry === 'string' && /[?&]ref=/.test(d.entry)) {
@@ -1764,6 +1765,27 @@
             bindWindowResize(node, d.id);
             winZ[d.id] = ++zTop;
             return node;
+        }
+
+        // An app the site turned off, or took from this person, answers its open window 403 with
+        // X-Os-App-Closed. The shell then asks which windows are left: the server leaves that one
+        // out of the list, so the window only prompts the question and decides nothing.
+        function watchClosedApp(frame) {
+            const recheck = () => fetchDialogs().then(render);
+            frame.addEventListener('load', () => {
+                try {
+                    const win = frame.contentWindow;
+                    const nav = win.performance.getEntriesByType('navigation')[0];
+                    if (nav && nav.responseStatus === 403) { recheck(); return; }
+                    const ask = win.fetch;
+                    win.fetch = function () {
+                        return ask.apply(win, arguments).then((res) => {
+                            if (res.status === 403 && res.headers.has('X-Os-App-Closed')) recheck();
+                            return res;
+                        });
+                    };
+                } catch (err) { /* another origin (a web app): its answers are its own */ }
+            });
         }
 
         // A window keeps its bar on screen (idea-os-window-placement-and-off-screen). The pointer
