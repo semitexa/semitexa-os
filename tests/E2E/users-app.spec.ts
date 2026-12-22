@@ -73,6 +73,13 @@ test('an owner opens Users, opens a user in its own window and renames them', as
             };
         }
     });
+    // The links followed inside the window. One followed wrongly shows here even if it went by unseen,
+    // so the list is checked at the end, when every answer has long been dealt with.
+    const followed: string[] = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === '/unclaimed') followed.push(url.searchParams.get('ref') ?? '');
+    });
     // The answers are held here: each is given to the shell when the test says so.
     const held: Record<string, () => Promise<void>> = {};
     await page.route('**/os/dialog/open', async (route) => {
@@ -129,4 +136,5 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     await source!.waitForLoadState('load');
     await give('three');
     expect(new URL(source!.url()).search).toBe('?ref=four');
+    expect(followed).toEqual(['two', 'four']);
 });
