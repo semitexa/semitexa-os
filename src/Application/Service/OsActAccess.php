@@ -18,15 +18,14 @@ final class OsActAccess implements ActAccessInterface
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
 
-    public function isLive(string $actId, string $accountId, string $tenantId, \DateTimeImmutable $now): bool
+    public function admit(string $actId, string $accountId, string $tenantId, string $action, \DateTimeImmutable $now): bool
     {
         $act = $this->acts->checkId($actId, $now)->act;
-
-        return $act !== null && $act->targetId === $accountId && $act->tenantId === $tenantId;
-    }
-
-    public function record(string $actId, string $action, \DateTimeImmutable $now): void
-    {
+        if ($act === null || $act->targetId !== $accountId || $act->tenantId !== $tenantId) {
+            return false;
+        }
         $this->acts->record($actId, $action, $now);
+
+        return true;
     }
 }

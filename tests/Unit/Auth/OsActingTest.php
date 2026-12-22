@@ -293,13 +293,12 @@ final class OsActingTest extends TestCase
 
         $access = $this->createWithDependencies(OsActAccess::class, ['acts' => $this->acts]);
         $now = new \DateTimeImmutable();
-        self::assertTrue($access->isLive($act->id, self::ANNA, 'clinic', $now));
-        self::assertFalse($access->isLive($act->id, self::OWNER, 'clinic', $now));
-        self::assertFalse($access->isLive($act->id, self::ANNA, 'shop', $now));
-        $access->record($act->id, 'POST /mcp', $now);
+        self::assertTrue($access->admit($act->id, self::ANNA, 'clinic', 'POST /mcp', $now));
+        self::assertFalse($access->admit($act->id, self::OWNER, 'clinic', 'POST /mcp', $now));
+        self::assertFalse($access->admit($act->id, self::ANNA, 'shop', 'POST /mcp', $now));
         self::assertSame(['POST /mcp'], array_column($this->acts->done($act->id), 'action'));
         $this->leave($there);
-        self::assertFalse($access->isLive($act->id, self::ANNA, 'clinic', $now));
+        self::assertFalse($access->admit($act->id, self::ANNA, 'clinic', 'POST /mcp', $now));
     }
 
     #[Test]
