@@ -59,6 +59,20 @@ test('an owner opens Users, opens a user in its own window and renames them', as
         await expect.poll(() => source!.url(), { timeout: 10_000 }).toBe(origin + link);
     }
 
+    // How many answers the shell has read and acted on. The page itself cannot be asked: one the
+    // person has left gets no word from the shell.
+    await page.evaluate(() => {
+        const shell = window as unknown as { handled: number };
+        shell.handled = 0;
+        for (const read of ['json', 'text'] as const) {
+            const original = Response.prototype[read];
+            Response.prototype[read] = async function (this: Response) {
+                const body = await original.call(this);
+                if (this.url.endsWith('/os/dialog/open')) setTimeout(() => { shell.handled++; }, 0);
+                return body;
+            };
+        }
+    });
     // The answers are held here: each is given to the shell when the test says so.
     const held: Record<string, () => Promise<void>> = {};
     await page.route('**/os/dialog/open', async (route) => {
@@ -67,10 +81,9 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     });
     const give = async (ref: string) => {
         await expect.poll(() => ref in held, { timeout: 10_000 }).toBe(true);
-        const received = page.waitForResponse((r) => r.url().endsWith('/os/dialog/open') && (r.request().postData() ?? '').includes(`ref=${ref}`));
+        const before = await page.evaluate(() => (window as unknown as { handled: number }).handled);
         await held[ref]();
-        await (await received).finished();
-        await page.waitForTimeout(300); // the shell reads it and tells the page
+        await expect.poll(() => page.evaluate(() => (window as unknown as { handled: number }).handled), { timeout: 10_000 }).toBe(before + 1);
     };
     const click = (...hrefs: string[]) => source!.evaluate((links: string[]) => {
         for (const href of links) {
@@ -108,4 +121,12 @@ test('an owner opens Users, opens a user in its own window and renames them', as
     expect(new URL(source!.url()).pathname).toBe('/os/app/users');
     await give('two');
     await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?ref=two');
+
+    await source!.goto('/os/app/users', { waitUntil: 'load' });
+    await click('/unclaimed?ref=three', '/unclaimed?ref=four');
+    await give('four');
+    await expect.poll(() => new URL(source!.url()).search, { timeout: 10_000 }).toBe('?ref=four');
+    await source!.waitForLoadState('load');
+    await give('three');
+    expect(new URL(source!.url()).search).toBe('?ref=four');
 });
