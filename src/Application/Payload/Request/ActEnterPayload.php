@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Payload\Request;
 
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Attribute\AsPublicPayload;
 use Semitexa\Core\Attribute\RateLimit;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
 use Semitexa\Ssr\Application\Service\Seo\Sitemap\NotInSitemap;
 
 /**
@@ -18,7 +18,7 @@ use Semitexa\Ssr\Application\Service\Seo\Sitemap\NotInSitemap;
 #[AsPublicPayload(
     path: self::PATH,
     methods: ['GET'],
-    responseWith: OsActResource::class,
+    responseWith: ResourceResponse::class,
 )]
 final class ActEnterPayload
 {

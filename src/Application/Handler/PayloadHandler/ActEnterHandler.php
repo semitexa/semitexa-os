@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -11,17 +12,16 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\HttpStatus;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
-use Semitexa\Core\Tenant\TenantContextAccess;
-use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Request\ActEnterPayload;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
+use Semitexa\Os\Application\Service\OsActBanner;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsSiteAddress;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 
 /** Follows the one-time link: this session acts as the user from here on, and the console opens. */
-#[AsPayloadHandler(payload: ActEnterPayload::class, resource: OsActResource::class)]
+#[AsPayloadHandler(payload: ActEnterPayload::class, resource: ResourceResponse::class)]
 final class ActEnterHandler implements TypedHandlerInterface
 {
     #[InjectAsMutable]
@@ -36,26 +36,24 @@ final class ActEnterHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
 
-    /** The site the request is for; absent without tenancy. */
-    #[InjectAsReadonly(optional: true)]
-    protected TenantContextStoreInterface $tenants;
+    #[InjectAsReadonly]
+    protected OsSiteAddress $sites;
 
     #[InjectAsMutable]
     protected Request $request;
 
-    public function handle(ActEnterPayload $payload, OsActResource $resource): OsActResource
+    public function handle(ActEnterPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         $resource->setHeader('Cache-Control', 'no-store');
         $resource->setHeader('Referrer-Policy', 'no-referrer');
         if ($payload->getLink() === '') {
             return $resource->setRedirect($this->policy->shellPath(), HttpStatus::SeeOther->value);
         }
-        $site = isset($this->tenants) ? (string) TenantContextAccess::tenantId($this->tenants->tryGet()) : '';
         $client = OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null);
-        $handle = isset($this->session) ? $this->acts->accept($payload->getLink(), $site, $client, new \DateTimeImmutable()) : null;
+        $handle = isset($this->session) ? $this->acts->accept($payload->getLink(), $this->sites->here(), $client, new \DateTimeImmutable()) : null;
         if ($handle === null) {
-            return $resource->setStatusCode(HttpStatus::Gone->value)
-                ->saying('This link does not work any more', 'It works once, within a minute, on the site it was made for. Open the user again and sign in as them once more.');
+            // Said in a dialog of the desktop the owner came from: this site may have nobody signed in.
+            return $resource->setRedirect((string) $this->sites->of($payload->getFrom()) . $this->policy->shellPath() . '?' . OsActBanner::LATE, HttpStatus::SeeOther->value);
         }
         $this->admins->actUnder($this->session, $handle, $payload->getFrom());
 
