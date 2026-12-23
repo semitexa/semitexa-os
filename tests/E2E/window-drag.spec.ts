@@ -68,11 +68,11 @@ test('a window dragged past the right and bottom edges keeps its bar on screen',
         const box = await bar.boundingBox();
         expect(box, what).not.toBeNull();
         if (!box) return;
-        // The window stops with 120px inside; its bar starts 1px in, after the frame's border.
-        expect(Math.abs(box.x - (width - 120)), what + ': 120px of it stay on screen (at ' + box.x + ')').toBeLessThanOrEqual(2);
+        // The window stops with 160px inside; its bar starts 1px in, after the frame's border.
+        expect(Math.abs(box.x - (width - 160)), what + ': 160px of it stay on screen (at ' + box.x + ')').toBeLessThanOrEqual(2);
         expect(box.y + box.height, what + ': its bottom is on screen').toBeLessThanOrEqual(height);
-        // The window stops with its whole 36px bar inside the layer's bottom edge, the viewport's.
-        expect(Math.abs(box.y - (height - 36)), what + ': all 36px of the bar stay on screen (at ' + box.y + ')').toBeLessThanOrEqual(2);
+        // The window stops with its whole 48px bar over the taskbar, 60px high.
+        expect(Math.abs(box.y - (height - 60 - 48)), what + ': all 48px of the bar stay on screen (at ' + box.y + ')').toBeLessThanOrEqual(2);
     };
     await inside(1280, 800, 'dragged out');
 
@@ -147,9 +147,9 @@ test('a window minimized across a reload opens whole when restored', async ({ pa
 /**
  * Review, os#71: the resize floors were measured when the window was made, so after the browser
  * shrank below a window's 260px minimum the pointer still could not make it narrower than 260.
- * They are now measured when the resize starts: on a 240px-wide layer the floor is 224.
+ * On a 240px-wide layer, a phone's, the window is all of it, and a drag of its edge changes nothing.
  */
-test('the resize floor follows a layer that shrank after the window opened', async ({ page }) => {
+test('a window fills a phone-wide layer that shrank after it opened, and its edge does not move', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page);
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
@@ -173,14 +173,15 @@ test('the resize floor follows a layer that shrank after the window opened', asy
     await page.mouse.move(grip.x + 600, grip.y + grip.height / 2, { steps: 12 });
     await page.mouse.up();
 
-    const width = await win.evaluate((n) => (n as HTMLElement).style.width);
-    expect(width, 'squeezed to the floor of a 240px layer: 240 - 16').toBe('224px');
+    // verify:accept-test-change a phone's window has no width of its own to squeeze any more: what is seen is checked, not the inline style
+    const box = await win.boundingBox();
+    expect([box?.x, box?.width], 'the whole 240px layer').toEqual([0, 240]);
 });
 
 /**
  * Fable's read of os#71: the left edge's resize handle could carry a window parked at the right
  * stop wholly off screen, and a window wider than a browser that shrank kept its close button
- * outside. The resize keeps the bar's 120px inside, and no window is wider than the layer.
+ * outside. The resize keeps the bar's 160px inside, and no window is wider than the layer.
  */
 test('resizing from the left edge keeps the bar on screen, and a big window fits a shrunk browser', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -211,7 +212,7 @@ test('resizing from the left edge keeps the bar on screen, and a big window fits
     const after = await win.boundingBox();
     expect(after).not.toBeNull();
     if (!after) return;
-    expect(Math.abs(after.x - (1280 - 120)), 'the left edge stops 120px inside (at ' + after.x + ')').toBeLessThanOrEqual(2);
+    expect(Math.abs(after.x - (1280 - 160)), 'the left edge stops 160px inside (at ' + after.x + ')').toBeLessThanOrEqual(2);
 
     // Make it wide from the left, then shrink the browser below its width.
     await page.mouse.move(after.x + 2, after.y + after.height / 2);

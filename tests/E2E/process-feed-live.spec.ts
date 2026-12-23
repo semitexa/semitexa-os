@@ -21,11 +21,7 @@ async function enterShell(page: Page): Promise<void> {
         page.locator('form button[type="submit"], form input[type="submit"]').first().click(),
     ]);
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
-    await page.locator('[data-act="awaken"]').click();
-    // A returning user is offered their snapshot; a fresh one goes straight in.
-    const resume = page.locator('[data-act="enter-continue"], [data-act="enter-fresh"]').first();
-    await expect(resume.or(page.locator('.os-modebtn').first())).toBeVisible({ timeout: 10_000 });
-    if (await resume.isVisible()) await resume.click();
+    await expect(page.locator('.os-modebtn').first()).toBeVisible({ timeout: 10_000 });
 }
 
 function report(page: Page, body: object): Promise<number> {

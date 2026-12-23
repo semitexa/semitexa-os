@@ -1,0 +1,84 @@
+/* The variables Semitexa OS is drawn with: the shell (shell.css) and the page inside each of its
+   windows (app.css) read these and no colours of their own. A site's theme (#[AsOsTheme], see
+   OsThemeCss) and a person's skin set them again after this file. */
+:root {
+  color-scheme: dark;
+  --os-topbar-h: 60px; /* the topbar, and the top of the window layer below it */
+  --accent: #37b7ff;
+  --accent-rgb: 55, 183, 255;
+  --os-on-accent: #04121f;
+  --os-surface-rgb: 15, 23, 42;
+  --os-text: #eaf2ff;
+  --os-bg:
+    radial-gradient(1100px 620px at 18% 8%, rgba(14,165,233,.18), transparent 60%),
+    radial-gradient(900px 560px at 86% 4%, rgba(56,189,248,.10), transparent 55%),
+    linear-gradient(160deg, #0f172a, #17233b);
+  /* Derived chrome tokens — every non-accent text tier, panel fill and hairline
+     in the shell resolves through these, so the light block below (and any
+     generated skin) retunes the WHOLE chrome, not just the core surfaces. */
+  --os-text-2: #cdd9ee;      /* bright secondary text */
+  --os-text-3: #a8b4cc;      /* secondary text / controls */
+  --os-text-mute: #93a1bd;   /* muted text */
+  --os-text-dim: #8593af;    /* dim text / eyebrows */
+  --os-text-faint: #7d8ba7;  /* faintest text / ids */
+  --os-panel-rgb: 30, 41, 59;    /* slate panel fills (rgba alpha stays per-use) */
+  --os-line-rgb: 148, 163, 184;  /* hairlines + borders */
+  --os-deep-rgb: 10, 16, 26;     /* deep surfaces: x-ray rail, window bodies */
+  --os-ink-rgb: 2, 8, 23;        /* input wells */
+  --os-ok: #5eead4;
+  --os-warn: #f5c451;
+  --os-danger: #ff6b82;
+  --os-code: #8aa6cc;            /* monospaced readout text */
+  --os-chill-text: #ece4fb;      /* chill zone (purple) text */
+  --os-chill-sub: #a99cc4;
+  --os-glow-rgb: 14, 165, 233;   /* the light behind a stage */
+  --os-shadow-rgb: 2, 8, 23;
+  /* A window's frame (see .os-win) */
+  --os-win-bar: #1a2740;
+  --os-win-body: #111b2e;
+  --os-win-line: #33435f;
+  --os-win-text: #eaf2ff;
+  --os-win-icon: #a8b4cc;
+  --os-win-btn: #2a3956;
+  /* The lightness an app's tint is drawn at, to read on a panel */
+  --os-tint-l: .79;
+  --os-taskbar-h: 0px; /* the bar of open windows; set while there are any */
+}
+/* Light mode — the shell chrome flips its core surfaces; the JS resolves
+ * auto/dark/light to a concrete data-skin-mode on <html>. A generated skin's
+ * light palette overrides these via the injected #os-skin block. */
+:root[data-skin-mode="light"] {
+  color-scheme: light;
+  --accent: #1a72a6;
+  --accent-rgb: 26, 114, 166;
+  --os-on-accent: #ffffff;
+  --os-surface-rgb: 255, 255, 255;
+  --os-text: #16222e;
+  --os-bg:
+    radial-gradient(1100px 620px at 18% 8%, rgba(14,165,233,.10), transparent 60%),
+    radial-gradient(900px 560px at 86% 4%, rgba(56,189,248,.08), transparent 55%),
+    linear-gradient(160deg, #eef3fa, #dde7f3);
+  --os-text-2: #243447;
+  --os-text-3: #3b4c61;
+  --os-text-mute: #55677e;
+  --os-text-dim: #5a6c84;
+  --os-text-faint: #62748c;
+  --os-panel-rgb: 255, 255, 255;
+  --os-line-rgb: 100, 116, 139;
+  --os-deep-rgb: 222, 232, 244;
+  --os-ink-rgb: 255, 255, 255;
+  --os-shadow-rgb: 2, 8, 23;
+  --os-ok: #0b6b59;
+  --os-warn: #8f6a10;
+  --os-danger: #ae2a42;
+  --os-code: #3d5a7e;
+  --os-win-bar: #ffffff;
+  --os-win-body: #f7f9fc;
+  --os-win-line: #cdd6e2;
+  --os-win-text: #16222e;
+  --os-win-icon: #4b5c71;
+  --os-win-btn: #e6ecf3;
+  --os-tint-l: .53;
+  --os-chill-text: #35284f;
+  --os-chill-sub: #6a5b8e;
+}

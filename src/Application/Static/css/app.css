@@ -1,0 +1,77 @@
+/* The page inside a window of Semitexa OS. The kit's own variables follow the OS's here, so a page
+   built with platform-ui looks as the window around it does; `body.os-app` is the look of a page
+   that writes its own markup. The colours are tokens.css's; js/app-theme-sync.js brings the site's
+   theme, the person's skin and the light or dark mode over from the shell. */
+:root {
+  --font-ui: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --os-card: rgb(var(--os-panel-rgb));
+  --os-field: color-mix(in srgb, rgb(var(--os-ink-rgb)) 55%, var(--os-win-body));
+  --os-hairline: rgba(var(--os-line-rgb), .24);
+
+  --ui-font-sans: var(--font-ui);
+  --ui-font-mono: var(--font-mono);
+  --ui-surface-page: var(--os-win-body);
+  --ui-surface-panel: var(--os-card);
+  --ui-surface-raised: var(--os-card);
+  --ui-surface-sunken: rgba(var(--os-line-rgb), .1);
+  --ui-border-subtle: var(--os-hairline);
+  --ui-border-strong: rgba(var(--os-line-rgb), .55);
+  --ui-text-primary: var(--os-text);
+  --ui-text-muted: var(--os-text-mute);
+  --ui-accent-brand: var(--accent);
+  --ui-accent-brand-contrast: var(--os-on-accent);
+  --ui-text-on-accent: var(--os-on-accent);
+  --ui-focus-ring: var(--accent);
+  --ui-state-success: var(--os-ok);
+  --ui-state-warning: var(--os-warn);
+  --ui-state-danger: var(--os-danger);
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 10px;
+  --ui-radius-lg: 14px;
+}
+
+.os-app, .os-app * { box-sizing: border-box; }
+html:has(> .os-app) { height: 100%; }
+.os-app {
+  margin: 0; min-height: 100%; padding: 28px 32px 32px;
+  background: var(--os-win-body); color: var(--os-text-2);
+  font: 400 15px/1.5 var(--font-ui);
+}
+.os-app h1, .os-app h2 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; color: var(--os-text); }
+.os-app h3 { margin: 32px 0 14px; font-size: 16px; line-height: 1.3; font-weight: 600; color: var(--os-text); }
+.os-app .sub { margin: 4px 0 24px; font-size: 14px; color: var(--os-text-mute); }
+.os-app a { color: var(--accent); }
+.os-app code { font-family: var(--font-mono); font-size: .9em; }
+
+.os-app label { font-size: 14px; color: var(--os-text-3); }
+.os-app input:not([type=checkbox], [type=radio]), .os-app select, .os-app textarea {
+  background: var(--os-field); color: var(--os-text); font: inherit;
+  border: 1px solid rgba(var(--os-line-rgb), .38); border-radius: 10px; outline: none;
+}
+.os-app input:not([type=checkbox], [type=radio]), .os-app select { min-height: 42px; padding: 0 14px; }
+.os-app input[type=checkbox], .os-app input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.os-app ::placeholder { color: var(--os-text-dim); opacity: 1; }
+.os-app input:focus-visible, .os-app select:focus-visible, .os-app textarea:focus-visible {
+  border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .2);
+}
+
+.os-app button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 10px;
+  background: var(--accent); color: var(--os-on-accent); font: 600 14px/1 var(--font-ui); cursor: pointer;
+}
+.os-app button[hidden] { display: none; }
+.os-app button:hover:not(:disabled) { filter: brightness(1.07); }
+.os-app button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-app button:disabled { opacity: .5; cursor: default; }
+.os-app button.quiet { background: transparent; border-color: rgba(var(--os-line-rgb), .4); color: var(--os-text-2); }
+.os-app button.quiet:hover:not(:disabled) { background: rgba(var(--os-line-rgb), .14); filter: none; }
+
+.os-app .card { background: var(--os-card); border: 1px solid var(--os-hairline); border-radius: 14px; padding: 16px 18px; }
+.os-app table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.os-app th { padding: 10px 12px; text-align: left; font-weight: 500; color: var(--os-text-mute); border-bottom: 1px solid rgba(var(--os-line-rgb), .38); }
+.os-app td { padding: 12px; border-bottom: 1px solid var(--os-hairline); }
+.os-app .num { text-align: right; font-variant-numeric: tabular-nums; }
+.os-app .empty { color: var(--os-text-mute); font-size: 14px; }
+@media (max-width: 640px) { .os-app { padding: 20px 16px 24px; } }

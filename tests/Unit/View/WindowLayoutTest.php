@@ -6,6 +6,7 @@ namespace Semitexa\Os\Tests\Unit\View;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 use Twig\Loader\ChainLoader;
@@ -39,6 +40,10 @@ final class WindowLayoutTest extends TestCase
         foreach (['[semantic_head]', '[asset_head]', '[asset_body]', 'href="/skin.css"', 'src="/os/js/app-theme-sync.js"'] as $piece) {
             self::assertStringContainsString($piece, $html, $piece);
         }
+        // The same head a page written by a handler gets, over the site's skin.
+        $ours = preg_replace('#/assets/os/([^"?]+)\?[^"]*#', '/os/$1', OsAppHead::html());
+        $theirs = preg_replace('/>\s+</', '><', substr($html, (int) strpos($html, 'href="/skin.css"')));
+        self::assertStringContainsString((string) $ours, (string) $theirs);
         self::assertStringContainsString('data-theme="studio" data-skin="paper"', $html);
         self::assertStringNotContainsString('shell', strtolower($html), 'a window has none of the shell\'s chrome');
     }

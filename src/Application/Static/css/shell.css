@@ -6,7 +6,7 @@
    X-Ray observability rail. Window is just one surface type, not the frame.
    Fonts from design-extras.css (Syne / IBM Plex).
    An app's own colours and type come through #[AsOsTheme] (OsThemeCss), which
-   sets the variables below and never a rule. Lucide icons via CDN.
+   sets the variables of tokens.css and never a rule. Lucide icons via CDN.
    ============================================================ */
 
 * { box-sizing: border-box; }
@@ -15,75 +15,6 @@ body {
     font-family: var(--font-ui), system-ui, sans-serif;
     color: var(--os-text);
     background: var(--os-bg);
-}
-:root {
-  color-scheme: dark;
-  --os-topbar-h: 60px; /* the topbar, and the top of the window layer below it */
-  --accent: #37b7ff;
-  --accent-rgb: 55, 183, 255;
-  --os-surface-rgb: 15, 23, 42;
-  --os-text: #eaf2ff;
-  --os-bg:
-    radial-gradient(1100px 620px at 18% 8%, rgba(14,165,233,.18), transparent 60%),
-    radial-gradient(900px 560px at 86% 4%, rgba(56,189,248,.10), transparent 55%),
-    linear-gradient(160deg, #0f172a, #17233b);
-  /* Derived chrome tokens — every non-accent text tier, panel fill and hairline
-     in the shell resolves through these, so the light block below (and any
-     generated skin) retunes the WHOLE chrome, not just the core surfaces. */
-  --os-text-2: #cdd9ee;      /* bright secondary text */
-  --os-text-3: #a8b4cc;      /* secondary text / controls */
-  --os-text-mute: #8d9bb8;   /* muted text */
-  --os-text-dim: #6f7d99;    /* dim text / eyebrows */
-  --os-text-faint: #5d6b86;  /* faintest text / ids */
-  --os-panel-rgb: 30, 41, 59;    /* slate panel fills (rgba alpha stays per-use) */
-  --os-line-rgb: 148, 163, 184;  /* hairlines + borders */
-  --os-deep-rgb: 10, 16, 26;     /* deep surfaces: x-ray rail, window bodies */
-  --os-ink-rgb: 2, 8, 23;        /* input wells */
-  --os-ok: #5eead4;
-  --os-warn: #f5c451;
-  --os-danger: #ff6b82;
-  --os-code: #8aa6cc;            /* monospaced readout text */
-  --os-chill-text: #ece4fb;      /* chill zone (purple) text */
-  --os-chill-sub: #a99cc4;
-  --os-glow-rgb: 14, 165, 233;   /* the light behind a stage */
-  --os-shadow-rgb: 2, 8, 23;
-  /* A window's frame, the same navy in both modes (see .os-win) */
-  --os-win-bar: #143a5e;
-  --os-win-body: #0a1a2f;
-  --os-win-line: #24405f;
-  --os-win-text: #d6e6ff;
-  --os-win-icon: #9fc4ec;
-  --os-win-btn: #1c3350;
-}
-/* Light mode — the shell chrome flips its core surfaces; the JS resolves
- * auto/dark/light to a concrete data-skin-mode on <html>. A generated skin's
- * light palette overrides these via the injected #os-skin block. */
-:root[data-skin-mode="light"] {
-  color-scheme: light;
-  --accent: #1e7fb8;
-  --accent-rgb: 30, 127, 184;
-  --os-surface-rgb: 255, 255, 255;
-  --os-text: #16222e;
-  --os-bg:
-    radial-gradient(1100px 620px at 18% 8%, rgba(14,165,233,.10), transparent 60%),
-    radial-gradient(900px 560px at 86% 4%, rgba(56,189,248,.08), transparent 55%),
-    linear-gradient(160deg, #eef3fa, #dde7f3);
-  --os-text-2: #243447;
-  --os-text-3: #3b4c61;
-  --os-text-mute: #55677e;
-  --os-text-dim: #6e8098;
-  --os-text-faint: #8593a8;
-  --os-panel-rgb: 255, 255, 255;
-  --os-line-rgb: 100, 116, 139;
-  --os-deep-rgb: 222, 232, 244;
-  --os-ink-rgb: 255, 255, 255;
-  --os-shadow-rgb: 2, 8, 23;
-  --os-ok: #0e8a72;
-  --os-warn: #8f6a10;
-  --os-danger: #c2314b;
-  --os-code: #3d5a7e;
-  --os-chill-text: #35284f;
-  --os-chill-sub: #6a5b8e;
 }
 /* Dark-tuned one-offs that sit on colored tints — retuned for light. */
 :root[data-skin-mode="light"] .os-refuse__reason { color: #8c2f42; }
@@ -98,38 +29,24 @@ body {
 @keyframes slideIn { from{opacity:0;transform:translateX(24px)} to{opacity:1;transform:translateX(0)} }
 @keyframes cueIn { from{opacity:0;transform:translateY(14px) scale(.96)} to{opacity:1;transform:translateY(0) scale(1)} }
 
-.hidden { display: none !important; }
-.os-root { position: fixed; inset: 0; overflow: hidden; z-index: 2; } /* above the graph (#weave-layer z1), below dialogs (#wm-layer z50) */
+:root.os-has-taskbar { --os-taskbar-h: 60px; }
+/* An app's own tint: the theme's accent, its hue turned a little each way, so apps differ and
+   still belong to one palette. A grey accent stays grey. */
+[data-tint] { --tint: var(--accent); }
+@supports (color: oklch(from red l c h)) {
+  [data-tint] { --tint: oklch(from var(--accent) var(--os-tint-l) min(c, .15) calc(h + var(--turn, 0))); }
+}
+[data-tint="1"] { --turn: 38; }
+[data-tint="2"] { --turn: -42; }
+[data-tint="3"] { --turn: 76; }
+[data-tint="4"] { --turn: -84; }
+[data-tint="5"] { --turn: 128; }
 
-/* ---------- Awakening ---------- */
-.os-awaken { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(900px 720px at 50% 44%, rgba(var(--os-glow-rgb),.16), transparent 62%); }
-.os-awaken__grid { position: absolute; inset: 0; background-image: radial-gradient(rgba(var(--os-line-rgb),.08) 1px, transparent 1px);
-    background-size: 46px 46px; mask-image: radial-gradient(720px 520px at 50% 50%, #000, transparent 74%); }
-.os-awaken__brand { position: absolute; top: 34px; left: 36px; font-family: var(--font-display); font-weight: 800; letter-spacing: -.03em; font-size: 24px; color: var(--os-text-2); }
-.os-brand-os { font-size: 13px; font-family: var(--font-mono); color: var(--os-text-faint); letter-spacing: .1em; vertical-align: middle; }
-.os-brand-accent { color: var(--accent); }
-.os-orb { position: relative; width: 240px; height: 240px; display: grid; place-items: center; cursor: pointer; }
-.os-orb__ring { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; border-radius: 50%; border: 1px solid rgba(var(--accent-rgb),.5); animation: ring 3s ease-out infinite; }
-.os-orb__ring.delay { border-color: rgba(var(--accent-rgb),.4); animation-delay: 1.5s; }
-.os-orb__core { position: relative; width: 140px; height: 140px; border-radius: 50%;
-    background: radial-gradient(circle at 40% 35%, rgba(var(--accent-rgb),.42), rgba(var(--os-surface-rgb),.92));
-    border: 1.5px solid rgba(var(--accent-rgb),.6); display: grid; place-items: center; animation: breathe 3.4s ease-in-out infinite; }
-.os-awaken__cap { margin-top: 36px; text-align: center; }
-.os-awaken__cap h1 { font-family: var(--font-display); font-weight: 700; font-size: 40px; letter-spacing: -.02em; color: var(--os-text); margin: 0; }
-.os-awaken__cap p { font-size: 18px; color: var(--os-text-mute); margin: 10px 0 0; }
-.os-awaken__auth { margin-top: 36px; font-family: var(--font-mono); font-size: 16px; letter-spacing: .14em; color: var(--accent); text-transform: uppercase; }
-.os-snapshot { margin-top: 34px; width: 560px; max-width: calc(100vw - 48px); background: rgba(var(--os-surface-rgb),.78);
-    border: 1px solid rgba(var(--os-line-rgb),.25); border-radius: 18px; backdrop-filter: blur(14px);
-    box-shadow: 0 20px 45px rgba(var(--os-shadow-rgb),.5); padding: 28px 30px; animation: riseIn .42s cubic-bezier(.22,1,.36,1); }
-.os-snapshot__eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
-.os-snapshot__title { font-family: var(--font-display); font-weight: 700; font-size: 28px; color: var(--os-text); margin: 14px 0 4px; }
-.os-snapshot__rows { display: flex; flex-direction: column; gap: 10px; margin: 18px 0 24px; }
-.os-snapshot__row { display: flex; align-items: center; gap: 12px; font-size: 16px; color: var(--os-text-2); }
-.os-snapshot__row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.os-snapshot__row .dot.mute { background: var(--os-text-dim); }
-.os-snapshot__row .sub { color: var(--os-text-mute); }
-.os-snapshot__actions { display: flex; gap: 12px; }
+.hidden { display: none !important; }
+/* No stacking level of its own: the desktop (.os-main, 2) lies under the windows (#wm-layer, 50), the
+   topbar, the taskbar and the chat (60) over them, the graph (#weave-layer, 1) behind it all. */
+.os-root { position: absolute; inset: 0; overflow: hidden; }
+
 .os-btn-primary { height: 46px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb),.6); background: rgba(var(--accent-rgb),.16);
     color: var(--os-text); font: 600 15px var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 22px; }
 .os-btn-primary:hover { background: rgba(var(--accent-rgb),.26); }
@@ -147,8 +64,8 @@ body {
 .os-topbar__clock:hover { background: rgba(var(--os-surface-rgb),.55); border-color: rgba(var(--accent-rgb),.35); }
 .os-clock__ico { display: flex; align-items: center; color: var(--accent); }
 .os-clock__text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.12; }
-.os-clock__time { font-family: var(--font-mono); font-size: 17px; font-weight: 700; letter-spacing: .02em; color: var(--os-text); }
-.os-clock__date { font-family: var(--font-ui); font-size: 11px; color: var(--os-text-mute); letter-spacing: .03em; }
+.os-clock__time { font-family: var(--font-ui); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--os-text); }
+.os-clock__date { font-family: var(--font-ui); font-size: 12px; color: var(--os-text-mute); letter-spacing: .03em; }
 .os-modeswitch { grid-column: 2; display: flex; align-items: center; gap: 6px; background: rgba(var(--os-panel-rgb),.5);
     border: 1px solid rgba(var(--os-line-rgb),.18); border-radius: 999px; padding: 4px; }
 .os-modebtn { height: 32px; padding: 0 16px; border-radius: 999px; border: none; background: transparent; color: var(--os-text-3);
@@ -191,7 +108,7 @@ body {
 .os-topbar__user { display: flex; align-items: center; gap: 14px; padding-left: 6px; border-left: 1px solid rgba(var(--os-line-rgb),.18); font-size: 13px; color: var(--os-text-3); }
 .os-topbar__user .uid { font-family: var(--font-mono); color: var(--os-text-faint); }
 
-.os-main { flex: 1; position: relative; display: flex; min-height: 0; }
+.os-main { flex: 1; position: relative; z-index: 2; display: flex; min-height: 0; }
 .os-stage { flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .os-scroll { flex: 1; display: flex; flex-direction: column; padding: 38px 44px 160px; overflow: auto; }
 
@@ -219,9 +136,6 @@ body {
 .os-typing span:nth-child(2) { animation-delay: .18s; }
 .os-typing span:nth-child(3) { animation-delay: .36s; }
 @keyframes osTyping { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: 1; } }
-.os-resumed { margin-top: 30px; display: inline-flex; align-items: center; gap: 12px; background: rgba(var(--os-panel-rgb),.45);
-    border: 1px solid rgba(var(--os-line-rgb),.2); border-radius: 14px; padding: 14px 20px; font-size: 15px; color: var(--os-text-3); }
-.os-resumed b { color: var(--os-text-2); font-weight: 500; }
 
 /* ---------- Loop HUD ---------- */
 .os-loop { max-width: 1000px; margin: 0 auto; width: 100%; animation: riseIn .4s cubic-bezier(.22,1,.36,1); }
@@ -389,18 +303,6 @@ body {
 .os-nedit__foot { display: flex; align-items: center; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid rgba(var(--os-line-rgb),.18); }
 
 /* ---------- Focus ---------- */
-.os-focus { max-width: 1040px; margin: 0 auto; width: 100%; }
-.os-focus__eyebrow { display: flex; align-items: center; gap: 12px; }
-.os-focus__eyebrow .tag { font-family: var(--font-mono); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
-.os-focus__eyebrow .note { font-size: 14px; color: var(--os-text-dim); }
-.os-focus__title { font-family: var(--font-display); font-weight: 700; font-size: 40px; letter-spacing: -.02em; color: var(--os-text); margin: 8px 0 26px; }
-.os-focus__items { display: flex; flex-direction: column; gap: 14px; }
-.os-focus-item { background: rgba(var(--os-panel-rgb),.45); border: 1px solid rgba(var(--os-line-rgb),.2); border-radius: 16px; padding: 20px 22px; }
-.os-focus-item.crit { border-color: rgba(255,107,130,.3); }
-.os-focus-item__head { display: flex; align-items: center; gap: 12px; }
-.os-focus-item__tier { font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; border-radius: 999px; padding: 4px 12px; }
-.os-focus-item__title { font-family: var(--font-display); font-weight: 700; font-size: 19px; color: var(--os-text); }
-.os-focus-item__detail { font-size: 16px; color: var(--os-text-3); line-height: 1.5; margin-top: 10px; }
 
 /* ---------- Chill ---------- */
 /* Chill leisure zone — calm purple backdrop on the stage, an intent-first hero
@@ -448,98 +350,118 @@ body {
 .os-cue__title { font-family: var(--font-display); font-weight: 700; font-size: 16px; color: var(--os-text); }
 .os-cue__body { font-size: 14px; color: var(--os-text-3); line-height: 1.45; margin-top: 8px; }
 
-/* ---------- Focus zone: running apps as classic icons + recents ---------- */
-.os-focus-zone { max-width: 1100px; margin: 0 auto; width: 100%; }
-.os-focus__eyebrow { display: flex; align-items: center; gap: 12px; margin: 14px 0 18px; }
-.os-focus__eyebrow .tag { font-family: var(--font-mono); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
-.os-focus__eyebrow .note { font-size: 14px; color: var(--os-text-dim); }
-.os-iconrow { display: flex; flex-wrap: wrap; gap: 10px; }
+/* ---------- The desktop (Focus): search and the apps ---------- */
+.os-scroll--home { padding: clamp(28px, 7vh, 84px) 24px 120px; }
+.os-focus-zone { max-width: 1000px; margin: 0 auto; width: 100%; }
+.os-home__greet { font: 600 clamp(24px, 2.4vw, 32px)/1.2 var(--font-ui); letter-spacing: -.015em; color: var(--os-text); text-align: center; margin: 0 0 22px; }
+.os-home__h { font: 600 15px var(--font-ui); color: var(--os-text-3); text-align: center; margin: 36px 0 16px; }
+.os-home__hint { font-size: 13px; color: var(--os-text-mute); text-align: center; margin-top: 14px; }
+/* The last row stays centred under the ones above it, as many as there are. */
+.os-iconrow { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 14px; }
 .os-appicon {
-    width: 100px; padding: 14px 8px; border-radius: 14px; border: 1px solid transparent;
-    background: rgba(var(--os-panel-rgb),.45); color: var(--os-text); cursor: pointer;
-    display: flex; flex-direction: column; align-items: center; gap: 9px; font-family: var(--font-ui);
-    transition: border-color 150ms, background 150ms, opacity 150ms;
+    width: 136px; padding: 14px 8px 12px; border-radius: 20px; border: none; background: transparent; color: var(--os-text); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 12px; font-family: var(--font-ui); position: relative;
+    transition: background 150ms;
 }
-.os-appicon:hover { border-color: var(--accent); background: rgba(var(--os-panel-rgb),.85); }
-.os-appicon.active { border-color: rgba(var(--accent-rgb),.75); background: rgba(var(--accent-rgb),.18); }
-.os-appicon.min { opacity: .5; border-style: dashed; }
-.os-appicon.recent { opacity: .7; }
-.os-appicon.recent:hover { opacity: 1; }
-.os-appicon__sym { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: rgba(var(--accent-rgb),.14); color: var(--accent); }
-.os-appicon.min .os-appicon__sym { background: rgba(var(--os-line-rgb),.14); color: var(--os-text-mute); }
-.os-appicon__label { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.os-recents { margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(var(--os-line-rgb),.18); }
-.os-recents__h { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--os-text-dim); margin-bottom: 12px; }
-.os-recents__hint { font-size: 12px; color: var(--os-text-dim); margin-top: 10px; }
-/* "Your apps" — icon + a small remove badge on hover. */
+.os-appicon:hover, .os-launch-tile.first .os-appicon { background: rgba(var(--os-line-rgb),.13); }
+.os-appicon:focus-visible, .os-task:focus-visible, .os-win__ctl button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-appicon__sym { width: 80px; height: 80px; display: flex; align-items: center; justify-content: center; border-radius: 22px; color: var(--tint);
+    background: linear-gradient(160deg, color-mix(in srgb, var(--tint) 20%, rgb(var(--os-panel-rgb))), color-mix(in srgb, var(--tint) 9%, rgb(var(--os-panel-rgb))));
+    box-shadow: 0 1px 2px rgba(var(--os-shadow-rgb),.18), 0 8px 20px rgba(var(--os-shadow-rgb),.16), inset 0 0 0 1px color-mix(in srgb, var(--tint) 24%, transparent);
+    transition: transform 160ms cubic-bezier(.22,1,.36,1); }
+.os-appicon__sym svg { stroke-width: 1.7; }
+.os-appicon:hover .os-appicon__sym { transform: translateY(-2px); }
+.os-appicon:active .os-appicon__sym { transform: scale(.96); }
+.os-appicon__label { font-size: 14.5px; font-weight: 500; line-height: 1.3; max-width: 100%; text-align: center; overflow: hidden; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Open now: a dot under the icon; the window itself is in the taskbar. */
+.os-appicon.running::after { content: ''; position: absolute; top: 98px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--tint); }
+/* A site the person added: a badge to take it away, shown on hover, and always where nothing hovers. */
 .os-appicon-wrap { position: relative; display: inline-flex; }
-.os-appicon-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%;
+.os-appicon-x { position: absolute; top: 6px; right: 20px; width: 26px; height: 26px; border-radius: 50%; padding: 0;
     display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0; transition: opacity .15s;
-    background: rgb(var(--os-panel-rgb)); border: 1px solid rgba(var(--os-line-rgb),.3); color: var(--os-text-2); }
-.os-appicon-wrap:hover .os-appicon-x { opacity: 1; }
+    background: rgb(var(--os-panel-rgb)); border: 1px solid rgba(var(--os-line-rgb),.4); color: var(--os-text-2); }
+.os-appicon-wrap:hover .os-appicon-x, .os-appicon-x:focus-visible { opacity: 1; }
+@media (hover: none) { .os-appicon-x { opacity: 1; } }
 .os-appicon-x:hover { border-color: var(--os-danger); color: var(--os-danger); }
-.os-focus-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 320px; color: var(--os-text-mute); font-size: 16px; text-align: center; }
-.os-focus-empty__hint { font-size: 13px; color: var(--os-text-dim); max-width: 360px; }
 
-/* Focus app launcher — search bar mirrors the intent bar's glass field. */
-.os-launcher { margin: 2px 0 22px; }
-.os-launcher__bar { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 14px; padding: 11px 12px 11px 16px; box-shadow: 0 10px 30px rgba(var(--os-shadow-rgb),.35); backdrop-filter: blur(16px); }
-.os-launcher__bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb),.30), 0 10px 30px rgba(var(--os-shadow-rgb),.35); }
-.os-launcher__ico { display: flex; align-items: center; flex: 0 0 auto; color: var(--accent); }
-.os-launcher__bar input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--os-text); font: 400 16px var(--font-ui); }
-.os-launcher__bar input::placeholder { color: var(--os-text-dim); }
-.os-launcher__clear { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: transparent; border: none; color: var(--os-text-mute); cursor: pointer; }
+.os-launcher__bar { display: flex; align-items: center; gap: 12px; max-width: 620px; height: 56px; margin: 0 auto 36px; padding: 0 10px 0 20px; border-radius: 18px;
+    background: rgb(var(--os-panel-rgb)); border: 1px solid rgba(var(--os-line-rgb),.3); box-shadow: 0 1px 2px rgba(var(--os-shadow-rgb),.12), 0 10px 28px rgba(var(--os-shadow-rgb),.16); transition: border-color 150ms, box-shadow 150ms; }
+.os-launcher__bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb),.18), 0 10px 28px rgba(var(--os-shadow-rgb),.16); }
+.os-launcher__ico { display: flex; align-items: center; flex: 0 0 auto; color: var(--os-text-mute); }
+.os-launcher__bar input { flex: 1; min-width: 0; background: rgb(var(--os-panel-rgb)); border: none; outline: none; color: var(--os-text); font: 400 17px var(--font-ui); text-overflow: ellipsis; }
+.os-launcher__bar input::placeholder { color: var(--os-text-mute); opacity: 1; }
+.os-launcher__clear { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 12px; background: transparent; border: none; color: var(--os-text-mute); cursor: pointer; }
 .os-launcher__clear:hover { color: var(--os-text); background: rgba(var(--os-line-rgb),.14); }
-.os-launcher-grid { margin-top: 16px; }
-.os-launch-tile[hidden] { display: none; } /* beats .os-appicon-wrap inline-flex */
-.os-launcher-empty { display: flex; align-items: center; gap: 10px; margin-top: 16px; color: var(--os-text-mute); font-size: 14px; }
+.os-launch-tile[hidden] { display: none; }
+.os-launcher-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; color: var(--os-text-3); font-size: 15px; }
 .os-launcher-empty[hidden] { display: none; } /* beats the display:flex above */
 .os-launcher-empty b { color: var(--os-text); font-weight: 600; }
 
+/* ---------- Taskbar: the open windows ---------- */
+.os-taskbar { flex: 0 0 var(--os-taskbar-h); height: var(--os-taskbar-h); position: relative; z-index: 60; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    border-top: 1px solid rgba(var(--os-line-rgb),.18); background: rgba(var(--os-surface-rgb),.72); backdrop-filter: blur(16px); }
+.os-taskbar__list { flex: 1; min-width: 0; display: flex; justify-content: safe center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.os-taskbar__list::-webkit-scrollbar { display: none; }
+.os-task { flex: 0 1 auto; min-width: 48px; max-width: 200px; height: 42px; padding: 0 14px 0 11px; display: inline-flex; align-items: center; gap: 9px; border: none; border-radius: 12px; position: relative;
+    background: transparent; color: var(--os-text-2); font: 500 14px var(--font-ui); cursor: pointer; transition: background 150ms; }
+.os-task svg, .os-task [data-lucide] { flex: 0 0 auto; color: var(--tint); }
+.os-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.os-task:hover { background: rgba(var(--os-line-rgb),.14); }
+.os-task.active { background: rgba(var(--os-line-rgb),.2); color: var(--os-text); }
+.os-task.active::after { content: ''; position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--tint); }
+.os-task.min { color: var(--os-text-mute); }
+
 /* ---------- Persistent window layer (#wm-layer) ---------- */
-/* Starts right under the topbar: a window may cover the launcher's search
-   row, which is part of the desktop, not the screen's edge. It started 112px
-   down and windows stopped over the search row as if it were the top. */
-#wm-layer { position: fixed; inset: var(--os-topbar-h) 0 0 0; pointer-events: none; z-index: 50; }
+/* Between the topbar and the taskbar: neither is ever covered, by a maximized window either. */
+#wm-layer { position: fixed; inset: var(--os-topbar-h) 0 var(--os-taskbar-h) 0; pointer-events: none; z-index: 50; }
 #wm-layer[hidden] { display: none; }
-/* Canonical Semitexa dialog frame — kept IDENTICAL to the native semitexa-wm
-   frame drawn in OS mode (semitexa-wm.c): navy titlebar #143a5e + 2px cyan
-   accent underline, coral close, navy-filled min/max buttons, rounded corners.
-   Change both together (see var/docs/os-window-spec.md); an app's theme
-   recolours this one only. */
+/* The dialog frame. A window is a place to work in: it opens as large as is comfortable on a wide
+   desktop and nearly fills a small one. No line around it shouts: depth comes from the shadow, and
+   the window in front has the deeper one. The native frame of OS mode (semitexa-wm.c, kept with
+   that image) still has its own look; see var/docs/os-window-spec.md. */
 .os-win {
-    position: absolute; width: 480px; height: 380px; pointer-events: auto;
+    position: absolute; width: min(1120px, calc(100% - 48px)); height: min(760px, calc(100% - 32px)); pointer-events: auto;
     min-width: 260px; min-height: 160px;
     display: flex; flex-direction: column;
     background: var(--os-win-body); border: 1px solid var(--os-win-line);
-    border-radius: 10px; box-shadow: 0 18px 44px rgba(var(--os-shadow-rgb),.55); overflow: hidden;
-    animation: os-win-in 260ms cubic-bezier(.22, 1, .36, 1);
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 2px 6px rgba(var(--os-shadow-rgb),.16), 0 12px 32px rgba(var(--os-shadow-rgb),.22);
+    transition: box-shadow 160ms;
+    animation: os-win-in 220ms cubic-bezier(.22, 1, .36, 1);
 }
-.os-win.focused { border-color: var(--accent); }   /* active window → cyan border (matches WM C_BORDER_ACT) */
-.os-win--lg { width: 840px; height: 600px; }
-/* Writing needs room: the content editor is a document, not a dialog, so it
-   opens as large as the desktop allows while staying a window you can move.
-   At 480x380 the body of a page sits below the fold and the author edits
-   through a letterbox. */
-.os-win--doc { width: min(1080px, 94vw); height: min(760px, 88vh); }
-.os-win--game { width: 440px; height: 560px; }
-.os-win.max { position: fixed; inset: 0; width: auto; height: auto; border-radius: 0; }
-@keyframes os-win-in { 0% { opacity: 0; transform: scale(.97); } 100% { opacity: 1; transform: scale(1); } }
-.os-win__bar { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 12px; background: var(--os-win-bar); border-bottom: 2px solid var(--accent); cursor: move; user-select: none; flex: 0 0 auto; }  /* height = WM TITLE_H */
+.os-win.focused { box-shadow: 0 4px 10px rgba(var(--os-shadow-rgb),.2), 0 28px 70px rgba(var(--os-shadow-rgb),.42); }
+/* A document: as large as the desktop allows, still a window that can be moved. */
+.os-win--doc { width: min(1360px, calc(100% - 32px)); height: calc(100% - 24px); }
+/* One form, one column. */
+.os-win--form { width: min(800px, calc(100% - 48px)); }
+.os-win--game { width: min(520px, calc(100% - 48px)); height: min(680px, calc(100% - 32px)); }
+.os-win.max { inset: 0; width: auto; height: auto; border: none; border-radius: 0; }
+@keyframes os-win-in { 0% { opacity: 0; transform: translateY(8px) scale(.985); } 100% { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .os-win { animation: none; } .os-appicon__sym { transition: none; } }
+.os-win__bar { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px 0 12px; background: var(--os-win-bar); border-bottom: 1px solid var(--os-win-line); cursor: move; user-select: none; flex: 0 0 auto; }
 .os-win.max .os-win__bar { cursor: default; }
-.os-win__title { flex: 1; display: flex; align-items: center; gap: 8px; font: 500 13px var(--font-ui); color: var(--os-win-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.os-win__title i { color: var(--os-win-icon); flex: 0 0 auto; }
-.os-win__ctl { display: flex; gap: 8px; position: relative; z-index: 6; }  /* above the resize corner, which took half of Close */
-.os-win__ctl button { width: 18px; height: 18px; padding: 0; border: none; border-radius: 3px; background: var(--os-win-btn); color: var(--os-win-icon); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: filter 120ms; }
-.os-win__ctl button:hover { filter: brightness(1.35); }
-.os-win__ctl button.close { background: #e0655f; color: #fff; }
-.os-win__ctl button svg { width: 12px; height: 12px; }
-/* Where a finger is the main pointer, 18px is too small: the same buttons, further apart, each taking the bar's whole
-   height and half the gap on both sides. */
-@media (pointer: coarse) {
-  .os-win__ctl { gap: 18px; padding-right: 3px; }
-  .os-win__ctl button { position: relative; }
-  .os-win__ctl button::after { content: ''; position: absolute; inset: -5px -9px; }
+.os-win__title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font: 600 15px var(--font-ui); color: var(--os-win-icon); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.os-win.focused .os-win__title { color: var(--os-win-text); }
+.os-win__ico { width: 28px; height: 28px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; border-radius: 9px; color: var(--tint); background: color-mix(in srgb, var(--tint) 16%, var(--os-win-bar)); }
+.os-win__ctl { display: flex; gap: 2px; position: relative; z-index: 6; }  /* above the resize corner, which took half of Close */
+.os-win__ctl button { width: 34px; height: 34px; padding: 0; border: none; border-radius: 10px; background: transparent; color: var(--os-win-icon); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 120ms, color 120ms; }
+.os-win__ctl button:hover { background: var(--os-win-btn); color: var(--os-win-text); }
+.os-win__ctl button.close:hover { background: #d64545; color: #fff; }
+/* Where a finger is the main pointer the same buttons take the bar's whole height. */
+@media (pointer: coarse) { .os-win__ctl button { width: 44px; height: 46px; } }
+/* On a phone a window is the screen between the two bars, and the desktop has three apps a row. */
+@media (max-width: 640px) {
+    .os-win__ctl [data-maxbtn] { display: none; }
+    .os-win, .os-win--doc, .os-win--form, .os-win--game { width: 100%; height: 100%; border: none; border-radius: 0; }
+    .os-scroll--home { padding: 24px 12px 110px; }
+    .os-launcher__bar { height: 52px; margin-bottom: 24px; padding-left: 16px; }
+    .os-launcher__bar input { font-size: 16px; }
+    .os-iconrow { gap: 10px 4px; }
+    .os-appicon { width: 108px; padding: 10px 4px; }
+    .os-appicon__sym { width: 70px; height: 70px; border-radius: 20px; }
+    .os-appicon.running::after { top: 84px; }
+    .os-task { padding: 0 12px; }
 }
 .os-win__body { flex: 1; min-height: 0; background: var(--os-win-body); }
 .os-win__body iframe { width: 100%; height: 100%; border: none; display: block; }
@@ -566,7 +488,7 @@ body {
 /* ---------- Chat dock (Focus / Chill) ---------- */
 /* Full-screen chat lives in Ambient; Focus & Chill fold it into a compact,
    collapsible dock (Messenger-style) fixed to the bottom-right corner. */
-.os-chatdock { position: fixed; right: 24px; bottom: 24px; z-index: 60;
+.os-chatdock { position: fixed; right: 24px; bottom: calc(24px + var(--os-taskbar-h)); z-index: 60;
     width: 360px; max-height: min(560px, calc(100vh - 150px)); display: flex; flex-direction: column;
     background: rgba(var(--os-surface-rgb),.92); border: 1px solid rgba(var(--accent-rgb),.28); border-radius: 16px;
     box-shadow: 0 20px 50px rgba(var(--os-shadow-rgb),.6); backdrop-filter: blur(18px); overflow: hidden;
@@ -586,12 +508,15 @@ body {
 .os-chatdock__send { width: 38px; height: 38px; border-radius: 10px; border: none; background: rgba(var(--accent-rgb),.18); color: var(--accent); cursor: pointer; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .os-chatdock__send:hover { background: rgba(var(--accent-rgb),.3); }
 /* Collapsed → a round chat bubble. */
-.os-chatdock-fab { position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 56px; height: 56px; border-radius: 50%;
+.os-chatdock-fab { position: fixed; right: 24px; bottom: calc(24px + var(--os-taskbar-h)); z-index: 60; width: 56px; height: 56px; border-radius: 50%;
     border: 1px solid rgba(var(--accent-rgb),.4); background: rgba(var(--os-surface-rgb),.92); color: var(--accent); cursor: pointer;
-    display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 32px rgba(var(--os-shadow-rgb),.55); backdrop-filter: blur(14px);
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(var(--os-shadow-rgb),.16), 0 10px 26px rgba(var(--os-shadow-rgb),.24); backdrop-filter: blur(14px);
     transition: transform .15s, background .15s; }
 .os-chatdock-fab:hover { transform: translateY(-2px); background: rgba(var(--accent-rgb),.16); }
 .os-chatdock-fab__badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #e0655f; color: #fff; font: 700 11px/18px var(--font-ui); text-align: center; box-shadow: 0 2px 8px rgba(var(--os-shadow-rgb),.5); }
+
+/* With windows open the folded chat is the taskbar's last button. */
+.os-taskbar .os-chatdock-fab { position: relative; right: auto; bottom: auto; width: 42px; height: 42px; flex: 0 0 auto; box-shadow: none; }
 
 /* ---------- Chill: processes + leisure ---------- */
 .os-chill { flex: 1; display: flex; flex-direction: column; gap: 26px; min-height: 0; max-width: 1040px; margin: 0 auto; width: 100%; }

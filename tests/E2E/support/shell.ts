@@ -43,17 +43,7 @@ export async function assistantIsOff(page: Page): Promise<boolean> {
     });
 }
 
-/** The launcher on screen, whether the assistant is off (it is home) or on (wake it, go to Focus). */
+/** The launcher on screen: it is what /os opens on, with an assistant or without. */
 export async function openLauncher(page: Page): Promise<void> {
-    if (await assistantIsOff(page)) {
-        await expect(page.locator('#launcher-input')).toBeVisible();
-        return;
-    }
-    const awaken = page.locator('[data-act="awaken"]');
-    if (await awaken.count()) await awaken.click();
-    const resume = page.locator('[data-act="enter-continue"], [data-act="enter-fresh"]').first();
-    await expect(resume.or(page.locator('.os-modebtn').first())).toBeVisible({ timeout: 10_000 });
-    if (await resume.isVisible()) await resume.click();
-    await page.locator('.os-modebtn[data-mode="focus"]').click();
-    await expect(page.locator('#launcher-input')).toBeVisible();
+    await expect(page.locator('#launcher-input')).toBeVisible({ timeout: 10_000 });
 }

@@ -37,35 +37,46 @@ final class ShellWithoutAssistantTest extends TestCase
     public function the_shell_reads_the_flag_and_keeps_the_assistant_when_it_is_absent(): void
     {
         self::assertStringContainsString('const ASSISTANT = HAS.assistant !== false;', $this->shell());
-        self::assertStringContainsString("const HOME = ASSISTANT ? 'ambient' : 'focus';", $this->shell());
+        self::assertStringContainsString("const HOME = 'focus';", $this->shell());
     }
 
     #[Test]
     public function the_shell_lands_on_the_launcher_and_never_goes_back_to_ambient_by_itself(): void
     {
+        // verify:accept-test-change there is no greeting screen left to skip: the launcher is where everyone lands
         $source = $this->shell();
         self::assertStringContainsString('mode: HOME,', $source);
-        // No greeting to an assistant that is not there: straight to the launcher.
-        self::assertStringContainsString("screen: (RESUMED || !ASSISTANT) ? 'os' : 'awakening'", $source);
         // Only the intent queue (fed by the intent bar, absent without the
         // assistant) may still say ambient; every entry, reload and jump goes
         // through HOME.
         $ambient = preg_match_all("/S\\.mode\\s*=\\s*'ambient'/", $source, $m, PREG_OFFSET_CAPTURE);
-        self::assertSame(1, $ambient, 'a new jump to Ambient must go through HOME');
-        $queue = strpos($source, 'async function processQueue(');
-        self::assertNotFalse($queue);
-        $next = strpos($source, "\n        function ", $queue + 10);
-        self::assertGreaterThan($queue, $m[0][0][1], 'the one Ambient jump left is in processQueue()');
-        self::assertLessThan($next === false ? PHP_INT_MAX : $next, $m[0][0][1], 'the one Ambient jump left is in processQueue()');
+        // verify:accept-test-change the workspace an intent asks for is opened by processQueue() through a function of its own: two places, both held
+        self::assertSame(2, $ambient, 'a new jump to Ambient must go through HOME');
+        $body = static function (string $declaration) use ($source): array {
+            $from = strpos($source, $declaration);
+            self::assertNotFalse($from, $declaration);
+            $to = strpos($source, "\n        }\n", $from);
+            self::assertNotFalse($to, $declaration);
+
+            return [$from, $to];
+        };
+        foreach (['function enterWorkspaceFocused(', 'async function processQueue('] as $i => $declaration) {
+            [$from, $to] = $body($declaration);
+            self::assertGreaterThan($from, $m[0][$i][1], $declaration);
+            self::assertLessThan($to, $m[0][$i][1], $declaration);
+        }
+        self::assertSame(2, preg_match_all('/enterWorkspaceFocused\(/', $source, $calls, PREG_OFFSET_CAPTURE), 'declared, and called once');
+        self::assertGreaterThan($from, $calls[0][1][1], 'by processQueue()');
+        self::assertLessThan($to, $calls[0][1][1], 'by processQueue()');
     }
 
     #[Test]
     public function no_mode_switch_and_no_chat_dock_without_the_assistant(): void
     {
         $source = $this->shell();
-        self::assertStringContainsString("const modes = ASSISTANT ? ['ambient','focus','chill'] : [];", $source);
+        self::assertStringContainsString("const modes = ASSISTANT ? ['focus','ambient','chill'] : [];", $source);
         self::assertStringContainsString("(modes.length ? '<div class=\"os-modeswitch\">'", $source);
-        self::assertStringContainsString("(ASSISTANT ? chatDockHTML() : '')", $source);
+        self::assertStringContainsString("(ASSISTANT && S.chatDock === 'collapsed' ? chatDockHTML() : '')", $source);
         self::assertStringContainsString("if (act === 'mode') { if (!ASSISTANT) return;", $source);
         self::assertStringContainsString("'<div class=\"os-xray__meters\">' + (ASSISTANT ? ", $source, 'no provider meter');
     }
@@ -75,14 +86,14 @@ final class ShellWithoutAssistantTest extends TestCase
     {
         self::assertStringContainsString('if (!ASSISTANT) return;', $this->opening('refreshSuggestions'));
         self::assertStringContainsString('if (!ASSISTANT) return;', $this->opening('refreshHistory'));
-        self::assertStringContainsString('if (!ASSISTANT || ', $this->opening('pollProactive'));
+        self::assertStringContainsString('if (!ASSISTANT) return;', $this->opening('pollProactive'));
     }
 
     #[Test]
     public function the_empty_launcher_does_not_tell_people_to_ask_an_assistant_that_is_not_there(): void
     {
         $source = $this->shell();
-        self::assertStringContainsString("HAS_WEB_APPS && ASSISTANT ? t('ask_open_prefix'", $source);
+        self::assertStringContainsString("HAS_WEB_APPS && ASSISTANT ? '<div class=\"os-home__hint\">' + t('ask_open_prefix'", $source);
         self::assertStringContainsString('const emptyLauncher = HAS_WEB_APPS && ASSISTANT', $source);
     }
 }

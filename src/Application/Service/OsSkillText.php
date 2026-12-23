@@ -20,12 +20,20 @@ use Semitexa\Assistant\Domain\Model\SkillEntry;
  * exactly as it does today, and an install with no catalogs behaves
  * byte-identically. The same bargain {@see OsReplies} already makes for chat.
  *
- * Keys are `os.skills.<name>.summary` and `.use_when`. The name is lowercased
+ * Keys are `os.skills.<name>.title`, `.summary` and `.use_when`. The name is lowercased
  * and its separators normalised, so `tic-tac-toe` and `TicTacToe` cannot end up
  * as two different keys for one app.
  */
 final class OsSkillText
 {
+    /** What its tile and its window are called; a skill with no title of its own reads by its name. */
+    public static function title(SkillEntry $skill): string
+    {
+        $name = ucfirst(str_replace(['-', '_', ':'], ' ', $skill->name));
+
+        return OsReplies::resolve(self::key($skill->name, 'title'), [], $skill->title ?? $name);
+    }
+
     public static function summary(SkillEntry $skill): string
     {
         return OsReplies::resolve(self::key($skill->name, 'summary'), [], $skill->summary);

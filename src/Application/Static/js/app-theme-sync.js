@@ -1,21 +1,41 @@
-// Theme sync shared by the OS app pages (Notes, Settings, Calendar, Terminal,
-// Tasks, Tic-tac-toe): one file instead of the same twenty lines pasted into
-// each handler.
-/* Follow the OS theme: pref lives server-side; 'auto' resolves with the shell's
-   exact rule (prefers-color-scheme, else dark 19:00-07:00). Self-resolution
-   works in web iframes AND OS-mode native windows. */
+// The look of a page inside a window of the OS: the shell's light or dark mode, the site's theme
+// and the person's skin. A page in the shell's frame takes all three from the shell itself, before
+// its first paint and as they change. Anywhere else (a native window) there is no shell to ask: the
+// mode is the person's preference, resolved as the shell does ('auto': prefers-color-scheme, else
+// dark 19:00-07:00), and the colours are the OS's own.
 (function(){
-  function applyMode(mode){
-    var eff=(mode==='light'||mode==='dark')?mode:(function(){
-      try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
-      var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
-    })();
-    var el=document.documentElement;
-    if(el.getAttribute('data-mode')!==eff){ el.setAttribute('data-mode',eff); el.style.colorScheme=eff; }
+  var root=document.documentElement;
+  function applyMode(eff){
+    if(root.getAttribute('data-skin-mode')===eff) return;
+    root.setAttribute('data-skin-mode',eff); root.setAttribute('data-mode',eff); root.style.colorScheme=eff;
+  }
+  var shell=null;
+  try{ var up=window.parent; if(up!==window&&up.document.getElementById('os-boot')) shell=up.document; }catch(e){}
+  if(shell){
+    var follow=function(){
+      applyMode(shell.documentElement.getAttribute('data-skin-mode')==='light'?'light':'dark');
+      ['os-theme','os-skin'].forEach(function(id){ // in the shell's own order: a skin wins over a theme
+        var from=shell.getElementById(id), css=from?from.textContent:'', to=document.getElementById(id);
+        if(!to){ if(!css) return; to=document.createElement('style'); to.id=id; document.head.appendChild(to); }
+        if(to.textContent!==css) to.textContent=css;
+      });
+    };
+    follow();
+    var seen=new MutationObserver(follow);
+    seen.observe(shell.documentElement,{attributes:true,attributeFilter:['data-skin-mode']});
+    seen.observe(shell.head,{childList:true,subtree:true,characterData:true});
+    window.addEventListener('pagehide',function(){ seen.disconnect(); });
+    window.addEventListener('pageshow',function(e){ if(e.persisted) location.reload(); });
+    return;
+  }
+  function resolve(mode){
+    if(mode==='light'||mode==='dark') return mode;
+    try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
+    var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
   function syncMode(){
     fetch('/os/preferences',{headers:{'Accept':'application/json'}})
-      .then(function(r){return r.json();}).then(function(d){ applyMode((d&&d.theme_mode)||'auto'); })
+      .then(function(r){return r.json();}).then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); })
       .catch(function(){});
   }
   syncMode(); window.addEventListener('focus', syncMode); setInterval(syncMode, 15000);

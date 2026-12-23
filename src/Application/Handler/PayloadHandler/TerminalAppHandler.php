@@ -14,6 +14,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Os\Application\Payload\Request\TerminalAppPayload;
 use Semitexa\Assistant\Domain\Model\SkillManifest;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsSkillText;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
@@ -63,26 +64,22 @@ final class TerminalAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Terminal</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+__APP_HEAD__
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:'IBM Plex Mono',ui-monospace,monospace;background:var(--bg);color:var(--text);display:flex;flex-direction:column;font-size:13px}
-  .hint{padding:10px 14px;border-bottom:1px solid rgba(var(--line-rgb),.16);color:var(--mute);font-family:'IBM Plex Sans',sans-serif;font-size:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .hint b{color:var(--text3)}
-  .chip{cursor:pointer;color:var(--accent);border:1px solid rgba(var(--accent-rgb),.3);border-radius:6px;padding:2px 8px}
+  body.os-app{height:100vh;padding:0;display:flex;flex-direction:column;font:14px/1.55 var(--font-mono)}
+  .hint{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--os-hairline);color:var(--os-text-mute);font-family:var(--font-ui)}
+  .hint b{color:var(--os-text-3);font-weight:500}
+  .chip{cursor:pointer;color:var(--accent);border:1px solid rgba(var(--accent-rgb),.35);border-radius:8px;padding:3px 10px}
   .chip:hover{background:rgba(var(--accent-rgb),.12)}
-  .out{flex:1;overflow:auto;padding:14px;white-space:pre-wrap;line-height:1.55}
-  .cmd{color:var(--cmd)} .err{color:var(--err)} .muted{color:var(--mute)}
-  .row{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid rgba(var(--line-rgb),.16);background:var(--bg2)}
+  .out{flex:1;overflow:auto;padding:18px 20px;white-space:pre-wrap}
+  .cmd{color:var(--os-ok)} .err{color:var(--os-danger)} .muted{color:var(--os-text-mute)}
+  .row{display:flex;align-items:center;gap:10px;padding:6px 20px;border-top:1px solid var(--os-hairline);background:var(--os-card)}
   .row span{color:var(--accent)}
-  input{flex:1;background:transparent;border:none;outline:none;color:var(--strong);font-family:'IBM Plex Mono',monospace;font-size:13px}
-  :root{color-scheme:dark;--bg:#0c1020;--bg2:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;
-    --accent:#37b7ff;--accent-rgb:55,183,255;--line-rgb:148,163,184;--cmd:#5eead4;--err:#ff9aab}
-  :root[data-mode=light]{color-scheme:light;--bg:#f4f7fb;--bg2:#e9eff7;--text:#243447;--strong:#16222e;--mute:#5b6c82;--text3:#3b4c61;
-    --accent:#1e7fb8;--accent-rgb:30,127,184;--line-rgb:100,116,139;--cmd:#0e8a72;--err:#b13a52}
-</style><script src="__THEME_SYNC_JS__"></script>
+  body.os-app .row input{flex:1;padding:0;border:none;background:transparent;font-family:var(--font-mono)}
+  body.os-app .row input:focus-visible{box-shadow:none}
+</style>
 </head>
-<body>
+<body class="os-app">
   <div class="hint"><b>console skills:</b> <span id="chips"></span></div>
   <div class="out" id="out"><span class="muted">Type a skill name and press Enter. Console skills run here — out of the main UI.</span></div>
   <div class="row"><span>&gt;</span><input id="cmd" placeholder="skill name…" autocomplete="off" autofocus></div>
@@ -94,7 +91,7 @@ HTML;
         return $resource
             ->setContent(CspNonce::stamp(strtr($html, [
                 '%SKILLS%' => $skillsJson,
-                '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
+                '__APP_HEAD__' => OsAppHead::html(),
                 '__TERMINAL_APP_JS__' => AssetManager::getUrl('js/terminal-app.js', 'os'),
             ])))
             ->setHeader('Content-Type', 'text/html; charset=utf-8');

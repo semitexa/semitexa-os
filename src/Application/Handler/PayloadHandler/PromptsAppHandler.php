@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Prompt\Application\Service\PromptOverrideStore;
 use Semitexa\Prompt\Application\Service\PromptRegistry;
 use Semitexa\Prompt\Domain\Model\PromptTemplate;
@@ -37,6 +38,7 @@ final class PromptsAppHandler implements TypedHandlerInterface
         // strtr, one pass: prompt text is user data and must not be scanned
         // for the second placeholder after the first is filled in.
         $html = strtr($this->page(), [
+            '__APP_HEAD__' => OsAppHead::html(),
             '__PROMPTS_DATA__' => (string) $data,
             '__PROMPTS_APP_JS__' => AssetManager::getUrl('js/prompts-app.js', 'os'),
         ]);
@@ -117,61 +119,52 @@ final class PromptsAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prompts</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+__APP_HEAD__
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden}
-  :root{color-scheme:dark;--bg:#1e1e2e;--panel:#22222f;--text:#dbe7ff;--strong:#eaf2ff;--mute:#8d9bb8;--dim:#5d6b86;--line-rgb:148,163,184;--accent:#7aa2ff;--ok:#5eead4;--warn:#fbbf24}
-  :root[data-mode=light]{color-scheme:light;--bg:#f6f8fc;--panel:#eef2f8;--text:#243447;--strong:#16222e;--mute:#55677e;--dim:#8593a8;--line-rgb:100,116,139;--accent:#2f6bff;--ok:#0e8a72;--warn:#b45309}
-  .side{width:280px;min-width:280px;border-right:1px solid rgba(var(--line-rgb),.18);display:flex;flex-direction:column;background:var(--panel)}
-  .side h1{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:0;padding:14px 16px 8px}
-  .search{margin:0 12px 8px;padding:7px 10px;border:1px solid rgba(var(--line-rgb),.22);border-radius:8px;background:transparent;color:var(--strong);font:inherit;font-size:13px;outline:none}
-  .list{flex:1;overflow-y:auto;padding:0 8px 12px}
-  .item{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--text)}
-  .item:hover{background:rgba(var(--line-rgb),.10)}
-  .item.sel{background:rgba(var(--accent),.16);color:var(--strong)}
-  .item .id{font-family:'IBM Plex Mono',monospace;font-size:12.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .item .ch{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.03em}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:0 0 auto;visibility:hidden}
+  body.os-app{height:100vh;padding:0;display:flex;overflow:hidden}
+  .side{width:300px;min-width:240px;border-right:1px solid var(--os-hairline);display:flex;flex-direction:column;background:var(--os-card)}
+  .side h1{padding:20px 20px 12px;font-size:18px}
+  .side .search{margin:0 16px 12px}
+  .list{flex:1;overflow-y:auto;padding:0 10px 16px}
+  .item{display:flex;align-items:center;gap:8px;padding:11px 12px;border-radius:10px;cursor:pointer}
+  .item:hover{background:rgba(var(--os-line-rgb),.12)}
+  .item.sel{background:rgba(var(--accent-rgb),.16);color:var(--os-text)}
+  .item .id{font-family:var(--font-mono);font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item .ch{font-size:12px;color:var(--os-text-mute)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--os-warn);flex:0 0 auto;visibility:hidden}
   .item.ov .dot{visibility:visible}
   .main{flex:1;display:flex;flex-direction:column;min-width:0}
-  .head{padding:16px 20px 12px;border-bottom:1px solid rgba(var(--line-rgb),.18)}
-  .head .pid{font-family:'IBM Plex Mono',monospace;font-size:15px;color:var(--strong);font-weight:500}
-  .head .desc{font-size:13px;color:var(--mute);margin-top:4px}
-  .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-  .chip{font-family:'IBM Plex Mono',monospace;font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(var(--line-rgb),.14);color:var(--mute)}
-  .chip.v{color:var(--accent);background:rgba(var(--accent),.12)}
-  .badge{font-size:11px;padding:2px 8px;border-radius:20px;font-weight:600}
-  .badge.ov{background:rgba(var(--warn),.16);color:var(--warn)}
-  .badge.base{background:rgba(var(--line-rgb),.14);color:var(--mute)}
-  .edit{flex:1;display:flex;flex-direction:column;padding:14px 20px;min-height:0}
-  .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);margin-bottom:6px;display:flex;align-items:center;gap:8px}
-  textarea{flex:1;width:100%;border:1px solid rgba(var(--line-rgb),.22);border-radius:10px;outline:none;resize:none;background:var(--panel);color:var(--strong);
-    font-family:'IBM Plex Mono',monospace;font-size:13px;line-height:1.7;padding:14px 16px;tab-size:2}
-  textarea:focus{border-color:rgba(var(--accent),.6)}
-  .foot{display:flex;align-items:center;gap:10px;padding:12px 20px 16px;border-top:1px solid rgba(var(--line-rgb),.18)}
-  button{font:inherit;font-size:13px;font-weight:500;padding:8px 16px;border-radius:8px;border:1px solid transparent;cursor:pointer}
-  button.primary{background:var(--accent);color:#fff}
-  button.primary:disabled{opacity:.45;cursor:not-allowed}
-  button.ghost{background:transparent;color:var(--mute);border-color:rgba(var(--line-rgb),.25)}
-  button.ghost:disabled{opacity:.4;cursor:not-allowed}
-  .status{margin-left:auto;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--ok);opacity:0;transition:opacity .3s}
+  .head{padding:20px 24px 16px;border-bottom:1px solid var(--os-hairline)}
+  .head .pid{font-family:var(--font-mono);font-size:16px;color:var(--os-text);font-weight:500}
+  .head .desc{font-size:14px;color:var(--os-text-mute);margin-top:6px}
+  .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .chip{font-family:var(--font-mono);font-size:12px;padding:3px 8px;border-radius:6px;background:rgba(var(--os-line-rgb),.14);color:var(--os-text-3)}
+  .chip.v{color:var(--accent);background:rgba(var(--accent-rgb),.12)}
+  .badge{font-size:12px;padding:3px 10px;border-radius:20px;font-weight:600}
+  .badge.ov{background:color-mix(in srgb,var(--os-warn) 16%,transparent);color:var(--os-warn)}
+  .badge.base{background:rgba(var(--os-line-rgb),.14);color:var(--os-text-3)}
+  .edit{flex:1;display:flex;flex-direction:column;padding:18px 24px;min-height:0;overflow:auto}
+  .lbl{font-size:14px;color:var(--os-text-3);margin-bottom:8px;display:flex;align-items:center;gap:8px}
+  body.os-app textarea{flex:1;width:100%;min-height:220px;resize:none;font:14px/1.7 var(--font-mono);padding:14px 16px;tab-size:2}
+  .foot{display:flex;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid var(--os-hairline)}
+  body.os-app button.ghost{background:transparent;border-color:rgba(var(--os-line-rgb),.4);color:var(--os-text-2)}
+  .status{margin-left:auto;font-size:13px;color:var(--os-ok);opacity:0;transition:opacity .3s}
   .status.show{opacity:1}
-  .status.err{color:var(--warn)}
-  .empty{margin:auto;color:var(--dim);font-size:14px;text-align:center}
-  details{margin-top:12px}
-  summary{cursor:pointer;font-size:12px;color:var(--mute);user-select:none}
-  pre.base{margin:8px 0 0;padding:12px 14px;border-radius:8px;background:rgba(var(--line-rgb),.10);color:var(--mute);
-    font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;max-height:200px;overflow:auto}
-  .histlist{margin-top:8px;display:flex;flex-direction:column;gap:4px}
-  .histrow{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:7px;background:rgba(var(--line-rgb),.08);font-size:12px}
-  .histrow .hv{font-family:'IBM Plex Mono',monospace;color:var(--accent);min-width:34px;font-weight:500}
-  .histrow .ht{color:var(--dim);font-family:'IBM Plex Mono',monospace;font-size:11px;white-space:nowrap}
-  .histrow .hs{flex:1;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'IBM Plex Mono',monospace}
-  .histrow button{padding:3px 10px;font-size:11px}
-  .histmute{color:var(--dim);font-size:12px;padding:4px 2px}
+  .status.err{color:var(--os-warn)}
+  body.os-app .main>.empty{margin:auto;text-align:center;font-size:15px}
+  details{margin-top:14px}
+  summary{cursor:pointer;font-size:14px;color:var(--os-text-mute);user-select:none}
+  pre.base{margin:8px 0 0;padding:14px 16px;border-radius:10px;background:rgba(var(--os-line-rgb),.10);color:var(--os-text-3);font:13px/1.6 var(--font-mono);white-space:pre-wrap;max-height:200px;overflow:auto}
+  .histlist{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+  .histrow{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:rgba(var(--os-line-rgb),.08);font-size:13px}
+  .histrow .hv{font-family:var(--font-mono);color:var(--accent);min-width:34px;font-weight:500}
+  .histrow .ht{color:var(--os-text-mute);font-size:12px;white-space:nowrap}
+  .histrow .hs{flex:1;color:var(--os-text-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono)}
+  .histrow button{min-height:30px;padding:0 12px;font-size:13px}
+  .histmute{color:var(--os-text-mute);font-size:13px;padding:4px 2px}
+  @media (max-width:640px){body.os-app{flex-direction:column;height:auto;min-height:100vh;overflow:auto}.side{width:auto;max-height:45vh;border-right:0;border-bottom:1px solid var(--os-hairline)}}
 </style></head>
-<body>
+<body class="os-app">
   <aside class="side">
     <h1>Prompt catalog</h1>
     <input class="search" id="search" placeholder="Filter prompts…" autocomplete="off">

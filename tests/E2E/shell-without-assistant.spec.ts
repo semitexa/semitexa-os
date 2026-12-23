@@ -25,20 +25,13 @@ test('every app opens from its launcher tile, and with the assistant off the lau
     if (off) {
         // No interaction: the launcher is already there, and nothing of the assistant is.
         await expect(page.locator('#launcher-input')).toBeVisible();
-        await expect(page.locator('[data-act="awaken"]')).toHaveCount(0);
         await expect(page.locator('#intent-input')).toHaveCount(0);
         await expect(page.locator('.os-modeswitch')).toHaveCount(0);
         await expect(page.locator('.os-chatdock, [data-act="chatdock-toggle"]')).toHaveCount(0);
     } else {
-        // With the assistant the shell is as before: wake it, then go to Focus.
-        const awaken = page.locator('[data-act="awaken"]');
-        if (await awaken.count()) await awaken.click();
-        const resume = page.locator('[data-act="enter-continue"], [data-act="enter-fresh"]').first();
-        await expect(resume.or(page.locator('.os-modebtn').first())).toBeVisible({ timeout: 10_000 });
-        if (await resume.isVisible()) await resume.click();
-        await expect(page.locator('.os-modeswitch')).toBeVisible();
-        await page.locator('.os-modebtn[data-mode="focus"]').click();
+        // With the assistant it is home too, and the conversation is a tab away.
         await expect(page.locator('#launcher-input')).toBeVisible();
+        await expect(page.locator('.os-modeswitch')).toBeVisible();
     }
 
     const names = await page.locator('.os-launcher-default [data-act="open-dialog"]').evaluateAll(
@@ -47,8 +40,9 @@ test('every app opens from its launcher tile, and with the assistant off the lau
     expect(names.length).toBeGreaterThan(0);
 
     for (const name of names) {
+        const label = (await page.locator(`.os-launcher-default [data-skill="${name}"] .os-appicon__label`).first().innerText()).trim();
         await page.locator(`.os-launcher-default [data-act="open-dialog"][data-skill="${name}"]`).first().click();
-        const win = page.locator('#wm-layer .os-win__title', { hasText: name });
+        const win = page.locator('#wm-layer .os-win__title', { hasText: label });
         await expect(win.first(), `${name} opens its window`).toBeVisible({ timeout: 10_000 });
         await page.locator('#wm-layer [data-act="dlg-close"]').first().click();
         await expect(page.locator('#wm-layer .os-win__title')).toHaveCount(0, { timeout: 10_000 });

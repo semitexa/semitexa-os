@@ -14,8 +14,8 @@ use Semitexa\Core\Queue\QueueInspection;
 use Semitexa\Core\Queue\QueueStatsReport;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\QueuesAppPayload;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsSkillScope;
-use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
  * The Queues dialog body: what `queue:stats` and `queue:failed` print, for a
@@ -135,31 +135,16 @@ final class QueuesAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Queues</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+__APP_HEAD__
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);padding:26px 26px 22px;font-size:14px;overflow-y:auto}
-  h2{margin:0 0 2px;font-size:16px;font-weight:600;color:var(--strong)}
-  .sub{color:var(--mute);font-size:12px;margin-bottom:20px}
-  h3{margin:22px 0 10px;font-size:13px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.4px}
-  .cards{display:flex;gap:12px;flex-wrap:wrap}
-  .card{flex:1 1 150px;background:var(--well);border:1px solid rgba(var(--line-rgb),.18);border-radius:11px;padding:12px 14px}
-  .k{font-size:11px;color:var(--mute);margin-bottom:4px}
-  .k2{font-size:11px;color:var(--mute);margin-top:4px}
-  .v{font-size:13px;color:var(--strong);font-weight:500;word-break:break-word}
-  table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th{color:var(--mute);font-weight:500;text-align:left;padding:6px 10px;border-bottom:1px solid rgba(var(--line-rgb),.22)}
-  td{padding:7px 10px;border-bottom:1px solid rgba(var(--line-rgb),.1);color:var(--text)}
-  .num{text-align:right;font-variant-numeric:tabular-nums}
-  .bad{color:var(--err);font-weight:600}
-  .empty{color:var(--mute);font-size:12.5px}
-  :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
-    --accent:#37b7ff;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
-  :root[data-mode=light]{color-scheme:light;--bg:#f4f7fb;--well:#ffffff;--text:#243447;--strong:#16222e;--mute:#5b6c82;--text3:#3b4c61;--faint:#8593a8;
-    --accent:#1e7fb8;--line-rgb:100,116,139;--ok:#0e8a72;--err:#b13a52}
-</style><script src="__THEME_SYNC_JS__"></script>
+  .cards{display:flex;gap:14px;flex-wrap:wrap}
+  .card{flex:1 1 180px}
+  .k,.k2{font-size:13px;color:var(--os-text-mute)} .k{margin-bottom:6px} .k2{margin-top:4px}
+  .v{font-size:18px;color:var(--os-text);font-weight:600;word-break:break-word}
+  .bad{color:var(--os-danger);font-weight:600}
+</style>
 </head>
-<body>
+<body class="os-app">
   <h2>Queues</h2>
   <div class="sub">Background jobs over the last 15 minutes, and what is waiting or failed now.</div>
   __BODY__
@@ -170,7 +155,7 @@ HTML;
         // scanned for the asset placeholder.
         return strtr($shell, [
             '__BODY__' => $body,
-            '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
+            '__APP_HEAD__' => OsAppHead::html(),
         ]);
     }
 }

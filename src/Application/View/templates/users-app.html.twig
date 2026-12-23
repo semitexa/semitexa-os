@@ -178,6 +178,7 @@
     {% else %}
         <header sx-layout="cluster" sx-gap="3" sx-justify="between" sx-align="center">
             <h1 ui-text="title" style="font-size:1.5rem;margin:0;">Users</h1>
+            <p ui-text="muted" style="margin:0;">Everyone who can sign in here. Open one to change a name, a role or a status.</p>
         </header>
         {% if missing is defined and missing %}
             <p role="alert" data-users-missing style="margin:0;padding:var(--ui-space-3) var(--ui-space-4);border-left:4px solid var(--ui-state-warning);background:var(--ui-surface-sunken);border-radius:var(--ui-radius-md);">

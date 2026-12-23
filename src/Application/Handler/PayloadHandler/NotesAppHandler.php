@@ -11,6 +11,7 @@ use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
 use Semitexa\Os\Application\Service\NotesStore;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -37,23 +38,18 @@ final class NotesAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Notes</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+__APP_HEAD__
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
-  .bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid rgba(var(--line-rgb),.18);font-size:12px;color:var(--mute)}
-  .bar b{color:var(--strong);font-weight:600}
-  .saved{margin-left:auto;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ok);opacity:0;transition:opacity .3s}
+  body.os-app{height:100vh;padding:0;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 24px;border-bottom:1px solid var(--os-hairline);font-size:14px;color:var(--os-text-mute)}
+  .saved{margin-left:auto;font-size:13px;color:var(--os-ok);opacity:0;transition:opacity .3s}
   .saved.show{opacity:1}
-  textarea{flex:1;width:100%;border:none;outline:none;resize:none;background:transparent;color:var(--strong);
-    font-family:'IBM Plex Sans',sans-serif;font-size:15px;line-height:1.7;padding:16px 18px}
-  textarea::placeholder{color:var(--dim)}
-  :root{color-scheme:dark;--bg:#1e1e2e;--text:#dbe7ff;--strong:#eaf2ff;--mute:#8d9bb8;--dim:#5d6b86;--line-rgb:148,163,184;--ok:#5eead4}
-  :root[data-mode=light]{color-scheme:light;--bg:#f6f8fc;--text:#243447;--strong:#16222e;--mute:#55677e;--dim:#8593a8;--line-rgb:100,116,139;--ok:#0e8a72}
-</style><script src="__THEME_SYNC_JS__"></script>
+  body.os-app textarea{flex:1;width:100%;border:none;border-radius:0;resize:none;background:var(--os-field);font-size:17px;line-height:1.7;padding:22px 24px}
+  body.os-app textarea:focus-visible{box-shadow:none}
+</style>
 </head>
-<body>
-  <div class="bar">📝 <b>Notes</b> · yours only <span class="saved" id="saved">saved</span></div>
+<body class="os-app">
+  <div class="bar">Only you see this note <span class="saved" id="saved">saved</span></div>
   <textarea id="n" placeholder="Write something…"></textarea>
 <script type="application/json" id="notes-data">__NOTES_DATA__</script>
 <script src="__NOTES_APP_JS__"></script>
@@ -62,7 +58,7 @@ HTML;
 
         return $resource
             ->setContent(CspNonce::stamp(strtr($html, [
-                '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
+                '__APP_HEAD__' => OsAppHead::html(),
                 '__NOTES_APP_JS__' => AssetManager::getUrl('js/notes-app.js', 'os'),
                 '__NOTES_DATA__' => $data,
             ])))

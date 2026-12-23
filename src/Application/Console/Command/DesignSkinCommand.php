@@ -135,7 +135,7 @@ final class DesignSkinCommand extends BaseCommand
      */
     private function mapPalette(array $p, bool $light): array
     {
-        $accent = $p['--ui-accent-brand'] ?? ($light ? '#1e7fb8' : '#37b7ff');
+        $accent = $p['--ui-accent-brand'] ?? ($light ? '#1a72a6' : '#37b7ff');
         $page   = $p['--ui-surface-page'] ?? ($light ? '#eef3fa' : '#0f172a');
         $panel  = $p['--ui-surface-panel'] ?? ($light ? '#ffffff' : '#0f172a');
         $sunken = $p['--ui-surface-sunken'] ?? $page;
