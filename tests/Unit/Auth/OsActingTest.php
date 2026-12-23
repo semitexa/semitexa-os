@@ -30,6 +30,7 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActEnterHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActLeaveHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActStartHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\AgentEndHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\OsLoginHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\OsLogoutHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\PasswordChangeHandler;
@@ -39,6 +40,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\TokenRevokeHandler;
 use Semitexa\Os\Application\Payload\Request\ActEnterPayload;
 use Semitexa\Os\Application\Payload\Request\ActLeavePayload;
 use Semitexa\Os\Application\Payload\Request\ActStartPayload;
+use Semitexa\Os\Application\Payload\Request\AgentEndPayload;
 use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
 use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
 use Semitexa\Os\Application\Payload\Request\OsLogoutPayload;
@@ -444,7 +446,10 @@ final class OsActingTest extends TestCase
 
         $password = $this->handler(PasswordChangeHandler::class, $there, ['users' => $this->users])->handle(new PasswordChangePayload(), new ResourceResponse());
         $sessions = $this->handler(SessionEndHandler::class, $there, [])->handle(new SessionEndPayload(), new ResourceResponse());
-        self::assertSame([403, 403], [$password->getStatusCode(), $sessions->getStatusCode()]);
+        $end = new AgentEndPayload();
+        $end->setId('0193e9a0-0000-7000-8000-000000000001');
+        $agent = $this->handler(AgentEndHandler::class, $there, [])->handle($end, new ResourceResponse());
+        self::assertSame([403, 403, 403], [$password->getStatusCode(), $sessions->getStatusCode(), $agent->getStatusCode()]);
         self::assertStringContainsString('leave their account first', (string) $password->getContent());
 
         $gate = $this->createWithDependencies(OsAdminGate::class, ['policy' => $this->policy, 'tenants' => $this->site]);
