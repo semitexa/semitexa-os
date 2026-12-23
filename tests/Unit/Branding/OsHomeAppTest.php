@@ -89,6 +89,7 @@ final class OsHomeAppTest extends TestCase
 
         $shell = (string) file_get_contents(__DIR__ . '/../../../src/Application/Static/js/shell.js');
         self::assertStringContainsString("bridgeProbed.then(fetchDialogs).then(openHomeApp).then(render)", $shell, 'after the bridge probe and the open windows are known');
+        self::assertStringContainsString("async function fetchDialogs() {\n            await bridgeProbed;", $shell, 'an app opened from the launcher waits for the same answer');
         self::assertStringContainsString("if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;", $shell, 'counted before OS mode diverts windows out of S.dialogs');
         self::assertStringContainsString("S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);\n", $shell, 'never lowered by a later answer');
         self::assertStringContainsString('const divert = S.dialogs.slice();', $shell);

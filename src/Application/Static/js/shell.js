@@ -1399,6 +1399,7 @@
         // away a window opened since, with what was typed in it.
         let dialogsAsked = 0, dialogsKnown = 0;
         async function fetchDialogs() {
+            await bridgeProbed; // the launcher is there before the bridge answered; where windows open is settled first
             const asked = ++dialogsAsked;
             try {
                 const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
@@ -1432,6 +1433,7 @@
         }
         async function openWebApp(id) {
             if (!HAS_WEB_APPS) return;
+            await bridgeProbed;
             if (isOsMode()) {
                 if (!(S.webApps || []).length) await fetchWebApps();
                 const app = (S.webApps || []).find(a => a.id === id);

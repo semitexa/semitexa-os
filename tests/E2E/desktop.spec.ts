@@ -74,8 +74,16 @@ test('on a phone a window is the whole screen between the bars', async ({ page }
     await page.mouse.down();
     await page.mouse.move(bar.x + 290, bar.y + 50, { steps: 4 });
     await page.mouse.up();
+    const moved = (await win.boundingBox())!;
+    const grip = (await win.locator('.os-win__rs[data-dir="ne"]').boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - 112, grip.y + 88, { steps: 4 });
+    await page.mouse.up();
     const wide = (await win.boundingBox())!;
     expect(wide.x).toBeGreaterThan(bar.x);
+    expect(wide.width).toBeLessThan(moved.width - 60);
+    expect(wide.height).toBeLessThan(moved.height - 40);
     await page.setViewportSize({ width: 390, height: 844 });
     const whole = await page.locator('#wm-layer').boundingBox();
     await expect.poll(() => win.boundingBox()).toEqual(whole);
