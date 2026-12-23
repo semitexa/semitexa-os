@@ -57,7 +57,7 @@ final class ActEnterHandler implements TypedHandlerInterface
             return $resource->setStatusCode(HttpStatus::Gone->value)
                 ->saying('This link does not work any more', 'It works once, within a minute, on the site it was made for. Open the user again and sign in as them once more.');
         }
-        $this->admins->actUnder($this->session, $handle);
+        $this->admins->actUnder($this->session, $handle, $payload->getFrom());
 
         return $resource->setRedirect($this->policy->shellPath(), HttpStatus::SeeOther->value);
     }

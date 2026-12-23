@@ -82,16 +82,16 @@
                 {% elseif acts.refusal %}
                     <p ui-text="muted" style="margin:0;">{{ acts.refusal }}</p>
                 {% else %}
-                    <p ui-text="muted" style="margin:0;">Opens their site in a new tab with their rights. They see in their security activity that an owner signed in, and everything you change is recorded here.</p>
-                    <form method="post" action="/os/app/users/act" target="_blank" sx-layout="stack" sx-gap="2">
-                        {{ csrf_field() }}
-                        <input type="hidden" name="user_id" value="{{ card.id }}">
+                    <p ui-text="muted" style="margin:0;">The desktop goes on as this user, with their rights, until you go back. They see in their security activity that an owner signed in, and everything you change is recorded here.</p>
+                    <form data-act-form data-user="{{ card.id }}" sx-layout="stack" sx-gap="2">
                         {{ component('platform.field', {name: 'reason', label: 'Reason', required: true, placeholder: 'What you are going to do', inputProps: {maxlength: 500, autocomplete: 'off'}}) }}
                         {{ component('platform.field', {name: 'minutes', label: 'For', control: 'segmented', value: '60', options: [
                             {value: '15', label: '15 minutes'}, {value: '60', label: '1 hour'}, {value: '240', label: '4 hours'}, {value: '480', label: '8 hours'},
                         ]}) }}
+                        <p data-act-error role="alert" hidden style="margin:0;color:var(--ui-state-danger);"></p>
                         <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">Sign in as this user</button></div>
                     </form>
+                    <script src="{{ asset('js/users-app.js', 'os') }}" defer></script>
                 {% endif %}
                 {% for act in acts.past %}
                     <details data-users-act-past>

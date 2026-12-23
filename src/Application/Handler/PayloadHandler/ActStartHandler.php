@@ -8,23 +8,18 @@ use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
-use Semitexa\Core\Http\HttpStatus;
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
-use Semitexa\Core\Tenant\DefaultTenantContext;
-use Semitexa\Core\Tenant\Layer\OrganizationValue;
-use Semitexa\Core\Tenant\TenantContextAccess;
-use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Request\ActEnterPayload;
 use Semitexa\Os\Application\Payload\Request\ActStartPayload;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsSiteAddress;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Exception\ActRefusedException;
-use Semitexa\Ssr\Application\Service\Seo\AiSitemapLocator;
 
-/** Starts acting as a user and sends the tab to that user's site with the one-time link. */
-#[AsPayloadHandler(payload: ActStartPayload::class, resource: OsActResource::class)]
+/** Starts acting as a user and answers where the desktop goes on as them: the one-time link on their site. */
+#[AsPayloadHandler(payload: ActStartPayload::class, resource: ResourceResponse::class)]
 final class ActStartHandler implements TypedHandlerInterface
 {
     #[InjectAsMutable]
@@ -39,11 +34,10 @@ final class ActStartHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
 
-    /** The site the request is for; absent without tenancy. */
-    #[InjectAsReadonly(optional: true)]
-    protected TenantContextStoreInterface $tenants;
+    #[InjectAsReadonly]
+    protected OsSiteAddress $sites;
 
-    public function handle(ActStartPayload $payload, OsActResource $resource): OsActResource
+    public function handle(ActStartPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         $session = isset($this->session) ? $this->session : null;
         $owner = $this->admins->current($session);
@@ -51,7 +45,7 @@ final class ActStartHandler implements TypedHandlerInterface
         if ($owner === null || $user === null) {
             return self::refused($resource, $owner === null ? 'Sign in to the console first.' : 'There is no such user.');
         }
-        $site = $this->site($user->getTenantId());
+        $site = $this->sites->of($user->getTenantId());
         if ($site === null && ActingAsUser::refusal($owner, $user) === null) {
             return self::refused($resource, 'The address of the site ' . $user->getTenantId() . ' is not known here: set its TENANT_…_DOMAIN, or open Users on that site.');
         }
@@ -69,28 +63,14 @@ final class ActStartHandler implements TypedHandlerInterface
             return self::refused($resource, $e->getMessage());
         }
 
-        $resource->setHeader('Cache-Control', 'no-store');
-        $resource->setHeader('Referrer-Policy', 'no-referrer');
-
-        return $resource->setRedirect($site . ActEnterPayload::PATH . '?link=' . rawurlencode($started['token']), HttpStatus::SeeOther->value);
+        return OsJsonAnswer::of($resource, 201, [
+            'ok' => true,
+            'url' => $site . ActEnterPayload::PATH . '?' . http_build_query(['link' => $started['token'], 'from' => $this->sites->here()]),
+        ]);
     }
 
-    /** Where the user's site is: '' when it is this one, null when nothing says. */
-    private function site(string $tenantId): ?string
+    private static function refused(ResourceResponse $resource, string $why): ResourceResponse
     {
-        if (isset($this->tenants) && TenantContextAccess::tenantId($this->tenants->tryGet()) === $tenantId) {
-            return '';
-        }
-        $context = new DefaultTenantContext();
-        $context->setLayers(new OrganizationValue($tenantId));
-        $origin = AiSitemapLocator::originUrl(null, $context);
-
-        // The install's own address is what a site without one gets; the link would not work there.
-        return $origin === AiSitemapLocator::originUrl() ? null : $origin;
-    }
-
-    private static function refused(OsActResource $resource, string $why): OsActResource
-    {
-        return $resource->setStatusCode(HttpStatus::UnprocessableEntity->value)->saying('You are not signed in as this user', $why);
+        return OsJsonAnswer::of($resource, 422, ['error' => $why]);
     }
 }

@@ -26,6 +26,8 @@ final class ActEnterPayload
 
     private string $link = '';
 
+    private string $from = '';
+
     public function getLink(): string
     {
         return $this->link;
@@ -35,5 +37,16 @@ final class ActEnterPayload
     public function setLink(string $link): void
     {
         $this->link = trim($link);
+    }
+
+    /** The site the owner came from ('' for the install's own console): a name, never an address to be sent to. */
+    public function getFrom(): string
+    {
+        return $this->from;
+    }
+
+    public function setFrom(string $from): void
+    {
+        $this->from = trim($from);
     }
 }

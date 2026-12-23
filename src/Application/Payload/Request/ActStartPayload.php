@@ -6,21 +6,22 @@ namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Attribute\RateLimit;
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\RateLimit\RateLimitKey;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 
 /**
- * "Sign in as this user" on a user card, posted into a new tab: the answer sends that tab to the
- * user's own site. A plain form, since the site may be another host. Only an owner.
+ * "Sign in as this user" on a user card, posted by users-app.js. A refusal is read in the card's own
+ * window; otherwise the whole desktop goes on as the user, on their site. Only an owner.
  */
 #[RateLimit(30, 3600, by: RateLimitKey::User)]
 #[AsProtectedPayload(
     path: '/os/app/users/act',
     methods: ['POST'],
-    responseWith: OsActResource::class,
-    consumes: ['application/x-www-form-urlencoded'],
+    responseWith: ResourceResponse::class,
+    consumes: ['application/json'],
+    produces: ['application/json'],
 )]
 final class ActStartPayload implements OsOperatorSurfaceInterface
 {

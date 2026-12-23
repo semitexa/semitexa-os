@@ -89,12 +89,21 @@ final class OsAdminSession
         return $user === null ? null : new UserPrincipal($user);
     }
 
-    /** From here on this session acts as the user of $handle (ActingAsUser::accept()), over an act it had. */
-    public function actUnder(SessionInterface $session, #[\SensitiveParameter] string $handle): void
+    /** From here on this session acts as the user of $handle (ActingAsUser::accept()), over an act it had; $from is the site to go back to. */
+    public function actUnder(SessionInterface $session, #[\SensitiveParameter] string $handle, string $from = ''): void
     {
         $this->endAct($session);
         $session->regenerate();
         self::keepAct($session, $handle);
+        $segment = $session->getPayload(OsActingSegment::class);
+        $segment->setFrom($from);
+        $session->setPayload($segment);
+    }
+
+    /** The site whose console the owner came from to act here. */
+    public function cameFrom(SessionInterface $session): string
+    {
+        return $session->getPayload(OsActingSegment::class)->getFrom();
     }
 
     /** Ends the act under way here, if any; the session's own sign-in is as it was. */

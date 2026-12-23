@@ -47,6 +47,7 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsSiteAddress;
 use Semitexa\Os\Pipeline\OsActRecord;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -89,7 +90,7 @@ final class OsActingTest extends TestCase
                 actor_credential_version INT NOT NULL, target_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, reason VARCHAR(500) NOT NULL, started_at DATETIME NOT NULL,
                 ends_at DATETIME NOT NULL, accepted_at DATETIME NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
             'CREATE TABLE platform_user_act_event (id VARCHAR(36) PRIMARY KEY, act_id CHAR(32) NOT NULL, action VARCHAR(255) NOT NULL, occurred_at DATETIME NOT NULL, seq BIGINT NOT NULL)',
-            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL)',
+            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
             'CREATE TABLE api_machine_credentials (id BLOB PRIMARY KEY, client_name VARCHAR(255) NOT NULL, secret_hash TEXT NOT NULL, scopes_json TEXT NOT NULL,
                 tenant_id VARCHAR(64) NULL, created_at DATETIME NOT NULL, last_used_at DATETIME NULL, request_count INT NOT NULL DEFAULT 0, rotated_at DATETIME NULL,
                 revoked_at DATETIME NULL, expires_at DATETIME NULL, owner_user_id VARCHAR(64) NULL, first_used_at DATETIME NULL)',
@@ -164,29 +165,30 @@ final class OsActingTest extends TestCase
         self::assertFalse(OsAdminGate::roleOpens(UserRole::Admin, ActStartPayload::class));
 
         $answer = $this->start($this->owner(), self::ANNA, '');
-        self::assertSame([422, null], [$answer->getStatusCode(), $answer->getRedirectUrl()]);
-        self::assertSame('Say why you sign in as this user.', $answer->getRenderContext()['text'] ?? null);
-        self::assertSame('There is no such user.', $this->start($this->owner(), 'nobody', 'x')->getRenderContext()['text'] ?? null);
-        self::assertSame('Nobody signs in as an owner.', $this->start($this->owner(), self::OWNER, 'x')->getRenderContext()['text'] ?? null);
+        self::assertSame(422, $answer->getStatusCode());
+        self::assertSame(['error' => 'Say why you sign in as this user.'], self::said($answer), 'said in the card, no page of its own');
+        self::assertSame(['error' => 'There is no such user.'], self::said($this->start($this->owner(), 'nobody', 'x')));
+        self::assertSame(['error' => 'Nobody signs in as an owner.'], self::said($this->start($this->owner(), self::OWNER, 'x')));
     }
 
     #[Test]
     public function the_link_leads_to_the_user_s_site_or_nowhere_when_its_address_is_not_known(): void
     {
         $owner = $this->owner();
-        self::assertStringStartsWith('/os/act?link=', (string) $this->start($owner, self::ANNA, 'x')->getRedirectUrl(), 'this very site');
+        self::assertStringStartsWith('/os/act?link=', self::said($this->start($owner, self::ANNA, 'x'))['url'] ?? '', 'this very site');
 
         $this->site->id = 'cloud';
         $unknown = $this->start($owner, self::ANNA, 'x');
-        self::assertSame([422, null], [$unknown->getStatusCode(), $unknown->getRedirectUrl()]);
+        self::assertSame(422, $unknown->getStatusCode());
+        self::assertSame(['error'], array_keys(self::said($unknown)));
 
         putenv('TENANT_CLINIC_DOMAIN=clinic.example.test');
         try {
-            $url = (string) $this->start($owner, self::ANNA, 'x')->getRedirectUrl();
+            $url = self::said($this->start($owner, self::ANNA, 'x'))['url'] ?? '';
         } finally {
             putenv('TENANT_CLINIC_DOMAIN');
         }
-        self::assertMatchesRegularExpression('#^https?://clinic\.example\.test/os/act\?link=[\w-]{43}$#', $url);
+        self::assertMatchesRegularExpression('#^https?://clinic\.example\.test/os/act\?link=[\w-]{43}&from=cloud$#', $url);
     }
 
     #[Test]
@@ -201,11 +203,20 @@ final class OsActingTest extends TestCase
         self::assertSame(self::OWNER, $this->admins->currentHere($session)?->getId());
         self::assertSame(ActingAsUser::ENDED_BY_ACTOR, $this->acts->acts()[0]->endedReason);
 
-        $there = new ActSession();
-        $this->follow($there, $this->link($session));
-        $page = $this->leave($there);
-        self::assertSame([200, null], [$page->getStatusCode(), $page->getRedirectUrl()]);
-        self::assertNull($this->admins->current($there));
+        // Another host has another session: back is to the console they came from, one step all the same.
+        putenv('TENANT_CLOUD_DOMAIN=cloud.example.test');
+        try {
+            foreach (['cloud' => '#^https?://cloud\.example\.test/os$#', 'evil.example' => '#^/os$#'] as $from => $back) {
+                $there = new ActSession();
+                $this->follow($there, $this->link($session), $from);
+                $answer = $this->leave($there);
+                self::assertSame(303, $answer->getStatusCode());
+                self::assertMatchesRegularExpression($back, (string) $answer->getRedirectUrl());
+                self::assertNull($this->admins->current($there));
+            }
+        } finally {
+            putenv('TENANT_CLOUD_DOMAIN');
+        }
     }
 
     #[Test]
@@ -354,18 +365,38 @@ final class OsActingTest extends TestCase
         return $session;
     }
 
-    private function start(ActSession $session, string $user, string $reason): OsActResource
+    private function start(ActSession $session, string $user, string $reason): ResourceResponse
     {
         $payload = new ActStartPayload();
         $payload->setUserId($user);
         $payload->setReason($reason);
 
-        return $this->handler(ActStartHandler::class, $session, ['users' => $this->users, 'acts' => $this->acts, 'tenants' => $this->site])->handle($payload, new OsActResource());
+        return $this->handler(ActStartHandler::class, $session, ['users' => $this->users, 'acts' => $this->acts, 'sites' => $this->sites()])->handle($payload, new ResourceResponse());
+    }
+
+    /** @return array<string, string> */
+    private static function said(ResourceResponse $answer): array
+    {
+        $said = json_decode($answer->getContent(), true, 8, JSON_THROW_ON_ERROR);
+
+        $texts = [];
+        foreach (is_array($said) ? $said : [] as $key => $value) {
+            if (is_string($value)) {
+                $texts[(string) $key] = $value;
+            }
+        }
+
+        return $texts;
+    }
+
+    private function sites(): OsSiteAddress
+    {
+        return $this->createWithDependencies(OsSiteAddress::class, ['tenants' => $this->site]);
     }
 
     private function link(ActSession $session): string
     {
-        $url = (string) $this->start($session, self::ANNA, 'Fix the gallery')->getRedirectUrl();
+        $url = self::said($this->start($session, self::ANNA, 'Fix the gallery'))['url'] ?? '';
         self::assertStringContainsString(ActEnterPayload::PATH . '?link=', $url);
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         self::assertIsString($query['link'] ?? null);
@@ -374,10 +405,10 @@ final class OsActingTest extends TestCase
     }
 
     /** Where the link leads; null when it does not work. */
-    private function follow(ActSession $session, string $link): ?string
+    private function follow(ActSession $session, string $link, string $from = ''): ?string
     {
         // As the browser asks for it: a setter the address may not fill left every link dead.
-        $payload = PayloadHydrator::hydrate(new ActEnterPayload(), new Request('GET', ActEnterPayload::PATH, [], ['link' => $link], [], [], []));
+        $payload = PayloadHydrator::hydrate(new ActEnterPayload(), new Request('GET', ActEnterPayload::PATH, [], ['link' => $link, 'from' => $from], [], [], []));
         self::assertInstanceOf(ActEnterPayload::class, $payload);
         $answer = $this->handler(ActEnterHandler::class, $session, ['policy' => $this->policy, 'acts' => $this->acts, 'tenants' => $this->site])->handle($payload, new OsActResource());
         self::assertSame($answer->getRedirectUrl() === null ? 410 : 303, $answer->getStatusCode());
@@ -387,7 +418,7 @@ final class OsActingTest extends TestCase
 
     private function leave(ActSession $session): OsActResource
     {
-        return $this->handler(ActLeaveHandler::class, $session, ['policy' => $this->policy])->handle(new ActLeavePayload(), new OsActResource());
+        return $this->handler(ActLeaveHandler::class, $session, ['policy' => $this->policy, 'sites' => $this->sites()])->handle(new ActLeavePayload(), new OsActResource());
     }
 
     /**

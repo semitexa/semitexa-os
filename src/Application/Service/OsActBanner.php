@@ -36,7 +36,7 @@ final class OsActBanner implements PageDocumentContributorInterface
             . 'background:#b45309;color:#fff;font:500 13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);">'
             . '<span style="overflow-wrap:anywhere;">Signed in as ' . $enc($principal->getDisplayName()) . ' until ' . $until . ' UTC</span>'
             . CsrfField::hiddenInput()
-            . '<button type="submit" style="border:0;border-radius:8px;padding:4px 12px;background:#fff;color:#7c2d12;font:inherit;font-weight:600;cursor:pointer;">Leave</button>'
+            . '<button type="submit" style="border:0;border-radius:8px;padding:4px 12px;background:#fff;color:#7c2d12;font:inherit;font-weight:600;cursor:pointer;">Back to my console</button>'
             . '</form>';
     }
 }

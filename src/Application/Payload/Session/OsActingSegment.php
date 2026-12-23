@@ -16,6 +16,8 @@ final class OsActingSegment
 {
     private ?string $handle = null;
 
+    private string $from = '';
+
     public function getHandle(): ?string
     {
         return $this->handle;
@@ -24,5 +26,16 @@ final class OsActingSegment
     public function setHandle(#[\SensitiveParameter] ?string $handle): void
     {
         $this->handle = $handle === '' ? null : $handle;
+    }
+
+    /** The site whose console the owner came from; '' is the install's own. */
+    public function getFrom(): string
+    {
+        return $this->from;
+    }
+
+    public function setFrom(string $from): void
+    {
+        $this->from = $from;
     }
 }
