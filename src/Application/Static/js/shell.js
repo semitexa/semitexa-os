@@ -1871,6 +1871,8 @@
                 // second click of a double one.
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov';
                 const move = (ev) => {
+                    // Over: the layer became a phone's while the button is held, or the release went to the page inside.
+                    if (!ev.buttons || fillsLayer()) { up(); return; }
                     if (!ov.isConnected) document.body.appendChild(ov);
                     const at = clampPos(ox + (ev.clientX - startX), oy + (ev.clientY - startY), node.offsetWidth);
                     node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
@@ -1898,6 +1900,8 @@
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov';
                 ov.style.cursor = getComputedStyle(h).cursor; document.body.appendChild(ov);
                 const move = (ev) => {
+                    // Over: the layer became a phone's while the button is held, or the release went to the page inside.
+                    if (!ev.buttons || fillsLayer()) { up(); return; }
                     // The layer is measured on every move: the browser may shrink while the button is
                     // held (review, os#71). The floors match .os-win min-width/min-height and syncDialogs,
                     // lowered by a smaller layer; the bar stays on screen as clampPos keeps it for a drag;

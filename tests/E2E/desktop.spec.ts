@@ -86,6 +86,19 @@ test('on a phone a window is the whole screen between the bars', async ({ page }
     expect(await win.boundingBox()).toEqual(whole);
     await page.setViewportSize({ width: 1280, height: 844 });
     await expect.poll(() => win.boundingBox()).toEqual(wide);
+
+    // Narrowed while the button is held, on the bar and then on an edge: the rest of that move changes nothing.
+    for (const from of [{ x: wide.x + 200, y: wide.y + 20 }, { x: wide.x + wide.width - 1, y: wide.y + 200 }]) {
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect.poll(() => win.boundingBox()).toEqual(whole);
+        await page.mouse.move(150, 300, { steps: 4 });
+        await page.mouse.up();
+        expect(await win.boundingBox()).toEqual(whole);
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await expect.poll(() => win.boundingBox()).toEqual(wide);
+    }
     await page.setViewportSize({ width: 390, height: 844 });
     await win.locator('[data-act="dlg-close"]').click();
     await expect(win).toHaveCount(0);
