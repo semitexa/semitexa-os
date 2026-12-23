@@ -529,11 +529,18 @@ body {
 .os-win.max .os-win__bar { cursor: default; }
 .os-win__title { flex: 1; display: flex; align-items: center; gap: 8px; font: 500 13px var(--font-ui); color: var(--os-win-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .os-win__title i { color: var(--os-win-icon); flex: 0 0 auto; }
-.os-win__ctl { display: flex; gap: 8px; }
+.os-win__ctl { display: flex; gap: 8px; position: relative; z-index: 6; }  /* above the resize corner, which took half of Close */
 .os-win__ctl button { width: 18px; height: 18px; padding: 0; border: none; border-radius: 3px; background: var(--os-win-btn); color: var(--os-win-icon); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: filter 120ms; }
 .os-win__ctl button:hover { filter: brightness(1.35); }
 .os-win__ctl button.close { background: #e0655f; color: #fff; }
 .os-win__ctl button svg { width: 12px; height: 12px; }
+/* A finger needs more than 18px: the same buttons, further apart, each taking the bar's whole
+   height and half the gap on both sides. */
+@media (any-pointer: coarse) {
+  .os-win__ctl { gap: 18px; padding-right: 3px; }
+  .os-win__ctl button { position: relative; }
+  .os-win__ctl button::after { content: ''; position: absolute; inset: -5px -9px; }
+}
 .os-win__body { flex: 1; min-height: 0; background: var(--os-win-body); }
 .os-win__body iframe { width: 100%; height: 100%; border: none; display: block; }
 .os-drag-ov { position: fixed; inset: 0; z-index: 9999; cursor: move; }
