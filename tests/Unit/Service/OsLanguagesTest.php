@@ -11,11 +11,15 @@ use Semitexa\Assistant\Domain\Enum\AiArgumentPolicy;
 use Semitexa\Assistant\Domain\Enum\AiConfirmationMode;
 use Semitexa\Assistant\Domain\Enum\AiExecutionKind;
 use Semitexa\Assistant\Domain\Enum\AiRiskLevel;
+use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillManifest;
+use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Locale\Application\Service\I18n\TranslationCatalog;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsLanguages;
@@ -35,6 +39,9 @@ final class OsLanguagesTest extends TestCase
 
     private string $localeBefore = '';
 
+    /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
+    private array $translatorBefore = [];
+
     private ?AuthenticatableInterface $userBefore = null;
 
     private ?AuthResult $resultBefore = null;
@@ -46,6 +53,7 @@ final class OsLanguagesTest extends TestCase
         $this->userBefore = AuthContextStore::getUser();
         $this->resultBefore = AuthContextStore::getResult();
         AuthContextStore::clear();
+        $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
         Translator::reset();
         foreach (['en', 'uk'] as $locale) {
             /** @var array<string, string> $pack */
@@ -58,6 +66,9 @@ final class OsLanguagesTest extends TestCase
     protected function tearDown(): void
     {
         Translator::reset();
+        foreach ($this->translatorBefore as $property => $value) {
+            (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
+        }
         LocaleContextStore::setSupportedLocales($this->supportedBefore);
         LocaleContextStore::setLocale($this->localeBefore);
         AuthContextStore::clear();
@@ -82,6 +93,15 @@ final class OsLanguagesTest extends TestCase
         Translator::getCatalog()->addMessages('de', 'os', ['replies.locale.ask' => 'Welche Sprache: {{languages}}?']);
         self::assertSame(['en', 'de'], OsLanguages::available(), 'a project brings a language with its own pack');
         self::assertSame('English, Deutsch', OsLanguages::names());
+
+        LocaleContextStore::setSupportedLocales(['en-gb', 'uk', 'pl']);
+        self::assertSame(['en-gb', 'uk'], OsLanguages::available(), 'a regional code is spoken by its language');
+
+        LocaleContextStore::setSupportedLocales(['pl', 'fr']);
+        self::assertSame([], OsLanguages::available(), 'the packs are there, and none is for this site');
+        self::assertSame('English', OsLanguages::names(), 'what it falls back to');
+        (new \ReflectionProperty(Translator::class, 'catalog'))->setValue(null, new TranslationCatalog());
+        self::assertSame(['pl', 'fr'], OsLanguages::available(), 'a process that loaded no pack knows nothing about them');
     }
 
     /** @return iterable<string, array{list<string>, string, string}> */
@@ -115,6 +135,12 @@ final class OsLanguagesTest extends TestCase
 
         LocaleContextStore::setSupportedLocales(['en', 'de']);
         self::assertFalse($access->offers(self::entry()));
+
+        // The operator at their own machine, with no sign-in, is offered everything else.
+        $manifest = new ScopedSkillManifest(new SkillManifest('test', 'now', [self::entry()]), ['web']);
+        self::assertSame([], $access->narrowFor(SkillScope::unrestricted(), $manifest)->skills());
+        LocaleContextStore::setSupportedLocales(['en', 'uk']);
+        self::assertCount(1, $access->narrowFor(SkillScope::unrestricted(), $manifest)->skills());
     }
 
     /** The model reads these before anything else: a language named here is a language it promises. */

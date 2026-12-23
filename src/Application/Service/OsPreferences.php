@@ -218,7 +218,7 @@ final class OsPreferences
      * naming a language the install does not ship is still honoured, because
      * pinning a console to one language is what the override is for.
      */
-    private static function canonicalLanguage(string $locale): string
+    public static function canonicalLanguage(string $locale): string
     {
         $locale = strtolower(trim($locale));
         if ($locale === '') {

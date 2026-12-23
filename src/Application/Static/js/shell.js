@@ -1347,10 +1347,10 @@
         // source of truth S.windowMode to 'os'; failure leaves us on iframes.
         async function probeBridge() {
             if (!OS_PERMITTED) return;
-            try {
-                await fetch(BRIDGE + '/', { mode: 'no-cors', signal: AbortSignal.timeout(3000) }); // a bridge that never answers is down
-                S.windowMode = 'os';
-            } catch (e) { /* bridge down → stay in web (iframe) mode */ }
+            // Down → stay in web (iframe) mode. The desktop waits three seconds at most; a bridge that
+            // was only busy (it opens one window at a time) still turns os mode on when it answers.
+            const answered = fetch(BRIDGE + '/', { mode: 'no-cors' }).then(() => { S.windowMode = 'os'; }, () => {});
+            await Promise.race([answered, new Promise(done => setTimeout(done, 3000))]);
         }
         async function nativeOpen(url) {
             try {
@@ -1534,7 +1534,7 @@
                 // language server-side: the string bundle rides on the BOOT
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
-                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale !== boot.locale) {
+                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale) { // boot names the bare language
                     location.reload();
                     return;
                 }
