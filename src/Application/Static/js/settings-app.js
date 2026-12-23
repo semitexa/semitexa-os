@@ -195,15 +195,17 @@ if(tform){
 }
 // Taking access back, by the id of its row: a token, or a connected application. A failure is
 // said next to the row, for what it names still works (review, os#61).
-function takesBack(selector, attribute, url, words){
-  document.querySelectorAll(selector).forEach(function(btn){
+function takesBack(list, button, attribute, url, words){
+  document.querySelectorAll(list+' '+button).forEach(function(btn){
     btn.addEventListener('click', async function(){
       btn.disabled=true;
       // No answer is no verdict: it may have landed (review, os#61).
       var said=words.unknown;
       try{
         var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({id:btn.getAttribute(attribute)})});
-        if(r.status===401){ window.top.location.reload(); return; }
+        var once=document.getElementById('token-once');
+        // Signed out. A new token still on the page is kept: a reload would lose its secret for good.
+        if(r.status===401&&!(once&&!once.hidden)){ window.top.location.reload(); return; }
         if(r.ok){
           // Marked in place, no reload: a token created just now keeps its secret on the page.
           var tag=document.createElement('span'); tag.className='tag off'; tag.textContent=words.done;
@@ -211,7 +213,7 @@ function takesBack(selector, attribute, url, words){
           btn.replaceWith(tag); return;
         }
         var d=await r.json().catch(function(){return {};});
-        said=words.failed+(d.error||'it still works. Try again.');
+        said=words.failed+(r.status===401?'you are signed out. Copy the new token on this page, then reload and sign in.':d.error||'it still works. Try again.');
       }catch(_){}
       var row=btn.closest('li'), hint=row&&row.querySelector('.revoke-hint');
       if(row&&!hint){ hint=document.createElement('span'); hint.className='hint err revoke-hint'; row.querySelector('.what').appendChild(hint); }
@@ -220,5 +222,5 @@ function takesBack(selector, attribute, url, words){
     });
   });
 }
-takesBack('.revoke-token','data-token','/os/tokens/revoke',{done:'Revoked',failed:'Not revoked: ',unknown:'Could not confirm the revoke: reload to see whether the token is still live.'});
-takesBack('.end-connection','data-connection','/os/agent/end',{done:'Ended',failed:'Not ended: ',unknown:'Could not confirm it: reload to see whether the application is still connected.'});
+takesBack('#tokens','.revoke-token','data-token','/os/tokens/revoke',{done:'Revoked',failed:'Not revoked: ',unknown:'Could not confirm the revoke: reload to see whether the token is still live.'});
+takesBack('#connected','.end-connection','data-connection','/os/agent/end',{done:'Ended',failed:'Not ended: ',unknown:'Could not confirm it: reload to see whether the application is still connected.'});
