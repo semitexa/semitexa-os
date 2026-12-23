@@ -49,6 +49,9 @@ final class ActEnterHandler implements TypedHandlerInterface
         if ($payload->getLink() === '') {
             return $resource->setRedirect($this->policy->shellPath(), HttpStatus::SeeOther->value);
         }
+        if (isset($this->session)) {
+            $this->admins->assertActReadable($this->session);
+        }
         $client = OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null);
         $handle = isset($this->session) ? $this->acts->accept($payload->getLink(), $this->sites->here(), $client, new \DateTimeImmutable()) : null;
         if ($handle === null) {

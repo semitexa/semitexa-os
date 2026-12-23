@@ -447,6 +447,11 @@ HTML;
         if (is_string($name) && $name !== '') {
             $what .= ': ' . $name;
         }
+        // Who let an agent in, by name. Of a changed email `by` is an account id, which says nothing here.
+        $by = $event->detail['by'] ?? null;
+        if ($event->kind === SecurityEventKind::OwnerConnectedAgent && is_string($by) && $by !== '') {
+            $what .= ', by ' . $by;
+        }
         $count = $event->detail['sessions_ended'] ?? null;
         if (is_int($count) && $count > 0) {
             $what .= ' (' . $count . ')';

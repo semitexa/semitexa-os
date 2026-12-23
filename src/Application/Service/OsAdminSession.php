@@ -88,6 +88,19 @@ final class OsAdminSession
         return $user === null ? null : new UserPrincipal($user);
     }
 
+    /**
+     * Whether the act this session holds can be replaced now; asked before a one-time link is spent.
+     *
+     * @throws ServiceUnavailableException it cannot be read, so it could not be ended either
+     */
+    public function assertActReadable(SessionInterface $session): void
+    {
+        $handle = $this->actHandle($session);
+        if ($handle !== null && $this->acts->check($handle, new \DateTimeImmutable())->state === SignInState::Unavailable) {
+            throw new ServiceUnavailableException();
+        }
+    }
+
     /** From here on this session acts as the user of $handle (ActingAsUser::accept()), over an act it had; $from is the site to go back to. */
     public function actUnder(SessionInterface $session, #[\SensitiveParameter] string $handle, string $from = ''): void
     {
