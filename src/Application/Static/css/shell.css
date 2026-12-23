@@ -310,7 +310,8 @@ body {
     .os-intentbar { width: calc(100% - 32px); }
     .os-suggest { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
     .os-suggest-chip { flex: 0 0 auto; }
-    .os-stage:has(.os-suggest) .os-weave-ctrls { bottom: 220px; }
+    /* In a row: stacked above the chips they left a short screen at the top. */
+    .os-stage:has(.os-suggest) .os-weave-ctrls { bottom: 220px; flex-direction: row; }
     .os-root--graph .os-suggest { pointer-events: auto; }
 }
 .os-intentbar__field { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 16px; padding: 10px 12px 10px 20px; box-shadow: 0 16px 40px rgba(var(--os-shadow-rgb),.5); backdrop-filter: blur(16px); }

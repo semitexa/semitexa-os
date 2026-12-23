@@ -175,11 +175,13 @@ class OsPersonalTokens
     /** Take an agent's token back, whichever owner gave it. The act ends first: that alone stops the token. */
     public function revokeAgent(PlatformUser $user, string $id): bool
     {
-        foreach ($this->agents($user) as ['act' => $act, 'token' => $token]) {
-            if ($token->getId() !== $id) {
+        // Not by the list of agents: it leaves out an act that is over, and one ended while its token could not be revoked has to be finished.
+        foreach ($this->store()?->findOwnedBy($user->getId()) ?? [] as $token) {
+            $act = $token->getActId();
+            if ($act === null || $token->getId() !== $id || !isset($this->acts)) {
                 continue;
             }
-            $this->acts->end($act->id, ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
+            $this->acts->end($act, ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
 
             return isset($this->issuer) && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
         }

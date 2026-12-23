@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Core\Exception\ServiceUnavailableException;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
@@ -104,7 +105,11 @@ final class OsAdminSession
         return $session->getPayload(OsActingSegment::class)->getFrom();
     }
 
-    /** Ends the act under way here, if any, and says whether there was one; the session's own sign-in is as it was. */
+    /**
+     * Ends the act under way here, if any, and says whether there was one; the session's own sign-in is as it was.
+     *
+     * @throws ServiceUnavailableException the act cannot be read now: it is kept, to be ended a moment later
+     */
     public function stopActing(SessionInterface $session): bool
     {
         $acted = $this->endAct($session);
@@ -135,9 +140,13 @@ final class OsAdminSession
             return false;
         }
         $now = new \DateTimeImmutable();
-        $act = $this->acts->check($handle, $now)->act;
-        if ($act !== null) {
-            $this->acts->end($act->id, ActingAsUser::ENDED_BY_ACTOR, $now);
+        $check = $this->acts->check($handle, $now);
+        if ($check->state === SignInState::Unavailable) {
+            // Not known to be over: without its handle nobody could end it any more.
+            throw new ServiceUnavailableException();
+        }
+        if ($check->act !== null) {
+            $this->acts->end($check->act->id, ActingAsUser::ENDED_BY_ACTOR, $now);
         }
         self::keepAct($session, null);
 

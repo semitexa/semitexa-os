@@ -43,14 +43,8 @@ final class OsSiteAddress
     {
         $install = AiSitemapLocator::originUrl();
         if ($tenantId === '') {
-            // With none of these the locator answers http://localhost, which is no address of it.
-            foreach (['APP_URL', 'ROBOTS_HOST', 'APP_HOST'] as $setting) {
-                if (trim((string) Environment::getEnvValue($setting, '')) !== '') {
-                    return $install;
-                }
-            }
-
-            return null;
+            // Without it the locator answers the host of the sitemap, or http://localhost: neither is where the console is.
+            return trim((string) Environment::getEnvValue('APP_URL', '')) !== '' ? $install : null;
         }
         $context = new DefaultTenantContext();
         $context->setLayers(new OrganizationValue($tenantId));

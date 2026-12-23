@@ -129,7 +129,8 @@ final class OsThemeCss
             $luminance += [.2126, .7152, .0722][$i] * ($c <= .04045 ? $c / 12.92 : (($c + .055) / 1.055) ** 2.4);
         }
 
-        return ($luminance + .05) ** 2 > 1.05 * .05 ? '#101010' : '#ffffff';
+        // .00518 is the luminance of #101010 itself: judged as pure black, it won where white reads better.
+        return ($luminance + .05) ** 2 > 1.05 * (.00518 + .05) ? '#101010' : '#ffffff';
     }
 
     /** @return array{int, int, int} */

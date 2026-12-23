@@ -117,7 +117,7 @@
                         </div>
                         {% if agent.done %}
                             <details>
-                                <summary style="cursor:pointer;">What it did, the latest first</summary>
+                                <summary style="cursor:pointer;">What it asked for, the latest first</summary>
                                 <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
                                     {% for step in agent.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                                 </ul>
@@ -136,7 +136,7 @@
                                 {% for step in act.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                             </ul>
                         {% else %}
-                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">Nothing was changed.</p>
+                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">No change was asked for.</p>
                         {% endif %}
                     </details>
                 {% endfor %}

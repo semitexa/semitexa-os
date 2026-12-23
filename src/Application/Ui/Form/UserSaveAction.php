@@ -12,6 +12,7 @@ use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
+use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -58,6 +59,9 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
 
     #[InjectAsReadonly]
     protected AccountEmail $emails;
+
+    #[InjectAsReadonly]
+    protected OrmManager $orm;
 
     public function name(): string
     {
@@ -135,12 +139,16 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             if ($status !== $user->getStatus() && $status->canAuthenticate()) {
                 $this->endAllOf($user);
             }
-            // The email first: refused, it leaves everything else unsaved. A status is never stored with it.
-            if ($email !== $user->getEmail()) {
-                $changed = $this->emails->change($changed, $email, $visitor, new \DateTimeImmutable());
-            }
-            if ($email === $user->getEmail() || $status !== $user->getStatus()) {
+            if ($email === $user->getEmail()) {
                 $this->users->update($status !== $user->getStatus() ? $changed->withStatus($status) : $changed);
+            } else {
+                // Two writes, since a status is never stored with an email: one refused takes the other back.
+                $this->orm->getTransactionManager()->run(function () use ($changed, $email, $visitor, $status, $user): void {
+                    $stored = $this->emails->change($changed, $email, $visitor, new \DateTimeImmutable());
+                    if ($status !== $user->getStatus()) {
+                        $this->users->update($stored->withStatus($status));
+                    }
+                });
             }
             if ($status !== $user->getStatus() && !$status->canAuthenticate()) {
                 $this->endAllOf($user);

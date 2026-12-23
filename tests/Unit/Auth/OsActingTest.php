@@ -17,6 +17,7 @@ use Semitexa\Core\Http\PayloadHydrator;
 use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
+use Semitexa\Core\Exception\ServiceUnavailableException;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\DefaultTenantContext;
@@ -81,11 +82,23 @@ final class OsActingTest extends TestCase
     private ActSite $site;
     private ActConsoleUsers $users;
     private ?AuthenticatableInterface $userBefore;
+    private ?AuthResult $resultBefore;
+    private ?Request $requestBefore;
+
+    /** @var array<string, string|false> */
+    private array $addressesBefore = [];
 
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
+        $this->requestBefore = CurrentRequestStore::get();
         AuthContextStore::clear();
+        CurrentRequestStore::clear();
+        foreach (['TENANT_CLOUD_DOMAIN', 'TENANT_CLINIC_DOMAIN'] as $name) {
+            $this->addressesBefore[$name] = getenv($name);
+            putenv($name);
+        }
         $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
         foreach ([
             'CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
@@ -130,6 +143,16 @@ final class OsActingTest extends TestCase
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
+        CurrentRequestStore::clear();
+        if ($this->requestBefore !== null) {
+            CurrentRequestStore::set($this->requestBefore);
+        }
+        foreach ($this->addressesBefore as $name => $value) {
+            putenv($value === false ? $name : $name . '=' . $value);
         }
     }
 
@@ -229,6 +252,42 @@ final class OsActingTest extends TestCase
         }
     }
 
+    /** Anna's own sign-in was here before: the owner was led to her desktop instead of their console. */
+    #[Test]
+    public function leaving_leads_to_the_console_they_came_from_whoever_is_signed_in_beneath(): void
+    {
+        $there = new ActSession();
+        $this->admins->signIn($there, $this->users->findById(self::ANNA) ?? self::fail(), 'Firefox on Linux');
+        putenv('TENANT_CLOUD_DOMAIN=cloud.example.test');
+        $this->follow($there, $this->link($this->owner()), 'cloud');
+
+        self::assertMatchesRegularExpression('#^https?://cloud\.example\.test/os$#', (string) $this->leave($there)->getRedirectUrl());
+        self::assertSame(self::ANNA, $this->admins->currentHere($there)?->getId());
+        self::assertNull($this->admins->currentPrincipal($there)?->act);
+    }
+
+    /** The handle was dropped and "left" was said, while the act went on with nobody able to end it. */
+    #[Test]
+    public function an_act_that_cannot_be_read_is_not_left_until_it_can_be(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $rename = fn (string $from, string $to) => $this->orm->getAdapter()->execute("ALTER TABLE {$from} RENAME TO {$to}");
+        $rename('platform_user_act', 'platform_user_act_away');
+        try {
+            $this->leave($there);
+            self::fail('said to be left');
+        } catch (ServiceUnavailableException $e) {
+            self::assertSame(503, $e->getStatusCode()->value);
+        } finally {
+            $rename('platform_user_act_away', 'platform_user_act');
+        }
+
+        self::assertSame(self::ANNA, $this->admins->currentHere($there)?->getId(), 'still acting');
+        $this->leave($there);
+        self::assertSame(ActingAsUser::ENDED_BY_ACTOR, $this->acts->acts()[0]->endedReason);
+    }
+
     /** An open desktop goes on asking after the act is over: the second poll used to be the owner's, and so was what was typed next. */
     #[Test]
     public function an_act_that_is_over_leaves_nobody_until_a_page_is_opened(): void
@@ -286,6 +345,7 @@ final class OsActingTest extends TestCase
         }
         putenv('TENANT_CLINIC_DOMAIN=clinic.example.test');
         try {
+            putenv('APP_HOST=www.example.test');
             $refused = $this->start($owner, self::ANNA, 'x');
             putenv('APP_URL=https://console.example.test');
             $started = $this->start($owner, self::ANNA, 'x');
@@ -319,7 +379,9 @@ final class OsActingTest extends TestCase
         }
 
         self::assertSame(['the first'], array_map(static fn (array $a): string => $a['token']->getClientName(), $tokens->agents($anna)));
-        self::assertTrue($tokens->revokeAgent($anna, $first->getId()));
+        $this->acts->end((string) $first->getActId(), ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
+        self::assertTrue($tokens->revokeAgent($anna, $first->getId()), 'also when its act was ended and the token was not');
+        self::assertTrue($this->tokens->findOwnedBy(self::ANNA)[0]->isRevoked());
         self::assertNull($this->acts->checkId((string) $first->getActId(), new \DateTimeImmutable())->act);
     }
 
@@ -459,10 +521,11 @@ final class OsActingTest extends TestCase
         }
         self::assertMatchesRegularExpression('#^https?://cloud\.example\.test/os\?act=late$#', (string) $answer->getRedirectUrl());
 
-        $said = static function (string $path, string $act = ''): string {
+        $banner = $this->createWithDependencies(OsActBanner::class, ['policy' => $this->policy]);
+        $said = static function (string $path, string $act = '') use ($banner): string {
             CurrentRequestStore::set(new Request('GET', $path, [], $act === '' ? [] : ['act' => $act], [], [], []));
             try {
-                return (new OsActBanner())->bodyEnd();
+                return $banner->bodyEnd();
             } finally {
                 CurrentRequestStore::clear();
             }
@@ -476,7 +539,7 @@ final class OsActingTest extends TestCase
     {
         $there = new ActSession();
         $this->follow($there, $this->link($this->owner()));
-        $banner = new OsActBanner();
+        $banner = $this->createWithDependencies(OsActBanner::class, ['policy' => $this->policy]);
         self::assertSame('', $banner->bodyEnd(), 'a guest');
 
         $principal = $this->admins->currentPrincipal($there) ?? self::fail();
@@ -543,8 +606,9 @@ final class OsActingTest extends TestCase
     }
 
     /** Where the link leads; null when it does not work. */
-    private function follow(ActSession $session, string $link, string $from = ''): ?string
+    private function follow(ActSession $session, string $link, ?string $from = null): ?string
     {
+        $from ??= $this->site->id;
         // As the browser asks for it: a setter the address may not fill left every link dead.
         $payload = PayloadHydrator::hydrate(new ActEnterPayload(), new Request('GET', ActEnterPayload::PATH, [], ['link' => $link, 'from' => $from], [], [], []));
         self::assertInstanceOf(ActEnterPayload::class, $payload);

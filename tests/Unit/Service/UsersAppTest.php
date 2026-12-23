@@ -24,6 +24,7 @@ use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\Application\Service\Uuid7;
+use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
@@ -56,6 +57,9 @@ final class UsersAppTest extends TestCase
     private array $updated = [];
 
     private OrmManager $orm;
+
+    /** A write of this status finds the row changed. */
+    private ?UserStatus $stale = null;
 
     protected function setUp(): void
     {
@@ -299,6 +303,17 @@ final class UsersAppTest extends TestCase
         self::assertSame(['anna@second.test', UserStatus::Disabled], [$this->users[$id]->getEmail(), $this->users[$id]->getStatus()]);
         self::assertCount(3, $this->updated);
 
+        // Someone writes the row between the two: the email goes back with the status.
+        $this->stale = UserStatus::Active;
+        $late = $save->handle(self::context(['email' => 'anna@third.test'] + $values, $id, ['shownEmail' => 'anna@second.test', 'shownStatus' => 'disabled']));
+        $this->stale = null;
+        self::assertStringStartsWith('Someone changed this user meanwhile', $late->message);
+        $emails = $this->orm->getAdapter()->execute("SELECT detail FROM platform_user_security_event WHERE kind = 'email_changed' ORDER BY at, id")->fetchAll();
+        self::assertCount(2, $emails, 'the two that were saved');
+        self::assertSame([], array_filter($emails, static fn (array $e): bool => str_contains(json_encode($e, JSON_THROW_ON_ERROR), 'third')));
+        $this->users[$id] = $this->users[$id]->withEmail('anna@second.test');
+        $this->updated = array_slice($this->updated, 0, 3);
+
         $own = $save->handle(self::context(['displayName' => 'A', 'email' => 'me@elsewhere.test', 'role' => 'admin', 'status' => 'active'], 'a', ['shownEmail' => $this->users['a']->getEmail()]));
         self::assertStringStartsWith('Your own email is changed by another administrator', $own->fieldErrors['email'] ?? '');
         self::assertCount(3, $this->updated);
@@ -365,6 +380,7 @@ final class UsersAppTest extends TestCase
             (new \ReflectionProperty($emails, 'orm'))->setValue($emails, $this->orm);
             (new \ReflectionProperty($emails, 'users'))->setValue($emails, $this->repository());
             (new \ReflectionProperty($action, 'emails'))->setValue($action, $emails);
+            (new \ReflectionProperty($action, 'orm'))->setValue($action, $this->orm);
         }
 
         return $action;
@@ -416,6 +432,9 @@ final class UsersAppTest extends TestCase
     /** @internal for the repository double */
     public function record(PlatformUser $user): void
     {
+        if ($this->stale !== null && $user->getStatus() === $this->stale) {
+            throw new StaleAggregateException('changed meanwhile');
+        }
         $this->updated[] = $user;
         $this->users[$user->getId()] = $user;
     }

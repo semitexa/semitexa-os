@@ -39,9 +39,7 @@ final class OsActReturn
 
     private function console(SessionInterface $session): string
     {
-        // Their own sign-in is in this session, or in the console they came from.
-        $origin = $this->admins->currentHere($session) !== null ? '' : (string) $this->sites->of($this->admins->cameFrom($session));
-
-        return $origin . $this->policy->shellPath();
+        // Not whoever is signed in here beneath the act: that may be another person of this site.
+        return $this->sites->of($this->admins->cameFrom($session)) . $this->policy->shellPath();
     }
 }

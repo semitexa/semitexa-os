@@ -59,7 +59,9 @@ final class OsThemeTest extends TestCase
 
         self::assertStringContainsString('--accent:#ff9169;', $this->head('museum'));
         foreach (['clinic', null, 'default'] as $other) {
-            self::assertSame(0, substr_count($this->head($other), '<style'), (string) $other);
+            $head = $this->head($other);
+            self::assertStringContainsString(self::OS_FONT_HOST, $head, (string) $other);
+            self::assertSame(0, substr_count($head, '<style'), (string) $other);
         }
     }
 
@@ -101,6 +103,17 @@ final class OsThemeTest extends TestCase
         self::assertStringContainsString('--accent:#ffeedd;--accent-rgb:255, 238, 221;--os-on-accent:#101010;', $blocks[2][1]);
         self::assertStringContainsString('--os-text-2:#dedede;', $blocks[2][0], 'white 13% of the way to black, rounded');
         self::assertStringContainsString('--os-win-bar:#202020;--os-win-body:#000000;', $blocks[2][0], 'a window follows the palette');
+    }
+
+    /** #767676 is read better in white (4.54:1) than in the dark ink (4.19:1), which was judged as pure black. */
+    #[Test]
+    public function the_ink_on_the_accent_is_the_one_with_more_contrast(): void
+    {
+        $palette = static fn (string $accent): OsPalette => new OsPalette(accent: $accent, page: '#000000', panel: '#202020', line: '#808080', text: '#ffffff');
+        $css = OsThemeCss::of(new OsTheme(dark: $palette('#767676'), light: $palette('#808080')));
+
+        self::assertSame(2, preg_match_all('/--os-on-accent:(#[0-9a-f]{6});/', $css, $inks));
+        self::assertSame(['#ffffff', '#101010'], $inks[1]);
     }
 
     #[Test]

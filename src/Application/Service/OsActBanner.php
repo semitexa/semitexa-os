@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
+use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Csrf\CsrfField;
 use Semitexa\Core\Lifecycle\CurrentRequestStore;
@@ -26,15 +27,18 @@ final class OsActBanner implements PageDocumentContributorInterface
     /** The query of the desktop's address after a link that no longer works. */
     public const string LATE = 'act=late';
 
+    #[InjectAsReadonly]
+    protected OsAuthPolicy $policy;
+
     public function bodyEnd(): string
     {
-        return self::late() . self::acting();
+        return $this->late() . self::acting();
     }
 
-    private static function late(): string
+    private function late(): string
     {
         $request = CurrentRequestStore::get();
-        if ($request === null || $request->getPath() !== (new OsAuthPolicy())->shellPath() || $request->getQueryString() !== self::LATE) {
+        if ($request === null || $request->getPath() !== $this->policy->shellPath() || $request->getQueryString() !== self::LATE) {
             return '';
         }
 
