@@ -288,6 +288,26 @@ final class OsActingTest extends TestCase
         self::assertSame(ActingAsUser::ENDED_BY_ACTOR, $this->acts->acts()[0]->endedReason);
     }
 
+    /** The link was spent first, and the browser then had neither the old act nor the new one. */
+    #[Test]
+    public function a_link_is_not_spent_while_the_act_held_here_cannot_be_read(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $link = $this->link($this->owner());
+        $this->users->unreadable = 1;
+        try {
+            $this->follow($there, $link);
+            self::fail('followed');
+        } catch (ServiceUnavailableException $e) {
+            self::assertSame(503, $e->getStatusCode()->value);
+        }
+
+        self::assertSame('/os', $this->follow($there, $link), 'the same link, a moment later');
+        self::assertCount(2, $this->acts->acts());
+        self::assertCount(1, array_filter($this->acts->acts(), static fn ($a): bool => $a->endedReason === ActingAsUser::ENDED_BY_ACTOR), 'the act before it is ended');
+    }
+
     /** An open desktop goes on asking after the act is over: the second poll used to be the owner's, and so was what was typed next. */
     #[Test]
     public function an_act_that_is_over_leaves_nobody_until_a_page_is_opened(): void
@@ -693,7 +713,20 @@ final class ActConsoleUsers implements PlatformUserRepositoryInterface
     /** @param array<string, PlatformUser> $all */
     public function __construct(private array $all) {}
 
-    public function findById(string $id): ?PlatformUser { return $this->all[$id] ?? null; }
+    /** So many reads fail first. */
+    public int $unreadable = 0;
+
+    public function findById(string $id): ?PlatformUser
+    {
+        if ($this->unreadable > 0) {
+            --$this->unreadable;
+
+            throw new \RuntimeException('down');
+        }
+
+        return $this->all[$id] ?? null;
+    }
+
     public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
     public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return array_values($this->all); }
     public function save(PlatformUser $user): void {}

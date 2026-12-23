@@ -115,6 +115,24 @@ final class SettingsSessionsTest extends TestCase
         self::assertSame(2, substr_count($html, 'Signed in<span class="when">'), 'both sign-ins are journaled and shown');
     }
 
+    /** Owner's decision, 23.12: the client reads who let an agent in. Of a changed email the journal keeps an account id, which is not shown. */
+    #[Test]
+    public function the_security_activity_names_who_let_an_agent_in(): void
+    {
+        $laptop = $this->signIn('alice', 'Firefox on Linux');
+        $now = new \DateTimeImmutable();
+        $this->journal->record('alice', 'default', SecurityEventKind::OwnerConnectedAgent, '', $now, ['act' => 'a1', 'name' => 'Claude Code', 'days' => 7, 'by' => 'Boss <b>']);
+        $this->journal->record('alice', 'default', SecurityEventKind::OwnerConnectedAgent, '', $now, ['act' => 'a2', 'name' => 'Nameless giver', 'days' => 7]);
+        $this->journal->record('alice', 'default', SecurityEventKind::EmailChanged, '', $now, ['by' => 'account-17']);
+
+        $html = $this->settings($laptop);
+
+        self::assertStringContainsString('Owner connected an agent: Claude Code, by Boss &lt;b&gt;<span class="when">', $html);
+        self::assertStringContainsString('Owner connected an agent: Nameless giver<span class="when">', $html);
+        self::assertStringContainsString('Email changed<span class="when">', $html);
+        self::assertStringNotContainsString('account-17', $html);
+    }
+
     #[Test]
     public function the_page_is_never_kept_by_the_browser_and_an_issued_password_sees_no_records(): void
     {
