@@ -13,7 +13,9 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Api\Domain\Model\MachineCredential;
+use Semitexa\Api\Domain\Model\OAuthGrant;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsConnectedApps;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsHomeApp;
@@ -72,6 +74,10 @@ final class SettingsAppHandler implements TypedHandlerInterface
     /** Unset where built by hand: no access tokens section then. */
     #[InjectAsReadonly]
     protected OsPersonalTokens $tokens;
+
+    /** Unset where built by hand: no connected applications then. */
+    #[InjectAsReadonly]
+    protected OsConnectedApps $connected;
 
     /** Unset where built by hand: no product name field then. */
     #[InjectAsReadonly]
@@ -320,7 +326,7 @@ HTML;
      */
     private function securitySection(PlatformUser $user, \Closure $enc): string
     {
-        $html = $this->tokensSection($user, $enc);
+        $html = $this->connectedSection($user, $enc) . $this->tokensSection($user, $enc);
         if (isset($this->signIns)) {
             try {
                 $list = $this->signIns->list($user, (string) $this->admins->signInHandle(isset($this->session) ? $this->session : null), OsAdminSession::lifetimeSeconds(), new \DateTimeImmutable());
@@ -347,6 +353,41 @@ HTML;
         }
 
         return $html;
+    }
+
+    /**
+     * The applications the account let work as itself; nothing at all while there are none.
+     *
+     * @param \Closure(string): string $enc
+     */
+    private function connectedSection(PlatformUser $user, \Closure $enc): string
+    {
+        if (!isset($this->connected)) {
+            return '';
+        }
+        try {
+            $rows = array_map(fn (OAuthGrant $g): string => $this->connectedRow($g, $enc), $this->connected->of($user));
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('Settings could not list the account\'s connected applications', ['error' => $e->getMessage()]);
+
+            return '<h3>Connected applications</h3><div class="hint err">Your connected applications could not be read just now.</div>';
+        }
+
+        return $rows === [] ? '' : '<h3>Connected applications</h3>'
+            . '<div class="note tight">You let these work as you, with your tools and your data. One you end stops at once.</div>'
+            . '<ul class="rows" id="connected">' . implode('', $rows) . '</ul>';
+    }
+
+    /** @param \Closure(string): string $enc */
+    private function connectedRow(OAuthGrant $grant, \Closure $enc): string
+    {
+        // Written when the application renews its access, about once an hour of work; a request does not
+        // write it. So it is called a renewal, and its absence says nothing.
+        $renewed = $grant->getLastUsedAt();
+
+        return '<li><span class="what">' . $enc($grant->getClientName())
+            . '<span class="when">Connected ' . self::when($grant->getCreatedAt()) . ($renewed === null ? '' : ' · access renewed ' . self::when($renewed)) . '</span></span>'
+            . '<button class="quiet end-connection" type="button" data-connection="' . $enc($grant->getId()) . '">End</button></li>';
     }
 
     /**
