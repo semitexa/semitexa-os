@@ -381,10 +381,12 @@ HTML;
     /** @param \Closure(string): string $enc */
     private function connectedRow(OAuthGrant $grant, \Closure $enc): string
     {
-        $used = $grant->getLastUsedAt();
+        // Written when the application renews its access, about once an hour of work; a request does not
+        // write it. So it is called a renewal, and its absence says nothing.
+        $renewed = $grant->getLastUsedAt();
 
         return '<li><span class="what">' . $enc($grant->getClientName())
-            . '<span class="when">Connected ' . self::when($grant->getCreatedAt()) . ' · ' . ($used === null ? 'never used' : 'last used ' . self::when($used)) . '</span></span>'
+            . '<span class="when">Connected ' . self::when($grant->getCreatedAt()) . ($renewed === null ? '' : ' · access renewed ' . self::when($renewed)) . '</span></span>'
             . '<button class="quiet end-connection" type="button" data-connection="' . $enc($grant->getId()) . '">End</button></li>';
     }
 

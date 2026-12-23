@@ -83,13 +83,15 @@ final class SettingsConnectedAppsTest extends TestCase
     public function a_connection_is_seen_and_ended_by_its_own_account_only(): void
     {
         $this->connect(self::OLDER, 'alice', 'Claude <Code>', '2026-12-01 10:00:00');
-        $this->connect(self::NEWER, 'alice', 'ChatGPT', '2026-12-02 10:00:00');
+        $this->connect(self::NEWER, 'alice', 'ChatGPT', '2026-12-02 10:00:00', renewed: '2026-12-02 11:00:00');
         $alice = $this->signIn('alice');
         $bob = $this->signIn('bob');
 
         $html = $this->settings($alice);
         self::assertStringContainsString('Claude &lt;Code&gt;', $html);
         self::assertMatchesRegularExpression('/data-connection="' . self::NEWER . '".*data-connection="' . self::OLDER . '"/s', $html, 'the newest first');
+        self::assertStringContainsString('ChatGPT<span class="when">Connected 2 Dec 2026, 10:00 UTC · access renewed 2 Dec 2026, 11:00 UTC</span>', $html);
+        self::assertStringContainsString('Claude &lt;Code&gt;<span class="when">Connected 1 Dec 2026, 10:00 UTC</span>', $html, 'no renewal is not "never used": it may be at work now');
 
         $his = $this->settings($bob);
         self::assertStringContainsString('id="password-form"', $his, 'the page itself rendered');
@@ -115,9 +117,9 @@ final class SettingsConnectedAppsTest extends TestCase
         self::assertSame([self::OLDER], $this->standing('carol'));
     }
 
-    private function connect(string $id, string $account, string $client, string $at): void
+    private function connect(string $id, string $account, string $client, string $at, ?string $renewed = null): void
     {
-        $this->grants->save(new OAuthGrant($id, hash('sha256', 'code' . $id), hash('sha256', 'key' . $id), 'museum', '0193e9a0-0000-7000-8000-00000000000c', $client, $account, 'https://museum.test/mcp', 'mcp', new \DateTimeImmutable($at)));
+        $this->grants->save(new OAuthGrant($id, hash('sha256', 'code' . $id), hash('sha256', 'key' . $id), 'museum', '0193e9a0-0000-7000-8000-00000000000c', $client, $account, 'https://museum.test/mcp', 'mcp', new \DateTimeImmutable($at), $renewed === null ? null : new \DateTimeImmutable($renewed)));
     }
 
     /** @return list<string> */
