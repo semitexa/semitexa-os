@@ -14,6 +14,8 @@ use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
 use Semitexa\Api\Domain\Model\OAuthClient;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\DefaultTenantContext;
 use Semitexa\Core\Tenant\Layer\OrganizationValue;
@@ -21,9 +23,12 @@ use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
+use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
+use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -201,6 +206,50 @@ final class OsAgentConnectionTest extends TestCase
         self::assertStringContainsString('not one it registered', $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now)['refusal'] ?? '');
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function twice(): iterable
+    {
+        yield 'a scalar' => ['response_type=token&' . self::query()];
+        yield 'as a list' => [self::query() . '&state[]=other'];
+        yield 'encoded' => [self::query() . '&%63lient_id=' . self::UNKNOWN];
+        yield 'the same value' => [self::query() . '&scope=mcp'];
+    }
+
+    /** Parsed, only the last of the two was seen, and the request was taken. */
+    #[Test]
+    #[DataProvider('twice')]
+    public function a_parameter_sent_twice_is_refused(string $query): void
+    {
+        self::assertNull($this->agents->ask($this->session, self::ISSUER, $query, $this->now));
+
+        self::assertSame(['refusal' => 'The application sent a parameter of its request twice.'], $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
+    }
+
+    /** As the server hands it over: the parameters parsed, the address without them. */
+    #[Test]
+    public function the_route_reads_the_query_as_it_was_sent(): void
+    {
+        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
+        putenv('OAUTH_SERVER=on');
+        putenv('APP_URL=' . self::ISSUER);
+        try {
+            foreach (['response_type=token&' . self::query() => 'twice', self::query() => ''] as $sent => $said) {
+                parse_str($sent, $parsed);
+                $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
+                $handler = $this->createWithDependencies(AgentAskHandler::class, ['session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy()]);
+
+                self::assertSame('/os', $handler->handle(new AgentAskPayload(), new ResourceResponse())->getRedirectUrl());
+
+                $refusal = ($this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked'))['refusal'];
+                self::assertSame($said !== '', str_contains($refusal, 'twice'));
+            }
+        } finally {
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : $name . '=' . $value);
+            }
+        }
+    }
+
     /** It took the known one's name: the dialog says it is not known, and where the answer goes. */
     #[Test]
     public function an_unknown_application_is_shown_as_one_and_answered_at_its_own_address(): void
@@ -258,10 +307,16 @@ final class OsAgentConnectionTest extends TestCase
     /** @param array<string, mixed> $change */
     private function ask(array $change = []): ?string
     {
-        return $this->agents->ask($this->session, self::ISSUER, array_filter($change + [
+        return $this->agents->ask($this->session, self::ISSUER, self::query($change), $this->now);
+    }
+
+    /** @param array<string, mixed> $change */
+    private static function query(array $change = []): string
+    {
+        return http_build_query(array_filter($change + [
             'response_type' => 'code', 'client_id' => self::KNOWN, 'redirect_uri' => self::CLAUDE, 'state' => 'a b&c',
             'code_challenge' => self::CHALLENGE, 'code_challenge_method' => 'S256', 'resource' => self::ISSUER . '/mcp', 'scope' => 'mcp',
-        ], static fn (mixed $v): bool => $v !== null), $this->now);
+        ], static fn (mixed $v): bool => $v !== null));
     }
 
     /** @return array<string, mixed> */

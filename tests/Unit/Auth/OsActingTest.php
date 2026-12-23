@@ -46,6 +46,7 @@ use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Payload\Request\TokenRevokePayload;
+use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsActAccess;
 use Semitexa\Os\Application\Service\OsActBanner;
@@ -232,7 +233,12 @@ final class OsActingTest extends TestCase
         $this->follow($session, $this->link($session));
         self::assertSame(self::ANNA, $this->admins->currentHere($session)?->getId());
 
+        $asked = new OsAgentRequestSegment();
+        $asked->setQuery('{}');
+        $session->setPayload($asked);
+
         self::assertSame('/os', $this->leave($session)->getRedirectUrl());
+        self::assertSame('', $session->getPayload(OsAgentRequestSegment::class)->getQuery(), 'an application that asked the user does not ask the owner');
         self::assertSame(self::OWNER, $this->admins->currentHere($session)?->getId());
         self::assertSame(ActingAsUser::ENDED_BY_ACTOR, $this->acts->acts()[0]->endedReason);
 

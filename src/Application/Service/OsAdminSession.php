@@ -128,6 +128,8 @@ final class OsAdminSession
     {
         $acted = $this->endAct($session);
         if ($acted) {
+            // Asked of the user acted as, not of whoever is here now.
+            $session->setPayload(new OsAgentRequestSegment());
             $session->regenerate();
         }
 

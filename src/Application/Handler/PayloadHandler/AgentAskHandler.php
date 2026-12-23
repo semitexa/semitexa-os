@@ -40,7 +40,10 @@ final class AgentAskHandler implements TypedHandlerInterface
         if ($issuer === null) {
             return OAuthMetadataResponse::notFound($resource);
         }
-        $refusedAt = $this->agents->ask($this->session, $issuer, $this->request->query, new \DateTimeImmutable());
+        // The server's own copy: getQueryString() is built from the parsed parameters there, in
+        // which one sent twice is no longer seen.
+        $sent = $this->request->server['query_string'] ?? null;
+        $refusedAt = $this->agents->ask($this->session, $issuer, is_string($sent) ? $sent : $this->request->getQueryString(), new \DateTimeImmutable());
 
         return $resource
             ->setHeader('Cache-Control', 'no-store')

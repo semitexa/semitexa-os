@@ -57,10 +57,17 @@ final class OsAgentConnection
      * Takes the request in: the client's address to go to when it is refused there, null when the
      * desktop has something to ask or to say.
      *
-     * @param array<array-key, mixed> $query
+     * @param string $sent the query as it came: parsed, a parameter given twice is its last value only
      */
-    public function ask(SessionInterface $session, string $issuer, array $query, \DateTimeImmutable $now): ?string
+    public function ask(SessionInterface $session, string $issuer, string $sent, \DateTimeImmutable $now): ?string
     {
+        if (self::repeats($sent)) {
+            // RFC 6749 §3.1. Said here whoever it is from: which of two clients would be told?
+            $this->refuse($session, 'The application sent a parameter of its request twice.');
+
+            return null;
+        }
+        parse_str($sent, $query);
         $query = array_intersect_key($query, array_flip(self::PARAMETERS));
         try {
             $this->validator->validate($query, $this->site(), $issuer . self::RESOURCE_PATH);
@@ -153,7 +160,8 @@ final class OsAgentConnection
         }
         try {
             $request = $this->waiting($segment, $issuer, $now);
-            // Before the code is made: a second press of the button finds nothing to answer.
+            // Before the code is made: a later press of the button finds nothing to answer. Two at the
+            // same moment make two codes for the same person, application and PKCE challenge.
             $this->forget($session);
             if ($request === null) {
                 $this->refuse($session, self::GONE);
@@ -199,6 +207,19 @@ final class OsAgentConnection
         }
 
         return $this->validator->validate($query, $this->site(), $issuer . self::RESOURCE_PATH);
+    }
+
+    /** Whether a parameter of the request is given more than once, however its name is written. */
+    private static function repeats(string $sent): bool
+    {
+        $names = [];
+        foreach (explode('&', $sent) as $pair) {
+            // As parse_str() names it: `state[]` is state, and so is one encoded or led by a space.
+            parse_str($pair, $one);
+            $names = [...$names, ...array_intersect(array_keys($one), self::PARAMETERS)];
+        }
+
+        return count($names) !== count(array_unique($names));
     }
 
     private function refuse(SessionInterface $session, string $why): void

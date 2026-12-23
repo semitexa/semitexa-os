@@ -12,9 +12,9 @@
         {% else %}
             <p>It will work here as you{% if asked.account %}, <b>{{ asked.account }}</b>{% endif %}, and can see and change what you can through this site's tools for agents.</p>
         {% endif %}
-        {% if not asked.whyNot %}<p>Your answer goes to <b>{{ asked.goesTo }}</b></p>{% endif %}
-        {% if not asked.verified and not asked.whyNot %}
-            <p class="os-agent__warn">This site does not know this application, and its name is what it calls itself. Allow it only if you have just started this connection yourself.</p>
+        <p>{{ asked.whyNot ? 'The application is at' : 'Your answer goes to' }} <b>{{ asked.goesTo }}</b></p>
+        {% if not asked.verified %}
+            <p class="os-agent__warn">This site does not know this application, and its name is what it calls itself.{% if not asked.whyNot %} Allow it only if you have just started this connection yourself.{% endif %}</p>
         {% endif %}
         {% if asked.whyNot %}
         <form method="dialog" class="os-agent__actions">

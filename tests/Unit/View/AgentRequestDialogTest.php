@@ -42,6 +42,8 @@ final class AgentRequestDialogTest extends TestCase
         $page = self::page(['whyNot' => 'Choose your own password first.', 'back' => 'https://elsewhere.example/cb?error=access_denied&state=s'] + self::ASKED);
 
         self::assertStringContainsString('Choose your own password first.', $page);
+        self::assertStringContainsString('<b>elsewhere.example</b>', $page, 'where the link leads');
+        self::assertStringContainsString('does not know this application', $page);
         self::assertStringContainsString('<form method="dialog"', $page, 'closed without a word to the server');
         self::assertStringContainsString('href="https://elsewhere.example/cb?error=access_denied&amp;state=s"', $page);
         self::assertSame([], self::answers($page));
