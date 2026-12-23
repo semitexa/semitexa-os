@@ -1,0 +1,361 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Auth;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Api\Application\Db\MySQL\Repository\MachineCredentialRepository;
+use Semitexa\Api\Application\Db\MySQL\Repository\OAuthAuthorizationCodeRepository;
+use Semitexa\Api\Application\Db\MySQL\Repository\OAuthClientRepository;
+use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
+use Semitexa\Api\Domain\Model\OAuthClient;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Request;
+use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Core\Tenant\DefaultTenantContext;
+use Semitexa\Core\Tenant\Layer\OrganizationValue;
+use Semitexa\Core\Tenant\TenantContextInterface;
+use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Orm\Domain\Model\ConnectionConfig;
+use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
+use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
+use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
+use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsAgentConnection;
+use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
+use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
+
+/** An application asks to work as a person, and their answer goes back to it (id-mcp-oauth-for-cloud-connectors). */
+final class OsAgentConnectionTest extends TestCase
+{
+    use BuildsContainerManagedObjects;
+
+    private const string ISSUER = 'https://clinic.example';
+    private const string CLAUDE = 'https://claude.ai/api/mcp/auth_callback';
+    private const string KNOWN = '0193e9a0-0000-7000-8000-000000000001';
+    private const string UNKNOWN = '0193e9a0-0000-7000-8000-000000000002';
+    private const string ANNA = '01900000-0000-7000-8000-000000000002';
+
+    // RFC 7636 Appendix B.
+    private const string VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+    private const string CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+
+    private OrmManager $orm;
+    private OAuthAuthorizationCodes $codes;
+    private OsAgentConnection $agents;
+    private SessionInterface $session;
+    private \DateTimeImmutable $now;
+
+    protected function setUp(): void
+    {
+        $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $this->orm->getAdapter()->execute('CREATE TABLE api_oauth_clients (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, client_name VARCHAR(255) NULL,
+            redirect_uris_json TEXT NOT NULL, created_at DATETIME NOT NULL, last_used_at DATETIME NULL)');
+        $this->orm->getAdapter()->execute('CREATE TABLE api_oauth_codes (id BLOB PRIMARY KEY, code_hash VARCHAR(64) NOT NULL UNIQUE, tenant_id VARCHAR(64) NOT NULL,
+            client_id VARCHAR(36) NOT NULL, account_id VARCHAR(64) NOT NULL, redirect_uri VARCHAR(2000) NOT NULL, code_challenge VARCHAR(128) NOT NULL,
+            resource VARCHAR(2000) NOT NULL, scope VARCHAR(255) NOT NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, redeemed_at DATETIME NULL)');
+        $clients = $this->createWithDependencies(OAuthClientRepository::class, ['orm' => $this->orm]);
+        $this->codes = $this->createWithDependencies(OAuthAuthorizationCodes::class, [
+            'codes' => $this->createWithDependencies(OAuthAuthorizationCodeRepository::class, ['orm' => $this->orm]), 'clients' => $clients,
+        ]);
+        $site = new class implements TenantContextStoreInterface {
+            public function get(): TenantContextInterface { return $this->tryGet(); }
+            public function tryGet(): TenantContextInterface
+            {
+                $context = new DefaultTenantContext();
+                $context->setLayers(new OrganizationValue('clinic'));
+
+                return $context;
+            }
+            public function set(TenantContextInterface $context): void {}
+            public function clear(): void {}
+        };
+        $this->agents = $this->createWithDependencies(OsAgentConnection::class, [
+            'validator' => $this->createWithDependencies(OAuthAuthorizeRequestValidator::class, ['clients' => $clients]),
+            'codes' => $this->codes,
+            'tokens' => $this->createWithDependencies(OsPersonalTokens::class, [
+                'issuer' => new MachineCredentialIssuer(), 'store' => new MachineCredentialRepository(), 'endpointInstalled' => true,
+            ]),
+            'tenants' => $site,
+        ]);
+        $this->session = new class implements SessionInterface {
+            /** @var array<class-string, object> */
+            private array $segments = [];
+
+            public function getPayload(string $payloadClass): object
+            {
+                $segment = $this->segments[$payloadClass] ??= new $payloadClass();
+                assert($segment instanceof $payloadClass);
+
+                return $segment;
+            }
+
+            public function setPayload(object $payload): void { $this->segments[$payload::class] = $payload; }
+            public function regenerate(): void {}
+            public function get(string $key, mixed $default = null): mixed { return $default; }
+            public function set(string $key, mixed $value): void {}
+            public function has(string $key): bool { return false; }
+            public function remove(string $key): void {}
+            public function flash(string $key, mixed $value): void {}
+            public function getFlash(string $key, mixed $default = null): mixed { return $default; }
+            public function clear(): void { $this->segments = []; }
+            public function save(): void {}
+            public function getId(): string { return 's'; }
+        };
+        $this->now = new \DateTimeImmutable('2026-12-23 10:00:00');
+        $clients->save(new OAuthClient(self::KNOWN, 'clinic', 'Claude', [self::CLAUDE], $this->now));
+        $clients->save(new OAuthClient(self::UNKNOWN, 'clinic', 'Claude', ['https://elsewhere.example/cb?from=x'], $this->now));
+    }
+
+    protected function tearDown(): void
+    {
+        $this->orm->shutdown();
+    }
+
+    #[Test]
+    public function the_code_is_for_the_person_who_said_yes(): void
+    {
+        self::assertNull($this->ask(), 'nothing is sent to the application before the person answers');
+        $dialog = $this->dialog();
+        self::assertSame(
+            ['refusal' => '', 'client' => 'Claude', 'verified' => true, 'goesTo' => 'claude.ai', 'account' => 'anna@clinic.test', 'whyNot' => null, 'back' => null],
+            array_diff_key($dialog, ['id' => 0]),
+        );
+
+        $back = self::returned($this->answer($dialog, true), self::CLAUDE);
+
+        self::assertSame(['code', 'state', 'iss'], array_keys($back));
+        self::assertSame('a b&c', $back['state']);
+        self::assertSame(self::ISSUER, $back['iss']);
+        $grant = $this->codes->redeem($back['code'], self::KNOWN, self::CLAUDE, self::ISSUER . '/mcp', self::VERIFIER, 'clinic', $this->now);
+        self::assertSame(self::ANNA, $grant->getAccountId());
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now), 'asked once');
+        self::assertNull($this->answer($dialog, true), 'the button pressed twice makes one code');
+        self::assertSame(1, $this->issued());
+    }
+
+    #[Test]
+    public function a_no_is_told_to_the_application(): void
+    {
+        $this->ask();
+        $back = self::returned($this->answer($this->dialog(), false), self::CLAUDE);
+
+        self::assertSame('access_denied', $back['error']);
+        self::assertSame('a b&c', $back['state']);
+        self::assertSame(self::ISSUER, $back['iss']);
+        self::assertSame(0, $this->issued());
+    }
+
+    /** @return iterable<string, array{UserPrincipal|null, string}> */
+    public static function whoCannot(): iterable
+    {
+        $user = static fn (string $site, bool $issued = false): PlatformUser => new PlatformUser(id: self::ANNA, email: 'anna@clinic.test', passwordHash: 'x', displayName: 'Anna', tenantId: $site, role: UserRole::Member, passwordIssuedByOperator: $issued);
+        $act = new UserAct('a', 'boss', self::ANNA, 'clinic', 'x', new \DateTimeImmutable(), new \DateTimeImmutable('+1 hour'));
+        yield 'nobody' => [null, 'no account'];
+        yield 'an owner acting as the user' => [new UserPrincipal($user('clinic'), $act), 'only they can connect'];
+        yield 'a password the operator chose' => [new UserPrincipal($user('clinic', true)), 'your own password'];
+        yield 'an owner of no site' => [new UserPrincipal($user('')), 'belongs to this site'];
+        yield 'an account of another site' => [new UserPrincipal($user('shop')), 'belongs to this site'];
+    }
+
+    /** The dialog says why and is over: held open, it kept them from the Settings it sent them to. A yes sent past it is no yes. */
+    #[Test]
+    #[DataProvider('whoCannot')]
+    public function whoever_cannot_let_it_in_is_told_why_and_no_code_is_made(?UserPrincipal $who, string $why): void
+    {
+        $this->ask();
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $who, $this->now);
+        self::assertIsArray($dialog);
+        self::assertStringContainsString($why, $dialog['whyNot'] ?? '');
+
+        self::assertSame('access_denied', self::returned($dialog['back'] ?? null, self::CLAUDE)['error']);
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $who, $this->now), 'said once');
+
+        $this->ask();
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+        $back = self::returned($this->agents->answer($this->session, self::ISSUER, $who, $id, true, $this->now), self::CLAUDE);
+
+        self::assertSame('access_denied', $back['error']);
+        self::assertSame(0, $this->issued());
+    }
+
+    /** Anyone may register an application: a link to a broken request must not carry a browser off to its address. */
+    #[Test]
+    public function a_broken_request_is_sent_back_to_a_known_connector_only(): void
+    {
+        $back = self::returned($this->ask(['code_challenge_method' => 'plain']), self::CLAUDE);
+        self::assertSame('invalid_request', $back['error']);
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
+
+        self::assertNull($this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x', 'code_challenge_method' => 'plain']));
+        self::assertSame(['refusal' => 'PKCE with code_challenge_method S256 is required.'], $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now), 'said once');
+
+        self::assertNull($this->ask(['redirect_uri' => 'https://evil.example/cb']));
+        self::assertStringContainsString('not one it registered', $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now)['refusal'] ?? '');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function twice(): iterable
+    {
+        yield 'a scalar' => ['response_type=token&' . self::query()];
+        yield 'as a list' => [self::query() . '&state[]=other'];
+        yield 'encoded' => [self::query() . '&%63lient_id=' . self::UNKNOWN];
+        yield 'the same value' => [self::query() . '&scope=mcp'];
+    }
+
+    /** Parsed, only the last of the two was seen, and the request was taken. */
+    #[Test]
+    #[DataProvider('twice')]
+    public function a_parameter_sent_twice_is_refused(string $query): void
+    {
+        self::assertNull($this->agents->ask($this->session, self::ISSUER, $query, $this->now));
+
+        self::assertSame(['refusal' => 'The application sent a parameter of its request twice.'], $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
+    }
+
+    /** As the server hands it over: the parameters parsed, the address without them. */
+    #[Test]
+    public function the_route_reads_the_query_as_it_was_sent(): void
+    {
+        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
+        putenv('OAUTH_SERVER=on');
+        putenv('APP_URL=' . self::ISSUER);
+        try {
+            foreach (['response_type=token&' . self::query() => 'twice', self::query() => ''] as $sent => $said) {
+                parse_str($sent, $parsed);
+                $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
+                $handler = $this->createWithDependencies(AgentAskHandler::class, ['session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy()]);
+
+                self::assertSame('/os', $handler->handle(new AgentAskPayload(), new ResourceResponse())->getRedirectUrl());
+
+                $refusal = ($this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked'))['refusal'];
+                self::assertSame($said !== '', str_contains($refusal, 'twice'));
+            }
+        } finally {
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : $name . '=' . $value);
+            }
+        }
+    }
+
+    /** It took the known one's name: the dialog says it is not known, and where the answer goes. */
+    #[Test]
+    public function an_unknown_application_is_shown_as_one_and_answered_at_its_own_address(): void
+    {
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x', 'state' => null]);
+        $dialog = $this->dialog();
+        self::assertFalse($dialog['verified'] ?? null);
+        self::assertSame('elsewhere.example', $dialog['goesTo'] ?? null);
+
+        $url = (string) $this->answer($dialog, true);
+
+        self::assertMatchesRegularExpression('#^https://elsewhere\.example/cb\?from=x&code=[\w-]{43}&iss=https%3A%2F%2Fclinic\.example$#', $url);
+    }
+
+    #[Test]
+    public function an_answer_to_an_earlier_request_does_not_answer_the_one_that_came_since(): void
+    {
+        $this->ask();
+        $first = $this->dialog();
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+
+        self::assertNull($this->answer($first, true));
+
+        self::assertSame(0, $this->issued());
+        self::assertSame('elsewhere.example', $this->dialog()['goesTo'] ?? null, 'the later one is still asked about');
+    }
+
+    /** Whoever signed in next was asked about it, and their yes let the other person's application in as them. */
+    #[Test]
+    public function signing_out_ends_the_request(): void
+    {
+        $this->ask();
+        self::assertSame('Claude', $this->dialog()['client'] ?? null);
+
+        (new OsAdminSession())->signOut($this->session);
+
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
+    }
+
+    #[Test]
+    public function a_request_waits_ten_minutes(): void
+    {
+        $this->ask();
+        $dialog = $this->dialog();
+        $late = $this->now->modify('+601 seconds');
+
+        self::assertNull($this->answer($dialog, true, $late));
+        self::assertStringContainsString('no longer open', $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $late)['refusal'] ?? '');
+
+        $this->ask();
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $late), 'too late to ask');
+        self::assertSame(0, $this->issued());
+    }
+
+    /** @param array<string, mixed> $change */
+    private function ask(array $change = []): ?string
+    {
+        return $this->agents->ask($this->session, self::ISSUER, self::query($change), $this->now);
+    }
+
+    /** @param array<string, mixed> $change */
+    private static function query(array $change = []): string
+    {
+        return http_build_query(array_filter($change + [
+            'response_type' => 'code', 'client_id' => self::KNOWN, 'redirect_uri' => self::CLAUDE, 'state' => 'a b&c',
+            'code_challenge' => self::CHALLENGE, 'code_challenge_method' => 'S256', 'resource' => self::ISSUER . '/mcp', 'scope' => 'mcp',
+        ], static fn (mixed $v): bool => $v !== null));
+    }
+
+    /** @return array<string, mixed> */
+    private function dialog(): array
+    {
+        return $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now) ?? self::fail('nothing is asked');
+    }
+
+    /** @param array<string, mixed> $dialog */
+    private function answer(array $dialog, bool $allowed, ?\DateTimeImmutable $at = null): ?string
+    {
+        $id = $dialog['id'] ?? null;
+        self::assertIsString($id);
+
+        return $this->agents->answer($this->session, self::ISSUER, $this->anna(), $id, $allowed, $at ?? $this->now);
+    }
+
+    private function anna(): UserPrincipal
+    {
+        return new UserPrincipal(new PlatformUser(id: self::ANNA, email: 'anna@clinic.test', passwordHash: 'x', displayName: 'Anna', tenantId: 'clinic', role: UserRole::Member));
+    }
+
+    private function issued(): int
+    {
+        return count($this->orm->getAdapter()->execute('SELECT id FROM api_oauth_codes')->rows);
+    }
+
+    /** @return array<string, string> */
+    private static function returned(?string $url, string $to): array
+    {
+        self::assertStringStartsWith($to . '?', (string) $url);
+        parse_str((string) parse_url((string) $url, PHP_URL_QUERY), $query);
+
+        $given = [];
+        foreach ($query as $name => $value) {
+            self::assertIsString($value);
+            $given[(string) $name] = $value;
+        }
+
+        return $given;
+    }
+}

@@ -1,0 +1,33 @@
+{# An application asks to work as this person (OsAgentConnection). Its name is its own word: the
+   address the answer goes to is shown in full beside it. #}
+<dialog class="os-agent" data-agent-request aria-labelledby="os-agent-title">
+    {% if asked.refusal %}
+        <h2 id="os-agent-title">The application was not connected</h2>
+        <p>{{ asked.refusal }}</p>
+        <form method="dialog" class="os-agent__actions"><button autofocus>OK</button></form>
+    {% else %}
+        <h2 id="os-agent-title">Connect {{ asked.client ? '“' ~ asked.client ~ '”' : 'an application' }}?</h2>
+        {% if asked.whyNot %}
+            <p role="alert">{{ asked.whyNot }}</p>
+        {% else %}
+            <p>It will work here as you{% if asked.account %}, <b>{{ asked.account }}</b>{% endif %}, and can see and change what you can through this site's tools for agents.</p>
+        {% endif %}
+        <p>{{ asked.whyNot ? 'The application is at' : 'Your answer goes to' }} <b>{{ asked.goesTo }}</b></p>
+        {% if not asked.verified %}
+            <p class="os-agent__warn">This site does not know this application, and its name is what it calls itself.{% if not asked.whyNot %} Allow it only if you have just started this connection yourself.{% endif %}</p>
+        {% endif %}
+        {% if asked.whyNot %}
+        <form method="dialog" class="os-agent__actions">
+            <a href="{{ asked.back }}" rel="noreferrer">Back to the application</a>
+            <button autofocus>Close</button>
+        </form>
+        {% else %}
+        <form method="post" action="/os/agent" class="os-agent__actions">
+            {{ csrf_field() }}
+            <input type="hidden" name="asked" value="{{ asked.id }}">
+            <button name="answer" value="deny" data-agent-deny autofocus>Do not allow</button>
+            <button name="answer" value="allow" class="is-primary">Allow</button>
+        </form>
+        {% endif %}
+    {% endif %}
+</dialog>
