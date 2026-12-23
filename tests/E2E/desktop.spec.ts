@@ -66,6 +66,27 @@ test('on a phone a window is the whole screen between the bars', async ({ page }
     const win = page.locator('#wm-layer .os-win');
     await expect(win).toHaveCount(1, { timeout: 10_000 });
     await expect.poll(async () => (await win.boundingBox())?.width).toBe(390);
+
+    // A place and a size taken on a wide screen do not reach the phone, and are there again after it.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const bar = (await win.locator('.os-win__bar').boundingBox())!;
+    await page.mouse.move(bar.x + 200, bar.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(bar.x + 290, bar.y + 50, { steps: 4 });
+    await page.mouse.up();
+    const wide = (await win.boundingBox())!;
+    expect(wide.x).toBeGreaterThan(bar.x);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const whole = await page.locator('#wm-layer').boundingBox();
+    await expect.poll(() => win.boundingBox()).toEqual(whole);
+    await page.mouse.move(100, whole!.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(200, whole!.y + 120, { steps: 4 });
+    await page.mouse.up();
+    expect(await win.boundingBox()).toEqual(whole);
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect.poll(() => win.boundingBox()).toEqual(wide);
+    await page.setViewportSize({ width: 390, height: 844 });
     await win.locator('[data-act="dlg-close"]').click();
     await expect(win).toHaveCount(0);
 });

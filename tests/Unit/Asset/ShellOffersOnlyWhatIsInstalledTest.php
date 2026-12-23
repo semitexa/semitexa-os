@@ -28,6 +28,7 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
     {
         $source = file_get_contents(self::SHELL_JS);
         self::assertIsString($source);
+        self::assertNotSame('', $source);
 
         return $source;
     }

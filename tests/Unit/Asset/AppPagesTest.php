@@ -27,6 +27,7 @@ final class AppPagesTest extends TestCase
                 continue; // made of templates: layouts/window.html.twig
             }
             $pages++;
+            self::assertNotSame('', trim($style), basename($file));
             self::assertStringContainsString("'__APP_HEAD__' => OsAppHead::html()", $source, basename($file));
             self::assertLessThan(strpos($source, '<style>'), strpos($source, '__APP_HEAD__'), basename($file));
             self::assertSame(0, preg_match_all('/#[0-9a-f]{3,8}\b|rgba?\(\s*\d/i', $style), basename($file) . ' has a colour of its own');
@@ -55,6 +56,22 @@ final class AppPagesTest extends TestCase
         self::assertGreaterThan(0, $at[0]);
         self::assertSame($at, array_values(array_unique($at)));
         self::assertTrue($at[0] < $at[1] && $at[1] < $at[2]);
+    }
+
+    /** A rule whose selector was deleted leaves its declarations behind, and they take the next rule down with them. */
+    #[Test]
+    public function no_stylesheet_has_a_declaration_outside_a_rule(): void
+    {
+        $files = glob(self::SRC . 'Static/css/*.css') ?: [];
+        self::assertGreaterThan(3, count($files));
+        foreach ($files as $file) {
+            $left = (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($file));
+            self::assertStringContainsString('{', $left, basename($file));
+            do {
+                $left = (string) preg_replace('/[^{};]*\{[^{}]*\}/', '', $left, -1, $rules);
+            } while ($rules > 0);
+            self::assertSame('', trim((string) preg_replace('/@(?:import|charset)[^;]*;/', '', $left)), basename($file));
+        }
     }
 
     /** Read at 4.5:1 or better (WCAG AA) on a window, in each mode: the light accent was 4.39, its "done" 3.33 on its own tint. */

@@ -147,9 +147,9 @@ test('a window minimized across a reload opens whole when restored', async ({ pa
 /**
  * Review, os#71: the resize floors were measured when the window was made, so after the browser
  * shrank below a window's 260px minimum the pointer still could not make it narrower than 260.
- * They are now measured when the resize starts: on a 240px-wide layer, a phone's, the floor is all of it.
+ * On a 240px-wide layer, a phone's, the window is all of it, and a drag of its edge changes nothing.
  */
-test('the resize floor follows a layer that shrank after the window opened', async ({ page }) => {
+test('a window fills a phone-wide layer that shrank after it opened, and its edge does not move', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page);
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
@@ -173,8 +173,9 @@ test('the resize floor follows a layer that shrank after the window opened', asy
     await page.mouse.move(grip.x + 600, grip.y + grip.height / 2, { steps: 12 });
     await page.mouse.up();
 
-    const width = await win.evaluate((n) => (n as HTMLElement).style.width);
-    expect(width, 'squeezed to the floor of a 240px layer').toBe('240px');
+    // verify:accept-test-change a phone's window has no width of its own to squeeze any more: what is seen is checked, not the inline style
+    const box = await win.boundingBox();
+    expect([box?.x, box?.width], 'the whole 240px layer').toEqual([0, 240]);
 });
 
 /**

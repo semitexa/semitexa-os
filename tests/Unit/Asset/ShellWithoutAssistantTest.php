@@ -50,12 +50,24 @@ final class ShellWithoutAssistantTest extends TestCase
         // assistant) may still say ambient; every entry, reload and jump goes
         // through HOME.
         $ambient = preg_match_all("/S\\.mode\\s*=\\s*'ambient'/", $source, $m, PREG_OFFSET_CAPTURE);
-        self::assertSame(1, $ambient, 'a new jump to Ambient must go through HOME');
-        $queue = strpos($source, 'async function processQueue(');
-        self::assertNotFalse($queue);
-        $next = strpos($source, "\n        function ", $queue + 10);
-        self::assertGreaterThan($queue, $m[0][0][1], 'the one Ambient jump left is in processQueue()');
-        self::assertLessThan($next === false ? PHP_INT_MAX : $next, $m[0][0][1], 'the one Ambient jump left is in processQueue()');
+        // verify:accept-test-change the workspace an intent asks for is opened by processQueue() through a function of its own: two places, both held
+        self::assertSame(2, $ambient, 'a new jump to Ambient must go through HOME');
+        $body = static function (string $declaration) use ($source): array {
+            $from = strpos($source, $declaration);
+            self::assertNotFalse($from, $declaration);
+            $to = strpos($source, "\n        }\n", $from);
+            self::assertNotFalse($to, $declaration);
+
+            return [$from, $to];
+        };
+        foreach (['function enterWorkspaceFocused(', 'async function processQueue('] as $i => $declaration) {
+            [$from, $to] = $body($declaration);
+            self::assertGreaterThan($from, $m[0][$i][1], $declaration);
+            self::assertLessThan($to, $m[0][$i][1], $declaration);
+        }
+        self::assertSame(2, preg_match_all('/enterWorkspaceFocused\(/', $source, $calls, PREG_OFFSET_CAPTURE), 'declared, and called once');
+        self::assertGreaterThan($from, $calls[0][1][1], 'by processQueue()');
+        self::assertLessThan($to, $calls[0][1][1], 'by processQueue()');
     }
 
     #[Test]

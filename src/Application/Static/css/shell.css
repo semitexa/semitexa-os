@@ -136,7 +136,6 @@ body {
 .os-typing span:nth-child(2) { animation-delay: .18s; }
 .os-typing span:nth-child(3) { animation-delay: .36s; }
 @keyframes osTyping { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: 1; } }
-    border: 1px solid rgba(var(--os-line-rgb),.2); border-radius: 14px; padding: 14px 20px; font-size: 15px; color: var(--os-text-3); }
 
 /* ---------- Loop HUD ---------- */
 .os-loop { max-width: 1000px; margin: 0 auto; width: 100%; animation: riseIn .4s cubic-bezier(.22,1,.36,1); }

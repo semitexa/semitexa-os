@@ -1062,7 +1062,7 @@
         // Intent-route: "покажи X у моєму світі" → the show-in-world skill ran;
         // jump to the Workspace with the term pending — the feed resolves it.
         function enterWorkspaceFocused(query) {
-            S.mode = HOME;
+            S.mode = 'ambient';
             if (S.ambientView !== 'workspace') {
                 S.ambientView = 'workspace';
                 try { localStorage.setItem('semitexa_os_ambient_view', 'workspace'); } catch (e) {}
@@ -1817,7 +1817,9 @@
         // a window dragged past the right or bottom edge was gone until a reload. Left and top
         // stop at the layer's edge as before; right and bottom leave WIN_KEEP px of the bar inside.
         const WIN_KEEP = 160, WIN_BAR = 48, WIN_GAP = 16;
-        const gapIn = (lw) => lw <= 640 ? 0 : WIN_GAP; // a phone's window is the whole layer (shell.css)
+        const gapIn = (lw) => lw <= 640 ? 0 : WIN_GAP;
+        // A phone's window is the whole layer (shell.css): nothing to drag, and what a wider screen saved is kept for it.
+        const fillsLayer = () => wmLayer.clientWidth > 0 && gapIn(wmLayer.clientWidth) === 0;
         function clampPos(x, y, w) {
             const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
             if (!lw || !lh) return { x, y }; // the layer is hidden: nothing to measure against
@@ -1861,6 +1863,7 @@
                 const d = (S.dialogs || []).find(x => x.id === id);
                 if (d && d.state === 'maximized') return; // no drag when fullscreen
                 focusDialog(id);
+                if (fillsLayer()) return;
                 const startX = e.clientX, startY = e.clientY;
                 const pos = S.pos[id] || { x: node.offsetLeft, y: node.offsetTop };
                 const ox = pos.x, oy = pos.y;
@@ -1885,7 +1888,7 @@
         function bindWindowResize(node, id) {
             node.querySelectorAll('.os-win__rs').forEach(h => h.addEventListener('mousedown', (e) => {
                 const d = (S.dialogs || []).find(x => x.id === id);
-                if (d && d.state === 'maximized') return;
+                if ((d && d.state === 'maximized') || fillsLayer()) return;
                 focusDialog(id);
                 const dir = h.dataset.dir;
                 const sideways = /[ew]/.test(dir), upright = /[ns]/.test(dir);
@@ -1969,6 +1972,11 @@
                     node.style.minHeight = lh ? Math.max(1, Math.min(160, lh - gap)) + 'px' : '';
                     node.style.maxWidth = lw ? Math.max(1, lw - gap) + 'px' : '';
                     node.style.maxHeight = lh ? Math.max(1, lh - gap) + 'px' : '';
+                    if (fillsLayer()) {
+                        Object.assign(node.style, { left: '0', top: '0', width: '', height: '' });
+                        cascade++;
+                        return;
+                    }
                     if (!S.pos[d.id]) {
                         node.style.width = ''; node.style.height = '';
                         const at = placeWindow(node, cascade);

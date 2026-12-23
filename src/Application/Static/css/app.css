@@ -61,6 +61,7 @@ html:has(> .os-app) { height: 100%; }
   min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 10px;
   background: var(--accent); color: var(--os-on-accent); font: 600 14px/1 var(--font-ui); cursor: pointer;
 }
+.os-app button[hidden] { display: none; }
 .os-app button:hover:not(:disabled) { filter: brightness(1.07); }
 .os-app button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .os-app button:disabled { opacity: .5; cursor: default; }
