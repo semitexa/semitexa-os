@@ -40,33 +40,28 @@ final class RepairWeaveGrounding implements DataPatchInterface
 {
     public function apply(DataPatchContext $ctx): void
     {
+        // Both statements name one table to write, so SQLite runs them as MySQL does.
+        $ownedBySelf = "`relation` = 'part_of' AND `from_id` IN (SELECT `id` FROM `weave_node` WHERE JSON_EXTRACT(`properties_json`, '$.is_self') = TRUE)";
+
         // Drop any row whose repaired form is already present — the unique
         // triple index would reject the update, and the survivor says the same.
         $ctx->execute(
-            <<<'SQL'
-            DELETE e FROM `weave_edge` e
-            JOIN `weave_node` n ON n.`id` = e.`from_id`
-            WHERE e.`relation` = 'part_of'
-              AND JSON_EXTRACT(n.`properties_json`, '$.is_self') = TRUE
+            <<<SQL
+            DELETE FROM `weave_edge`
+            WHERE {$ownedBySelf}
               AND EXISTS (
                   SELECT 1 FROM (SELECT * FROM `weave_edge`) x
-                  WHERE x.`from_id` = e.`to_id` AND x.`to_id` = e.`from_id` AND x.`relation` = 'related_to'
+                  WHERE x.`from_id` = `weave_edge`.`to_id` AND x.`to_id` = `weave_edge`.`from_id` AND x.`relation` = 'related_to'
               )
             SQL,
         );
 
-        // n.id is the ORIGINAL subject: joined, so it is unaffected by the
-        // left-to-right evaluation of the assignments below.
-        $ctx->execute(
-            <<<'SQL'
-            UPDATE `weave_edge` e
-            JOIN `weave_node` n ON n.`id` = e.`from_id`
-            SET e.`from_id` = e.`to_id`,
-                e.`to_id` = n.`id`,
-                e.`relation` = 'related_to'
-            WHERE e.`relation` = 'part_of'
-              AND JSON_EXTRACT(n.`properties_json`, '$.is_self') = TRUE
-            SQL,
-        );
+        // Row by row: the ends are swapped, and MySQL assigns from left to right where SQLite reads the old row.
+        foreach ($ctx->query("SELECT `id`, `from_id`, `to_id` FROM `weave_edge` WHERE {$ownedBySelf}")->fetchAll() as $edge) {
+            $ctx->execute(
+                "UPDATE `weave_edge` SET `from_id` = :thing, `to_id` = :owner, `relation` = 'related_to' WHERE `id` = :id AND `relation` = 'part_of'",
+                ['thing' => $edge['to_id'] ?? null, 'owner' => $edge['from_id'] ?? null, 'id' => $edge['id'] ?? null],
+            );
+        }
     }
 }
