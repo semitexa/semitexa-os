@@ -62,7 +62,7 @@ final class UsersAppTest extends TestCase
         $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
         $this->orm->getAdapter()->execute('CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL,
             started_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
-        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, target_id VARCHAR(36) NOT NULL, ends_at DATETIME NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, actor_id VARCHAR(36) NOT NULL DEFAULT "", target_id VARCHAR(36) NOT NULL, ends_at DATETIME NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
         UsersExtensions::reset();

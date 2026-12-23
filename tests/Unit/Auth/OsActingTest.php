@@ -96,7 +96,8 @@ final class OsActingTest extends TestCase
                 actor_credential_version INT NOT NULL, target_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, reason VARCHAR(500) NOT NULL, started_at DATETIME NOT NULL,
                 ends_at DATETIME NOT NULL, accepted_at DATETIME NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
             'CREATE TABLE platform_user_act_event (id VARCHAR(36) PRIMARY KEY, act_id CHAR(32) NOT NULL, action VARCHAR(255) NOT NULL, occurred_at DATETIME NOT NULL, seq BIGINT NOT NULL)',
-            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
+            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active",
+                role VARCHAR(32) NOT NULL, credential_version INT NOT NULL DEFAULT 0)',
             'CREATE TABLE api_machine_credentials (id BLOB PRIMARY KEY, client_name VARCHAR(255) NOT NULL, secret_hash TEXT NOT NULL, scopes_json TEXT NOT NULL,
                 tenant_id VARCHAR(64) NULL, created_at DATETIME NOT NULL, last_used_at DATETIME NULL, request_count INT NOT NULL DEFAULT 0, rotated_at DATETIME NULL,
                 revoked_at DATETIME NULL, expires_at DATETIME NULL, owner_user_id VARCHAR(64) NULL, first_used_at DATETIME NULL)',
@@ -104,7 +105,7 @@ final class OsActingTest extends TestCase
             $this->orm->getAdapter()->execute($sql);
         }
         foreach ([self::OWNER => '', self::ANNA => 'clinic'] as $id => $home) {
-            $this->orm->getAdapter()->execute('INSERT INTO platform_user (id, tenant_id) VALUES (:id, :site)', ['id' => Uuid7::toBytes($id), 'site' => $home]);
+            $this->orm->getAdapter()->execute('INSERT INTO platform_user (id, tenant_id, role) VALUES (:id, :site, :role)', ['id' => Uuid7::toBytes($id), 'site' => $home, 'role' => $id === self::OWNER ? 'owner' : 'admin']);
         }
         // Anna's password is still the one the operator issued, as every new client's is.
         $this->users = new ActConsoleUsers([
