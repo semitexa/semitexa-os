@@ -164,6 +164,7 @@ final class OsShellHandler implements TypedHandlerInterface
         foreach ($manifest->skills() as $skill) {
             $skills[] = [
                 'name' => $skill->name,
+                'title' => OsSkillText::title($skill),
                 'summary' => OsSkillText::summary($skill),
                 'risk' => $skill->riskLevel->value,
                 'icon' => $skill->icon,

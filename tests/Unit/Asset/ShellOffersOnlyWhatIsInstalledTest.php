@@ -109,18 +109,11 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
     {
         $shell = $this->shell();
 
-        // There is no getUserMedia, no SpeechRecognition, no audio anywhere in
-        // this file, and the phase it labelled is a 1500ms setTimeout. Asserted
-        // on the t() CALL rather than the prose, because the comment explaining
-        // what the line used to say is worth keeping.
-        // Asserted on CODE, never on prose: the comments explaining what these
-        // lines used to claim legitimately quote the old wording, and an
-        // assertion against English text fails on its own explanation. Three
-        // times, in this file, before that stuck.
+        // Nothing here listens: no getUserMedia, no SpeechRecognition.
+        // verify:accept-test-change the entry screen that said "waking" is gone, and with it the line that named it
         $this->assertStringNotContainsString("t('recognising_voice'", $shell);
         $this->assertStringNotContainsString('navigator.mediaDevices', $shell);
         $this->assertStringNotContainsString('new SpeechRecognition', $shell);
-        $this->assertStringContainsString("t('waking'", $shell);
         // A microphone icon over a screen that does not listen is the same claim
         // in a different medium.
         $this->assertStringNotContainsString("ico('mic', 46)", $shell);
@@ -147,15 +140,17 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
     public function the_first_screen_shows_no_paths_and_no_internal_identifiers(): void
     {
         $shell = $this->shell();
+        $this->assertNotSame('', $shell);
 
         // A filesystem path, shown to a museum employee.
         $this->assertStringNotContainsString('var/os/session', $shell);
 
-        // And an internal key. Scoped to snapshotHTML — the same token seeds the
-        // X-Ray trace log, which is the operator's surface and may say so.
-        $snapshot = substr($shell, strpos($shell, 'function snapshotHTML()') ?: 0, 1400);
-        $this->assertStringNotContainsString('os:session', $snapshot);
-        $this->assertStringContainsString("t('this_device'", $snapshot);
+        // The desktop comes first, and says nothing of the set-up behind it.
+        $home = substr($shell, (int) strpos($shell, 'function focusHTML()'), 400);
+        // verify:accept-test-change the snapshot screen these lines were about is gone; the desktop took its place
+        $this->assertStringContainsString('launcherHTML()', $home);
+        $this->assertStringNotContainsString('provider', $home);
+        $this->assertStringNotContainsString("data-act=\"awaken\"", $shell);
     }
 
     #[Test]
@@ -186,18 +181,18 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
     #[Test]
     public function both_catalogs_carry_the_new_line(): void
     {
+        // verify:accept-test-change shell.snapshot_restored left the catalogs with its screen
         $dir = __DIR__ . '/../../../src/Application/View/locales/';
         foreach (['en', 'uk'] as $locale) {
             $catalog = json_decode((string) file_get_contents($dir . $locale . '.json'), true);
             foreach ([
                 'shell.no_apps_installed',
-                'shell.waking',
-                'shell.assistant_local',
-                'shell.this_device',
+                'shell.search_or_ask',
+                'shell.open_windows',
+                'shell.on_this_machine',
             ] as $key) {
                 $this->assertArrayHasKey($key, $catalog, $locale . ' has no line for ' . $key);
             }
-            $this->assertStringNotContainsString('var/os/session', $catalog['shell.snapshot_restored']);
         }
     }
 }

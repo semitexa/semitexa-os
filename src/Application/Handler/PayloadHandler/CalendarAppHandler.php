@@ -9,6 +9,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\CalendarAppPayload;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -26,39 +27,12 @@ final class CalendarAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calendar</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+__APP_HEAD__
 <link rel="stylesheet" href="__CALENDAR_CSS__">
 <style>
-  /* Tint the platform calendar to the OS dark palette. */
-  :root {
-    /* Render native form controls (datetime-local text + picker glyph, select,
-       checkbox, scrollbars, the date-picker popup) in dark mode so they stay
-       legible on the dark surfaces below. */
-    color-scheme: dark;
-    --ui-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
-    --ui-text-primary: #eaf2ff;
-    --ui-text-muted: #8d9bb8;
-    --ui-surface-page: #0c1020;
-    --ui-surface-panel: #0f172a;
-    --ui-surface-raised: #1a2436;
-    --ui-surface-sunken: rgba(148,163,184,.06);
-    --ui-border-subtle: rgba(148,163,184,.18);
-    --ui-radius-md: 9px;
-    --ui-radius-lg: 14px;
-    --ui-accent-brand: #37b7ff;
-    --ui-state-danger: #ff6b82;
-  }
-  html, body { margin: 0; height: 100%; background: var(--ui-surface-page); }
-  body { padding: 14px; box-sizing: border-box; font-family: var(--ui-font-sans); }
-  .uical { height: 100%; }
-  :root[data-mode=light]{
-    color-scheme:light;
-    --ui-text-primary:#1d2a38; --ui-text-muted:#55677e;
-    --ui-surface-page:#f4f7fb; --ui-surface-panel:#ffffff; --ui-surface-raised:#e9eff7;
-    --ui-surface-sunken:rgba(100,116,139,.08); --ui-border-subtle:rgba(100,116,139,.28);
-    --ui-accent-brand:#1e7fb8; --ui-state-danger:#c2314b;
-  }
-</style><script src="__THEME_SYNC_JS__"></script>
+  body{box-sizing:border-box;height:100vh;margin:0;padding:20px 24px 24px;background:var(--os-win-body);font-family:var(--font-ui)}
+  .uical{height:100%}
+</style>
 </head>
 <body>
   <div
@@ -88,7 +62,7 @@ HTML;
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         $html = strtr($html, [
-            '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
+            '__APP_HEAD__' => OsAppHead::html(),
             '__CALENDAR_CSS__' => AssetManager::getUrl('css/calendar.css', 'platform-ui'),
             '__IMPORT_MAP__' => $importMap,
             '__CALENDAR_RUNTIME_JS__' => AssetManager::getUrl('js/calendar-runtime.js', 'platform-ui'),

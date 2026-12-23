@@ -1,8 +1,8 @@
 /*
  * Semitexa OS shell runtime.
  *
- * The whole desktop shell — screens (awakening/snapshot/OS), Ambient/Focus/
- * Chill modes, intent bar, chat dock, launcher, weave graph, window manager
+ * The whole desktop shell — Focus (the desktop: search and apps), Ambient (the
+ * conversation) and Chill, intent bar, chat dock, launcher, weave graph, window manager
  * bridge — extracted verbatim from the former 1.6k-line inline <script> in
  * shell.html.twig so the browser can cache it (ETag via the static asset
  * handler) and tooling can lint/test it.
@@ -44,10 +44,10 @@
         const HAS = (boot.features && typeof boot.features === 'object') ? boot.features : {};
         const HAS_WEB_APPS = HAS.webApps === true;
         // SEMITEXA_OS_ASSISTANT=off: a shell of apps and clicks. No intent bar,
-        // chat dock, suggestions, proactive poll or provider meter; the launcher
-        // (Focus) is home and the only mode. Absent means on, as before.
+        // chat dock, suggestions, proactive poll or provider meter. Absent means on.
         const ASSISTANT = HAS.assistant !== false;
-        const HOME = ASSISTANT ? 'ambient' : 'focus';
+        // The desktop is where everyone lands: a search box and the apps.
+        const HOME = 'focus';
         // X-Ray is observability — loop internals, provider health, a live
         // trace. It is the operator's surface, and a content editor reading
         // "Planner over the SkillManifest" learns nothing except that this is
@@ -85,12 +85,8 @@
         const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const fmtDate = (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 
-        // Once the user has awakened into a session, a reload should return them
-        // straight to their conversation — not back through the Awakening ritual.
-        const RESUMED = (() => { try { return localStorage.getItem('semitexa_os_session') === '1'; } catch (e) { return false; } })();
-        const markSession = () => { try { localStorage.setItem('semitexa_os_session', '1'); } catch (e) {} };
         // The compact chat dock (Focus/Chill) remembers open/collapsed across reloads.
-        const CHATDOCK = (() => { try { return localStorage.getItem('semitexa_os_chatdock') === 'collapsed' ? 'collapsed' : 'open'; } catch (e) { return 'open'; } })();
+        const CHATDOCK = (() => { try { return localStorage.getItem('semitexa_os_chatdock') === 'open' ? 'open' : 'collapsed'; } catch (e) { return 'collapsed'; } })();
         const setChatDock = (v) => { S.chatDock = v; try { localStorage.setItem('semitexa_os_chatdock', v); } catch (e) {} };
         // Light/dark preference: 'auto' | 'dark' | 'light'. localStorage gives an
         // instant (no-flash) value on boot; the server (/os/preferences) reconciles.
@@ -116,21 +112,22 @@
         }
 
         const S = {
-            // No assistant: no greeting to wake it, the launcher opens at once.
-            screen: (RESUMED || !ASSISTANT) ? 'os' : 'awakening', awake: (RESUMED || !ASSISTANT) ? 'snapshot' : 'idle',
+            // Typing searches at once; on a touch screen that would throw the keyboard up.
+            _focusLauncher: (() => { try { return window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; } })(),
             mode: HOME, xray: false, themeMode: THEMEMODE, ambientView: AMBVIEW,
             run: null,            // { intent, stage, decision, skill, policy, reason, message, surfaces:[] }
             surfaces: [],
             units: [],            // real skills in flight for the current/last run: {name,status,busy,exit}
             log: [{ t: 'os:session · ready', tone: 'mute' }],
-            cue: null, busy: false, dialogs: [], dialogsOpen: null, pos: {}, recents: [], webApps: [],
+            cue: null, busy: false, dialogs: [], dialogsOpen: null, pos: {}, webApps: [],
             inputLayouts: normalizeInputLayouts(boot.inputLayouts), // see normalizeInputLayouts
             layoutMenu: false, // the topbar layout dropdown
+            titles: {},           // windows named after the record they show: dialog id => name
             chillApps: {}, // remembered leisure apps: activity => skill (synced from /os/preferences)
             launchQuery: '',      // Focus launcher type-to-filter text
             windowMode: 'web', // resolved live: 'os' only once the bridge answers (see probeBridge)
             chatDock: CHATDOCK, // 'open' | 'collapsed' — the Focus/Chill side chat
-            proactiveUnseen: 0, // proactive messages arrived while the dock was collapsed
+            focusedId: null, proactiveUnseen: 0, // proactive messages arrived while the dock was collapsed
             processes: [], // the OS process registry (/os/process/list) — anything reporting work, any origin
             input: '', clock: new Date(), snapshot: null,
             history: [],          // persisted dialog transcript (both sides) shown as the Ambient chat
@@ -280,48 +277,6 @@
         }
 
         // ---------- screens ----------
-        function awakeningHTML() {
-            let cap = '';
-            if (S.awake === 'idle') cap = '<div class="os-awaken__cap"><h1>' + t('hi', '"Hi, ') + esc(boot.assistantName) + '"</h1><p>' + t('touch_to_begin', 'Touch to begin.') + '</p></div>';
-            // Was "Recognising voice biometrics…" over a microphone icon. The
-            // shell has never touched a microphone — there is no getUserMedia,
-            // no SpeechRecognition, nothing — and this phase is a 1500ms
-            // setTimeout. The pause is worth keeping as a deliberate way into
-            // the session; naming a capability to fill it is not.
-            else if (S.awake === 'auth') cap = '<div class="os-awaken__auth">' + t('waking', 'Waking…') + '</div>';
-            else if (S.awake === 'snapshot') cap = snapshotHTML();
-            return '<div class="os-awaken">'
-                + '<div class="os-awaken__grid"></div>'
-                + '<div class="os-orb" data-act="awaken"><div class="os-orb__ring"></div><div class="os-orb__ring delay"></div>'
-                + '<div class="os-orb__core">' + ico('sparkles', 46) + '</div></div>'
-                + cap + '</div>';
-        }
-        function snapshotHTML() {
-            const s = S.snapshot || {};
-            const has = (s.count || 0) > 0;
-            const trim = (t) => (t && t.length > 48) ? t.slice(0, 46) + '…' : (t || '');
-            // "Local LLM deployment" was printed whatever the provider was — a
-            // claim about where a person's words GO, and false on remote Ollama
-            // and on Gemini. Said only when the server says it is true.
-            const where = boot.providerLocal ? t('assistant_local', 'Assistant · on this machine') : t('assistant_remote', 'Assistant');
-            let rows = '<div class="os-snapshot__row"><span class="dot"></span> ' + where + ' · <span class="sub">' + esc(boot.providerName) + ' · ' + esc(boot.providerModel) + '</span></div>';
-            if (has) {
-                if (s.last_skill) rows += '<div class="os-snapshot__row"><span class="dot"></span> ' + t('last_skill', 'Last skill') + ' · <span class="sub">' + esc(s.last_skill) + '</span></div>';
-                if (s.last_intent) rows += '<div class="os-snapshot__row"><span class="dot"></span> ' + t('last_intent', 'Last intent') + ' · <span class="sub">"' + esc(trim(s.last_intent)) + '"</span></div>';
-                rows += '<div class="os-snapshot__row"><span class="dot mute"></span> ' + t('this_device', 'This device') + ' · <span class="sub">' + s.count + ' ' + t('actions_on_device', 'actions on this device') + '</span></div>';
-            } else {
-                rows += '<div class="os-snapshot__row"><span class="dot mute"></span> ' + t('this_device', 'This device') + ' · <span class="sub">' + t('no_prior_actions', 'no prior actions yet') + '</span></div>';
-            }
-            return '<div class="os-snapshot">'
-                + '<div class="os-snapshot__eyebrow">' + ico('history') + ' ' + t('state_snapshot', 'State Snapshot') + ' · ' + (has ? t('snapshot_restored', 'from your last visit') : t('new_device', 'new device')) + '</div>'
-                + '<div class="os-snapshot__title">' + (has ? t('continue_where_you_were', 'Continue where you were') : t('a_clean_slate', 'A clean slate')) + '</div>'
-                + '<div class="os-snapshot__rows">' + rows + '</div>'
-                + '<div class="os-snapshot__actions">'
-                + '<button class="os-btn-primary grow" data-act="enter-continue">' + (has ? t('continue_session', 'Continue session') : t('enter', 'Enter')) + ' ' + ico('arrow-right') + '</button>'
-                + '<button class="os-btn-ghost" data-act="enter-fresh">' + t('fresh_start', 'Fresh start') + '</button>'
-                + '</div></div>';
-        }
-
         // A three-way light/dark switch: Light · Dark · Auto (follows the system).
         function themeSwitchHTML() {
             const opt = (m, icon, label) => '<button class="os-themebtn' + (S.themeMode === m ? ' active' : '') + '" data-act="theme-mode" data-mode="' + m + '" title="' + label + t('theme_suffix', ' theme') + '" aria-label="' + label + t('theme_suffix', ' theme') + '">' + ico(icon, 15) + '</button>';
@@ -332,8 +287,8 @@
                 + '</div>';
         }
         function topbarHTML() {
-            const modes = ASSISTANT ? ['ambient','focus','chill'] : [];
-            const labels = { ambient: t('mode_ambient', 'Ambient'), focus: t('mode_focus', 'Focus'), chill: t('mode_chill', 'Chill') };
+            const modes = ASSISTANT ? ['focus','ambient','chill'] : [];
+            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Apps'), chill: t('mode_chill', 'Chill') };
             const btns = modes.map(m => '<button class="os-modebtn' + (S.mode===m?' active':'') + '" data-act="mode" data-mode="' + m + '">' + labels[m] + '</button>').join('');
             return '<header class="os-topbar">'
                 + '<button class="os-topbar__clock" data-act="open-calendar" title="' + t('open_calendar', 'Open calendar') + '">'
@@ -345,6 +300,13 @@
                 + '<div class="os-topbar__right">' + layoutSwitchHTML() + themeSwitchHTML()
                 + (IS_OPERATOR ? '<button class="os-xray-toggle' + (S.xray?' active':'') + '" data-act="xray" aria-pressed="' + (S.xray ? 'true' : 'false') + '" title="' + esc(t('xray_label', ' X-Ray').trim()) + '" aria-label="' + esc(t('xray_label', ' X-Ray').trim()) + '">' + ico('scan-eye',16) + '<span class="os-xray-toggle__label">' + esc(t('xray_label', ' X-Ray').trim()) + '</span></button>' : '')
                 + '</div></header>';
+        }
+
+        // "Good evening, Olena": the name only where the server gave one.
+        function greeting() {
+            const hh = new Date().getHours();
+            const g = hh < 5 ? t('still_up', 'Still up') : hh < 12 ? t('good_morning', 'Good morning') : hh < 18 ? t('good_afternoon', 'Good afternoon') : t('good_evening', 'Good evening');
+            return g + (boot.userName ? ', ' + esc(boot.userName) : '');
         }
 
         // ---------- ambient + loop ----------
@@ -420,9 +382,7 @@
                 // introducing themselves) then flows through the model.
                 let greet, sub;
                 if (boot.userName) {
-                    const hh = new Date().getHours();
-                    const g = hh < 5 ? t('still_up', 'Still up') : hh < 12 ? t('good_morning', 'Good morning') : hh < 18 ? t('good_afternoon', 'Good afternoon') : t('good_evening', 'Good evening');
-                    greet = g + ', ' + esc(boot.userName) + '.';
+                    greet = greeting() + '.';
                     sub = t('tell_prefix', 'Tell ') + esc(boot.assistantName) + t('tell_suffix', ' what you want. A surface is raised only when the intent needs space.');
                 } else {
                     greet = t('hi_im', 'Hi, I\'m ') + esc(boot.assistantName) + '.';
@@ -676,80 +636,101 @@
         // Apps launch DIRECTLY here — not only via an Ambient intent — because
         // chat-only launching proved inconvenient for a plain "open X". Windows
         // live in the persistent #wm-layer (syncDialogs).
+        // The desktop: search, then every app this person has, always in the same place. What is
+        // running is in the bar below (taskbarHTML), so the grid never moves under the hand.
         function focusHTML() {
-            return '<div class="os-scroll"><div class="os-focus-zone">'
-                + '<div class="os-focus__eyebrow"><span class="tag">' + t('mode_focus', 'Focus') + '</span><span class="note">' + t('open_or_switch', 'Open an app — or switch to a running one') + '</span></div>'
+            return '<div class="os-scroll os-scroll--home"><div class="os-focus-zone">'
+                + '<h1 class="os-home__greet">' + greeting() + '</h1>'
                 + launcherHTML()
-                + '</div></div>' + (ASSISTANT ? chatDockHTML() : '');
+                + '</div></div>';
         }
 
-        // Reusable app-tile buttons (shared by the browse sections + results grid).
-        function skillBtn(s, cls) {
-            return '<button class="os-appicon' + (cls ? ' ' + cls : '') + '" data-act="open-dialog" data-skill="' + esc(s.name) + '" title="' + esc(s.summary || s.name) + '">'
-                + '<span class="os-appicon__sym">' + ico(s.icon || 'app-window', 24) + '</span>'
-                + '<span class="os-appicon__label">' + esc(s.name) + '</span></button>';
+        // An app's tile: a large icon and its name. The tint is the app's own, one of six drawn
+        // from the theme's accent (shell.css), so apps are told apart in any product's colours.
+        const TINTS = 6;
+        const tints = {};
+        function tintOf(name) {
+            const key = String(name || '');
+            if (key in tints) return tints[key];
+            let n = 0;
+            for (const c of key) n = (n * 31 + c.codePointAt(0)) % 9973;
+            return (tints[key] = n % TINTS);
+        }
+        // By its name, so it is the same on every visit; a tint more apps have already gives way to
+        // the next one, so no colour takes over a full desktop.
+        (() => {
+            const taken = new Array(TINTS).fill(0);
+            (boot.skills || []).filter(s => s.is_ui).forEach((s) => {
+                let n = tintOf(s.name);
+                while (taken[n] > Math.min(...taken)) n = (n + 1) % TINTS;
+                taken[n]++; tints[s.name] = n;
+            });
+        })();
+        const running = (skill) => (S.dialogs || []).some(d => d.skill === skill);
+        function appTile(o) {
+            return '<button class="os-appicon' + (running(o.skill) ? ' running' : '') + '" data-tint="' + tintOf(o.skill) + '" ' + o.attrs + ' title="' + esc(o.hint) + '">'
+                + '<span class="os-appicon__sym">' + ico(o.icon, 38) + '</span>'
+                + '<span class="os-appicon__label">' + esc(o.label) + '</span></button>';
+        }
+        function skillBtn(s) {
+            return appTile({ skill: s.name, icon: s.icon || 'app-window', label: s.title || s.name, hint: s.summary || s.title || s.name,
+                attrs: 'data-act="open-dialog" data-skill="' + esc(s.name) + '"' });
         }
         function webAppTile(a) {
-            return '<div class="os-appicon-wrap"><button class="os-appicon recent" data-act="open-webapp" data-id="' + esc(a.id) + '" title="' + t('open_prefix', 'Open ') + esc(a.name) + '">'
-                + '<span class="os-appicon__sym">' + ico(a.icon || 'globe', 24) + '</span>'
-                + '<span class="os-appicon__label">' + esc(a.name) + '</span></button>'
-                + '<button class="os-appicon-x" data-act="remove-webapp" data-id="' + esc(a.id) + '" title="' + t('remove_prefix', 'Remove ') + esc(a.name) + '">' + ico('x', 12) + '</button></div>';
-        }
-        function launcherSection(title, inner, hint) {
-            return '<div class="os-recents"><div class="os-recents__h">' + title + '</div><div class="os-iconrow">' + inner + '</div>'
-                + (hint ? '<div class="os-recents__hint">' + hint + '</div>' : '') + '</div>';
+            return '<div class="os-appicon-wrap">' + appTile({ skill: 'webapp:' + a.id, icon: a.icon || 'globe', label: a.name, hint: t('open_prefix', 'Open ') + a.name,
+                attrs: 'data-act="open-webapp" data-id="' + esc(a.id) + '"' })
+                + '<button class="os-appicon-x" data-act="remove-webapp" data-id="' + esc(a.id) + '" title="' + t('remove_prefix', 'Remove ') + esc(a.name) + '">' + ico('x', 14) + '</button></div>';
         }
 
-        // The searchable launcher: a glass search box + the browse/results views.
+        // The searchable launcher: the search box, then every app or what matches.
         function launcherHTML() {
             const q = (S.launchQuery || '').trim().toLowerCase();
-            const dialogs = S.dialogs || [];
             const skills = (boot.skills || []).filter(s => s.is_ui);
             const apps = S.webApps || [];
 
-            // ---- browse view (the preserved gradation) ----
-            const running = dialogs.map(d => {
-                const active = d.id === S.focusedId && d.state !== 'minimized';
-                return '<button class="os-appicon' + (d.state === 'minimized' ? ' min' : '') + (active ? ' active' : '') + '" data-act="task-click" data-id="' + d.id + '" title="' + esc(d.title) + (d.state === 'minimized' ? t('minimized_suffix', ' (minimized)') : '') + '">'
-                    + '<span class="os-appicon__sym">' + ico(d.icon || 'app-window', 24) + '</span>'
-                    + '<span class="os-appicon__label">' + esc(d.title) + '</span></button>';
-            }).join('');
-            const runningSkills = dialogs.map(d => d.skill);
-            const recents = (S.recents || []).filter(s => !runningSkills.includes(s.name));
-
-            let browse = '';
-            if (dialogs.length) browse += launcherSection(t('running_section', 'Running · ') + dialogs.length, running);
-            if (recents.length) browse += launcherSection(t('recently_opened', 'Recently opened'),
-                recents.map(s => skillBtn({ name: s.name, icon: s.icon }, 'recent')).join(''));
-            if (apps.length) browse += launcherSection(t('your_apps', 'Your apps'), apps.map(webAppTile).join(''),
-                HAS_WEB_APPS && ASSISTANT ? t('ask_open_prefix', 'Ask ') + esc(boot.assistantName) + t('open_any_site', ' to “open …” any site to add one.') : '');
             // The invitation to add a site is only true where the install can.
             const emptyLauncher = HAS_WEB_APPS && ASSISTANT
                 ? t('no_apps_yet_ask', 'No apps yet. Ask ') + esc(boot.assistantName) + t('to_open_site', ' to open a site to add one.')
                 : t('no_apps_installed', 'No apps are installed on this system.');
-            browse += skills.length
-                ? launcherSection(t('all_apps', 'All apps'), skills.map(s => skillBtn(s)).join(''))
+            let browse = skills.length
+                ? '<div class="os-iconrow">' + skills.map(skillBtn).join('') + '</div>'
                 : '<div class="os-launcher-empty">' + ico('layout-grid', 20) + ' <span>' + emptyLauncher + '</span></div>';
+            if (apps.length) browse += '<h2 class="os-home__h">' + t('your_apps', 'Your apps') + '</h2><div class="os-iconrow">' + apps.map(webAppTile).join('') + '</div>'
+                + (HAS_WEB_APPS && ASSISTANT ? '<div class="os-home__hint">' + t('ask_open_prefix', 'Ask ') + esc(boot.assistantName) + t('open_any_site', ' to “open …” any site to add one.') + '</div>' : '');
 
-            // ---- results view (flat, filtered across everything) ----
-            const tile = (dataName, inner) => {
-                const dn = (dataName || '').toLowerCase();
-                return '<div class="os-appicon-wrap os-launch-tile" data-name="' + esc(dn) + '"'
-                    + ((!q || dn.indexOf(q) !== -1) ? '' : ' hidden') + '>' + inner + '</div>';
-            };
-            const resultTiles = skills.map(s => tile(s.name + ' ' + (s.summary || ''), skillBtn(s)))
-                .concat(apps.map(a => tile(a.name + ' ' + (a.host || ''), webAppTile(a)))).join('');
+            const tile = (name, about, inner) => '<div class="os-launch-tile" data-name="' + esc(name.toLowerCase()) + '" data-about="' + esc(about.toLowerCase()) + '">' + inner + '</div>';
+            const resultTiles = skills.map(s => tile([s.title, s.name].filter(Boolean).join(' '), s.summary || '', skillBtn(s)))
+                .concat(apps.map(a => tile(a.name, a.host || '', webAppTile(a)))).join('');
 
             return '<div class="os-launcher">'
-                + '<div class="os-launcher__bar"><span class="os-launcher__ico">' + ico('search', 17) + '</span>'
-                + '<input id="launcher-input" placeholder="' + t('search_apps', 'Search apps…') + '" value="' + esc(S.launchQuery || '') + '" autocomplete="off" spellcheck="false">'
-                + '<button class="os-launcher__clear" data-act="launcher-clear" title="' + t('clear', 'Clear') + '" style="' + (q ? '' : 'display:none') + '">' + ico('x', 16) + '</button>'
+                + '<div class="os-launcher__bar"><span class="os-launcher__ico">' + ico('search', 20) + '</span>'
+                + '<input id="launcher-input" placeholder="' + (ASSISTANT ? t('search_or_ask', 'Search apps or ask ') + esc(boot.assistantName) + '…' : t('search_apps', 'Search apps…')) + '" value="' + esc(S.launchQuery || '') + '" autocomplete="off" spellcheck="false" aria-label="' + t('search_apps', 'Search apps…') + '">'
+                + '<button class="os-launcher__clear" data-act="launcher-clear" title="' + t('clear', 'Clear') + '" style="' + (q ? '' : 'display:none') + '">' + ico('x', 18) + '</button>'
                 + '</div>'
                 + '<div class="os-launcher-default"' + (q ? ' hidden' : '') + '>' + browse + '</div>'
                 + '<div class="os-launcher-results"' + (q ? '' : ' hidden') + '>'
                 + '<div class="os-iconrow os-launcher-grid">' + resultTiles + '</div>'
-                + '<div class="os-launcher-empty" hidden>' + ico('search-x', 20) + ' <span>' + t('no_apps_match_prefix', 'No apps match “') + '<b class="q"></b>' + t('no_apps_match_suffix', '”.') + '</span></div>'
-                + '</div></div>';
+                + '<div class="os-launcher-empty" hidden>' + ico('search-x', 20) + ' <span>' + t('no_apps_match_prefix', 'No apps match “') + '<b class="q"></b>' + t('no_apps_match_suffix', '”.') + '</span>'
+                + (ASSISTANT ? '<button class="os-btn-primary" data-act="launcher-ask">' + ico('sparkles', 16) + ' ' + t('ask_prefix', 'Ask ') + esc(boot.assistantName) + '</button>' : '')
+                + '</div></div></div>';
+        }
+
+        // The open windows, minimized ones too, in a bar under the desktop: none is ever lost
+        // behind another. The folded chat sits at its end, where it covers no window.
+        const windowsShown = () => S.mode === 'focus' || S.mode === 'chill';
+        const hasTaskbar = () => windowsShown() && (S.dialogs || []).length > 0;
+        function taskbarHTML() {
+            if (!hasTaskbar()) return '';
+            return '<nav class="os-taskbar" aria-label="' + t('open_windows', 'Open windows') + '"><div class="os-taskbar__list">'
+                + S.dialogs.map(d => '<button class="os-task' + (d.state === 'minimized' ? ' min' : '') + (d.id === S.focusedId && d.state !== 'minimized' ? ' active' : '') + '" data-tint="' + tintOf(d.skill) + '" data-act="task-click" data-id="' + esc(d.id) + '" title="' + esc(titleOf(d)) + (d.state === 'minimized' ? t('minimized_suffix', ' (minimized)') : '') + '">'
+                    + ico(d.icon || 'app-window', 18) + '<span>' + esc(titleOf(d)) + '</span></button>').join('')
+                + '</div>' + (ASSISTANT && S.chatDock === 'collapsed' ? chatDockHTML() : '') + '</nav>';
+        }
+        // A window is called what its tile is called; one named after its record keeps that name.
+        function titleOf(d) {
+            if (S.titles[d.id]) return S.titles[d.id];
+            const s = (boot.skills || []).find(x => x.name === d.skill);
+            return s && s.title && (d.title === d.skill || !d.title) ? s.title : d.title;
         }
 
         // Chill = the leisure zone. Instead of a mock, the assistant asks what you feel
@@ -789,7 +770,7 @@
                     + '<div class="os-chill-chips">' + offered.join('') + '</div></div>'
                 : '';
             const inner = chillProcessesHTML() + leisure;
-            return '<div class="os-scroll" id="os-scroll"><div class="os-chill">' + inner + '</div></div>' + chatDockHTML();
+            return '<div class="os-scroll" id="os-scroll"><div class="os-chill">' + inner + '</div></div>';
         }
 
         function xrayHTML() {
@@ -811,7 +792,7 @@
             return '<aside class="os-xray"><div class="os-xray__eyebrow">' + ico('scan-eye',16) + t('xray_observability', ' X-Ray · observability') + '</div>'
                 + '<div class="os-xray__hint">' + (S.units.length ? t('skills_in_flight', 'Skills in flight, live.') : t('recent_loop_activity', 'Recent loop activity (durable session).')) + '</div>'
                 + '<div class="os-xray__units">' + units + '</div>'
-                + '<div class="os-xray__meters">' + (ASSISTANT ? '<div class="os-meter"><div class="os-meter__k">' + t('provider_label', 'PROVIDER ') + (boot.providerHealthy? t('provider_up', '· up') : t('provider_down', '· down')) + '</div><div class="os-meter__v accent" style="font-size:14px">' + esc(boot.providerModel) + '</div></div>' : '') + '<div class="os-meter"><div class="os-meter__k">' + t('session_label', 'SESSION') + '</div><div class="os-meter__v plain">' + sessionCount + ' <span style="font-size:11px;color:#6f7d99">' + t('actions_word', 'actions') + '</span></div></div></div>'
+                + '<div class="os-xray__meters">' + (ASSISTANT ? '<div class="os-meter"><div class="os-meter__k">' + t('provider_label', 'PROVIDER ') + (boot.providerHealthy? t('provider_up', '· up') : t('provider_down', '· down')) + '</div><div class="os-meter__v accent" style="font-size:14px">' + esc(boot.providerModel) + (boot.providerLocal ? '<br>' + t('on_this_machine', 'on this machine') : '') + '</div></div>' : '') + '<div class="os-meter"><div class="os-meter__k">' + t('session_label', 'SESSION') + '</div><div class="os-meter__v plain">' + sessionCount + ' <span style="font-size:11px;color:#6f7d99">' + t('actions_word', 'actions') + '</span></div></div></div>'
                 + '<div class="os-xray__trace-h">os:trace · live</div><div class="os-xray__trace">' + tr + '</div></aside>';
         }
 
@@ -1128,7 +1109,7 @@
             if (visible) { loadWeaveGraph(true); } else { weaveLoaded = false; }
         }
         function syncWorkspace() {
-            const show = (S.screen === 'os' && S.mode === 'ambient' && S.ambientView === 'workspace');
+            const show = (S.mode === 'ambient' && S.ambientView === 'workspace');
             weaveLayer.hidden = !show;
             // Route pointer events: while browsing the graph (no modal), #root is
             // click-through so the graph behind stays interactive; opening the
@@ -1147,8 +1128,8 @@
             loadWeaveGraph();
         }
 
+        const seenWindows = new Set();
         function render() {
-            if (S.screen === 'awakening') { root.innerHTML = awakeningHTML(); drawIcons(); return; }
             // The launcher filters in place, but any full re-render (dialog/webapp
             // fetch, proactive poll) rebuilds innerHTML and would drop the search
             // box's focus — capture it so we can restore focus + caret below.
@@ -1158,15 +1139,20 @@
             if (S.mode === 'ambient') stage = ambientHTML();
             else if (S.mode === 'focus') stage = focusHTML();
             else if (S.mode === 'chill') stage = chillHTML();
+            // A window that has just come is the one in front.
+            (S.dialogs || []).forEach(d => { if (!seenWindows.has(d.id)) { seenWindows.add(d.id); S.focusedId = d.id; } });
+            document.documentElement.classList.toggle('os-has-taskbar', hasTaskbar());
             const railClass = (S.xray ? ' with-rail' : '') + (S.mode === 'chill' ? ' chill' : '');
             root.innerHTML = '<div class="os-shell">' + topbarHTML()
                 + '<div class="os-main"><div class="os-stage' + railClass + '">' + stage + '</div>'
-                + (S.xray ? xrayHTML() : '') + '</div>' + cueHTML() + nodeEditorHTML() + nodePopHTML() + '</div>';
+                + (S.xray ? xrayHTML() : '') + '</div>' + taskbarHTML()
+                + (ASSISTANT && windowsShown() && !(hasTaskbar() && S.chatDock === 'collapsed') ? chatDockHTML() : '') + cueHTML() + nodeEditorHTML() + nodePopHTML() + '</div>';
             drawIcons();
             // Restore the launcher search box focus (kept across re-render), or give
             // it focus on first entering Focus (S._focusLauncher) so you can type
             // to filter immediately.
             const li = document.getElementById('launcher-input');
+            if (li && li.value) filterLauncher(S.launchQuery);
             if (li && (keepLauncher || S._focusLauncher)) {
                 li.focus();
                 if (keepLauncher && lsel) { try { li.setSelectionRange(lsel[0], lsel[1]); } catch (e) {} }
@@ -1425,11 +1411,6 @@
                 // a later answer that reads the list after a diversion closed its records must not
                 // let openHomeApp open over a native window (review, os#65).
                 S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);
-                // Recents reflect internal skills that have been opened (web-apps
-                // live in "Your apps"). Compute from the full list before any
-                // OS-mode diversion empties the in-page window set.
-                S.dialogs.forEach(d => { if ((d.skill || '').indexOf('webapp:') !== 0 && !S.recents.some(x => x.name === d.skill)) S.recents.unshift({ name: d.skill, icon: d.icon }); });
-                S.recents = S.recents.slice(0, 6);
                 if (isOsMode()) {
                     // In OS mode every dialog is a real native window (bridge),
                     // never an in-page iframe: divert them all and clear the
@@ -1469,7 +1450,7 @@
         }
         // Type-to-filter IN PLACE (no re-render → the input keeps focus + cursor).
         // An empty query shows the browse gradation; any query swaps to the flat
-        // results grid, filtered by each tile's data-name (app name + summary/host),
+        // results grid, filtered by each tile's name and what it says it is for,
         // and toggles the "no match" row + the clear button.
         function filterLauncher(q) {
             S.launchQuery = q;
@@ -1483,11 +1464,15 @@
             if (!query || !res) return;
             const grid = res.querySelector('.os-launcher-grid');
             if (!grid) return;
-            let visible = 0;
-            grid.querySelectorAll('.os-launch-tile').forEach(el => {
-                const hit = (el.dataset.name || '').indexOf(query) !== -1;
-                el.hidden = !hit; if (hit) visible++;
-            });
+            // By name first, then by what the app is for; the first is what Enter opens.
+            const starts = (text) => (' ' + text).indexOf(' ' + query) !== -1;
+            const rank = (el) => starts(el.dataset.name) ? 0 : el.dataset.name.indexOf(query) !== -1 ? 1 : starts(el.dataset.about) ? 2 : -1;
+            const tiles = Array.from(grid.children).map(el => ({ el, at: rank(el) }));
+            const found = tiles.filter(x => x.at !== -1).sort((a, b) => a.at - b.at);
+            tiles.forEach(x => { x.el.hidden = x.at === -1; x.el.classList.remove('first'); });
+            found.forEach(x => grid.appendChild(x.el));
+            if (found.length) found[0].el.classList.add('first');
+            const visible = found.length;
             const empty = res.querySelector('.os-launcher-empty');
             if (empty) {
                 empty.hidden = visible !== 0;
@@ -1500,7 +1485,17 @@
             const grid = document.querySelector('.os-launcher-grid'); if (!grid) return;
             const el = Array.from(grid.querySelectorAll('.os-launch-tile')).find(x => !x.hidden);
             const btn = el && el.querySelector('button[data-act="open-dialog"], button[data-act="open-webapp"]');
-            if (btn) btn.click();
+            if (btn) { btn.click(); return; }
+            askFromLauncher();
+        }
+        // Nothing by that name: the same words go to the assistant, in the chat beside the desktop.
+        function askFromLauncher() {
+            const li = document.getElementById('launcher-input');
+            const said = ((li && li.value) || '').trim();
+            if (!ASSISTANT || !said) return;
+            S.launchQuery = ''; S._focusInput = true;
+            if (S.chatDock === 'collapsed') setChatDock('open');
+            S.queue.push(said); render(); processQueue();
         }
         // Pull the adaptive Ambient chips. We send the client's *local* wall-clock
         // context (hour + weekend) so suggestions match the user's real time of
@@ -1628,7 +1623,7 @@
                 onData: (envelope) => {
                     procFeedLive = true;
                     S.processes = (envelope && Array.isArray(envelope.data)) ? envelope.data : [];
-                    if (S.screen === 'os' && S.mode === 'chill') render();
+                    if (S.mode === 'chill') render();
                 },
                 onError: () => {},
                 onPull: () => { procFeedLive = false; procChannel = null; },
@@ -1653,7 +1648,7 @@
         // new item (e.g. a task auto-completed) → refresh the thread so it appears
         // in the conversation, raise a cue toast, and badge the dock if collapsed.
         async function pollProactive() {
-            if (!ASSISTANT || S.screen !== 'os') return;
+            if (!ASSISTANT) return;
             if (S.nodeEditor || S.nodePop) return; // don't re-render (and wipe form input) mid-edit
             try {
                 const r = await fetch('/os/proactive?since=' + encodeURIComponent(PROACTIVE_CURSOR), { headers: { 'Accept': 'application/json' } });
@@ -1691,8 +1686,7 @@
             if (S.mode !== 'chill' && S.mode !== 'focus') { S.mode = 'focus'; fetchWebApps().then(render); }
             await openDialog(home);
         }
-        // Once per arrival, whichever way in (a resumed session, or either entry button after
-        // the greeting): after the bridge probe, so OS mode diverts windows from the first
+        // Once per arrival: after the bridge probe, so OS mode diverts windows from the first
         // paint, the open windows, then the home app when none is open.
         let arrived = false;
         function arrive() {
@@ -1730,7 +1724,7 @@
         }
         async function dialogState(id, state) { await post('/os/dialog/state', { id, state }); await fetchDialogs(); render(); }
         async function dialogClose(id) {
-            delete S.pos[id]; delete winZ[id];
+            delete S.pos[id]; delete winZ[id]; delete S.titles[id];
             const r = await post('/os/dialog/close', { id });
             if (r && r.ok === true) {
                 // Off screen from the answer itself, with all it opened, as the server closed them: the
@@ -1747,6 +1741,7 @@
         function focusDialog(id) {
             S.focusedId = id;
             winZ[id] = ++zTop;
+            wmLayer.querySelectorAll('.os-win').forEach(w => w.classList.toggle('focused', w.dataset.id === id));
             const n = wmLayer.querySelector('[data-id="' + id + '"]');
             if (n) n.style.zIndex = winZ[id];
             document.querySelectorAll('.os-task[data-id]').forEach(b => {
@@ -1755,23 +1750,20 @@
             });
         }
 
+        // A window is a place to work in, so it opens large; an app that is one form or one board
+        // opens to fit it, and a document as large as the desktop.
+        const WIN_SIZE = { Content: 'doc', Settings: 'form', Notes: 'form', 'tic-tac-toe': 'game' };
         function createWindow(d) {
             const node = document.createElement('div');
-            // Apps size to their content: the calendar is wide, media players are
-            // large, the game board is portrait-ish — everything else is default.
-            const lg = (d.skill === 'Calendar' || (d.skill || '').indexOf('webapp:') === 0);
-            const game = (d.skill === 'tic-tac-toe');
-            // The content editor is a document surface: it gets the largest
-            // frame the desktop allows, not the dialog default.
-            const doc = (d.skill === 'Content');
-            node.className = 'os-win' + (doc ? ' os-win--doc' : lg ? ' os-win--lg' : '') + (game ? ' os-win--game' : '');
+            const size = WIN_SIZE[d.skill];
+            node.className = 'os-win' + (size ? ' os-win--' + size : '');
             node.dataset.id = d.id;
             node.innerHTML =
-                '<div class="os-win__bar"><span class="os-win__title">' + ico(d.icon || 'app-window', 15) + ' ' + esc(d.title) + '</span>'
+                '<div class="os-win__bar"><span class="os-win__title">' + '<span class="os-win__ico" data-tint="' + tintOf(d.skill) + '">' + ico(d.icon || 'app-window', 17) + '</span> ' + esc(titleOf(d)) + '</span>'
                 + '<span class="os-win__ctl">'
-                + '<button data-act="dlg-min" data-id="' + d.id + '" title="' + t('minimize', 'Minimize') + '">' + ico('minus', 15) + '</button>'
-                + '<button data-maxbtn data-act="dlg-max" data-id="' + d.id + '" title="' + t('maximize', 'Maximize') + '">' + ico('square', 14) + '</button>'
-                + '<button class="close" data-act="dlg-close" data-id="' + d.id + '" title="' + t('close', 'Close') + '">' + ico('x', 15) + '</button></span></div>'
+                + '<button data-act="dlg-min" data-id="' + d.id + '" title="' + t('minimize', 'Minimize') + '">' + ico('minus', 18) + '</button>'
+                + '<button data-maxbtn data-act="dlg-max" data-id="' + d.id + '" title="' + t('maximize', 'Maximize') + '">' + ico('square', 15) + '</button>'
+                + '<button class="close" data-act="dlg-close" data-id="' + d.id + '" title="' + t('close', 'Close') + '">' + ico('x', 18) + '</button></span></div>'
                 + '<div class="os-win__body"><iframe src="' + esc(d.entry || 'about:blank') + '" title="' + esc(d.title) + '"></iframe></div>'
                 + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(dir => '<div class="os-win__rs" data-dir="' + dir + '"></div>').join('');
             node.addEventListener('mousedown', () => focusDialog(d.id));
@@ -1788,6 +1780,9 @@
                     const text = span ? [...span.childNodes].reverse().find((n) => n.nodeType === Node.TEXT_NODE) : null;
                     if (text) text.textContent = ' ' + title;
                     frame.title = title;
+                    S.titles[d.id] = title;
+                    const task = root.querySelector('.os-task[data-id="' + d.id + '"] span');
+                    if (task) task.textContent = title;
                 });
             }
             bindWindowDrag(node, d.id);
@@ -1821,7 +1816,8 @@
         // reports outside the browser while the button is held, and positions live in memory, so
         // a window dragged past the right or bottom edge was gone until a reload. Left and top
         // stop at the layer's edge as before; right and bottom leave WIN_KEEP px of the bar inside.
-        const WIN_KEEP = 120, WIN_BAR = 36, WIN_GAP = 16;
+        const WIN_KEEP = 160, WIN_BAR = 48, WIN_GAP = 16;
+        const gapIn = (lw) => lw <= 640 ? 0 : WIN_GAP; // a phone's window is the whole layer (shell.css)
         function clampPos(x, y, w) {
             const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
             if (!lw || !lh) return { x, y }; // the layer is hidden: nothing to measure against
@@ -1855,6 +1851,11 @@
 
         function bindWindowDrag(node, id) {
             const bar = node.querySelector('.os-win__bar');
+            bar.addEventListener('dblclick', (e) => {
+                if (e.target.closest('button')) return;
+                const d = (S.dialogs || []).find(x => x.id === id);
+                if (d) dialogState(id, d.state === 'maximized' ? 'normal' : 'maximized');
+            });
             bar.addEventListener('mousedown', (e) => {
                 if (e.target.closest('button')) return;
                 const d = (S.dialogs || []).find(x => x.id === id);
@@ -1863,8 +1864,11 @@
                 const startX = e.clientX, startY = e.clientY;
                 const pos = S.pos[id] || { x: node.offsetLeft, y: node.offsetTop };
                 const ox = pos.x, oy = pos.y;
-                const ov = document.createElement('div'); ov.className = 'os-drag-ov'; document.body.appendChild(ov);
+                // Laid over the windows once the pointer moves: from the press on, it would take the
+                // second click of a double one.
+                const ov = document.createElement('div'); ov.className = 'os-drag-ov';
                 const move = (ev) => {
+                    if (!ov.isConnected) document.body.appendChild(ov);
                     const at = clampPos(ox + (ev.clientX - startX), oy + (ev.clientY - startY), node.offsetWidth);
                     node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
                     S.pos[id] = Object.assign({}, S.pos[id], at); // keep resized w/h
@@ -1896,7 +1900,7 @@
                     // lowered by a smaller layer; the bar stays on screen as clampPos keeps it for a drag;
                     // a window grows no further than the layer, since the pointer reports outside it.
                     const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
-                    const MIN_W = Math.max(1, Math.min(260, lw - WIN_GAP)), MIN_H = Math.max(1, Math.min(160, lh - WIN_GAP));
+                    const gap = gapIn(lw), MIN_W = Math.max(1, Math.min(260, lw - gap)), MIN_H = Math.max(1, Math.min(160, lh - gap));
                     const MAX_X = Math.max(0, lw - WIN_KEEP), MAX_Y = Math.max(0, lh - WIN_BAR);
                     const dx = ev.clientX - startX, dy = ev.clientY - startY;
                     let x = ox, y = oy, w = ow, hh = oh;
@@ -1929,7 +1933,7 @@
         // Reconcile #wm-layer with S.dialogs without recreating iframes (preserves state).
         function syncDialogs() {
             // Windows live in Focus and Chill (leisure apps: game, music, video).
-            const showWindows = (S.screen === 'os' && (S.mode === 'focus' || S.mode === 'chill'));
+            const showWindows = windowsShown();
             wmLayer.hidden = !showWindows;
             if (!showWindows) return;
             const dialogs = S.dialogs || [];
@@ -1941,11 +1945,11 @@
                 if (!node) { node = createWindow(d); wmLayer.appendChild(node); }
                 const max = d.state === 'maximized';
                 node.classList.toggle('max', max);
-                node.classList.toggle('focused', d.id === S.focusedId && d.state !== 'minimized'); // cyan border, like the WM's active frame
+                node.classList.toggle('focused', d.id === S.focusedId && d.state !== 'minimized'); // the one in front
                 node.style.display = (d.state === 'minimized') ? 'none' : 'flex';
                 node.style.zIndex = winZ[d.id] || (100 + (d.order || 0));
                 const mb = node.querySelector('[data-maxbtn]');
-                if (mb) { mb.dataset.act = max ? 'dlg-restore' : 'dlg-max'; mb.title = max ? t('restore', 'Restore') : t('maximize', 'Maximize'); mb.innerHTML = ico(max ? 'minimize-2' : 'square', 14); }
+                if (mb) { mb.dataset.act = max ? 'dlg-restore' : 'dlg-max'; mb.title = max ? t('restore', 'Restore') : t('maximize', 'Maximize'); mb.innerHTML = ico(max ? 'minimize-2' : 'square', 15); }
                 if (max) {
                     // Clear ALL inline geometry: inline styles would beat .max's inset:0/auto.
                     node.style.left = ''; node.style.top = ''; node.style.width = ''; node.style.height = '';
@@ -1960,10 +1964,11 @@
                     // screen) keeps its controls in reach. Its saved size is kept, so it comes back
                     // when the browser grows again.
                     const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
-                    node.style.minWidth = lw ? Math.max(1, Math.min(260, lw - WIN_GAP)) + 'px' : '';
-                    node.style.minHeight = lh ? Math.max(1, Math.min(160, lh - WIN_GAP)) + 'px' : '';
-                    node.style.maxWidth = lw ? Math.max(1, lw - WIN_GAP) + 'px' : '';
-                    node.style.maxHeight = lh ? Math.max(1, lh - WIN_GAP) + 'px' : '';
+                    const gap = gapIn(lw);
+                    node.style.minWidth = lw ? Math.max(1, Math.min(260, lw - gap)) + 'px' : '';
+                    node.style.minHeight = lh ? Math.max(1, Math.min(160, lh - gap)) + 'px' : '';
+                    node.style.maxWidth = lw ? Math.max(1, lw - gap) + 'px' : '';
+                    node.style.maxHeight = lh ? Math.max(1, lh - gap) + 'px' : '';
                     if (!S.pos[d.id]) {
                         node.style.width = ''; node.style.height = '';
                         const at = placeWindow(node, cascade);
@@ -1999,10 +2004,7 @@
             if (e.target.id === 'nodepop-backdrop') { S.nodePop = null; render(); return; }
             const t = e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
-            if (act === 'awaken') { if (S.awake!=='idle') return; S.awake='auth'; blip(540); render(); setTimeout(()=>{ S.awake='snapshot'; render(); }, 1500); }
-            else if (act === 'enter-continue') { markSession(); S.screen='os'; S.mode=HOME; blip(720); log('continued · local LLM deployment · fixture','accent'); render(); refreshSuggestions(); refreshHistory(); arrive(); }
-            else if (act === 'enter-fresh') { markSession(); S.screen='os'; S.mode=HOME; blip(720); render(); refreshSuggestions(); refreshHistory(); arrive(); }
-            else if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
+            if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
@@ -2042,6 +2044,7 @@
             else if (act === 'open-dialog') { openDialog(t.dataset.skill); }
             else if (act === 'open-webapp') { openWebApp(t.dataset.id); }
             else if (act === 'remove-webapp') { removeWebApp(t.dataset.id); }
+            else if (act === 'launcher-ask') { askFromLauncher(); }
             else if (act === 'launcher-clear') { const li = document.getElementById('launcher-input'); if (li) li.value = ''; filterLauncher(''); if (li) li.focus(); }
             else if (act === 'open-calendar') {
                 // Open the Calendar dialog in Focus — or focus it if already open.
@@ -2150,9 +2153,9 @@
         // server preference (see refreshPrefs), independent of the first intent.
         refreshPrefs();
 
-        setInterval(() => { S.clock = new Date(); if (S.screen==='os') { const c = root.querySelector('.os-clock__time'); if (c) c.textContent = fmtTime(S.clock); const dt = root.querySelector('.os-clock__date'); if (dt) dt.textContent = fmtDate(S.clock); } if (S.themeMode === 'auto') applyThemeMode(); }, 1000);
+        setInterval(() => { S.clock = new Date(); { const c = root.querySelector('.os-clock__time'); if (c) c.textContent = fmtTime(S.clock); const dt = root.querySelector('.os-clock__date'); if (dt) dt.textContent = fmtDate(S.clock); } if (S.themeMode === 'auto') applyThemeMode(); }, 1000);
 
-        // Restore the real State Snapshot (OS-owned session log) for the Awakening screen.
+        // The last session's log (OS-owned), for X-Ray and Chill's list.
         fetch('/os/snapshot', { headers: { 'Accept': 'application/json' } })
             .then(r => r.json()).then(s => {
                 S.snapshot = s;
@@ -2168,9 +2171,8 @@
         // of flashing as iframes first. In web mode probeBridge resolves at once.
         const bridgeProbed = probeBridge();
         bridgeProbed.then(() => {
-            // Resuming a session on reload: land in Ambient with the conversation,
-            // suggestions and any open dialogs restored.
-            if (S.screen === 'os') { refreshHistory(); refreshSuggestions(); arrive(); if (S.mode === 'focus') fetchWebApps().then(render); }
+            // Land on the desktop with the conversation, suggestions and open windows restored.
+            refreshHistory(); refreshSuggestions(); arrive(); if (S.mode === 'focus') fetchWebApps().then(render);
         });
         // Proactive-message poll — seed the cursor first (no toast for history),
         // then watch for the assistant speaking first (e.g. a task finished).
@@ -2190,5 +2192,5 @@
             if (document.readyState === 'complete') tell(); else window.addEventListener('load', tell);
         }
         // Keep the Chill processes panel live while it's open (task progress ticks).
-        setInterval(() => { if (S.screen === 'os' && S.mode === 'chill' && !procFeedLive) refreshProcesses().then(render); }, 3500);
+        setInterval(() => { if (S.mode === 'chill' && !procFeedLive) refreshProcesses().then(render); }, 3500);
     })();

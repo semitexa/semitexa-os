@@ -95,7 +95,7 @@ final class OsHomeAppTest extends TestCase
         self::assertLessThan(strpos($shell, 'const divert = S.dialogs.slice();'), strpos($shell, 'S.dialogsOpen = Math.max('), 'counted before the diversion empties it');
         self::assertStringContainsString("S.mode = 'focus'; fetchWebApps().then(render); }", $shell, 'Focus with its web apps');
         self::assertStringContainsString('await openDialog(home);', $shell);
-        self::assertSame(3, substr_count($shell, 'arrive(); '), 'a resumed session and both entry buttons arrive');
+        self::assertSame(1, substr_count($shell, 'arrive(); '), 'one way in');
         self::assertStringContainsString("if (arrived) return;", $shell, 'once per arrival');
 
         $handler = (string) file_get_contents(__DIR__ . '/../../../src/Application/Handler/PayloadHandler/OsShellHandler.php');

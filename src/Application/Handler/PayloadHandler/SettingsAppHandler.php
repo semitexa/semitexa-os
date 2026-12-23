@@ -15,6 +15,7 @@ use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Api\Domain\Model\OAuthGrant;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsConnectedApps;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
@@ -132,46 +133,35 @@ final class SettingsAppHandler implements TypedHandlerInterface
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+__APP_HEAD__
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);padding:26px 26px 22px;font-size:14px}
-  h2{margin:0 0 2px;font-size:16px;font-weight:600;color:var(--strong)}
-  .sub{color:var(--mute);font-size:12px;margin-bottom:22px}
+  body.os-app{max-width:720px;margin:0 auto}
+  html{background:var(--os-win-body)}
+  h3{padding-top:28px;border-top:1px solid var(--os-hairline)}
   .field{margin-bottom:18px}
-  label{display:block;font-size:12px;color:var(--text3);margin-bottom:7px}
-  input,select{width:100%;background:var(--well);border:1px solid rgba(var(--line-rgb),.22);border-radius:9px;padding:11px 13px;color:var(--strong);font:inherit;outline:none}
-  input:focus,select:focus{border-color:var(--accent)}
-  .actions{display:flex;align-items:center;gap:12px;margin-top:4px}
-  button{background:var(--accent);border:none;border-radius:9px;padding:11px 20px;color:var(--btn-text);font:inherit;font-weight:600;cursor:pointer}
-  button:disabled{opacity:.5;cursor:default}
-  .hint{font-size:12px;min-height:16px}
-  .ok{color:var(--ok)} .err{color:var(--err)}
-  .note{margin-top:20px;font-size:11px;color:var(--faint);line-height:1.5}
-  .notice{margin-bottom:20px;padding:11px 13px;border-radius:9px;border:1px solid var(--accent);color:var(--strong);font-size:13px}
-  .check{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text);margin-bottom:8px}
-  .check input{width:auto;margin:0}
-  h3{margin:28px 0 14px;font-size:14px;font-weight:600;color:var(--strong)}
-  .rows{list-style:none;margin:0 0 12px;padding:0}
-  .rows li{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid rgba(var(--line-rgb),.14);font-size:13px}
-  .rows .what{flex:1;min-width:0;color:var(--strong)}
-  .rows .when{display:block;color:var(--mute);font-size:12px;margin-top:2px}
-  .rows .tag{font-size:11px;color:var(--accent)}
-  .note.tight{margin:0 0 12px}
-  .tag.off{color:var(--mute)}
-  code{font-family:ui-monospace,monospace;font-size:12px;color:var(--strong)}
-  #token-once{margin-top:14px}
+  .field label{display:block;margin-bottom:8px}
+  .field input,.field select{width:100%}
+  .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:4px}
+  .hint{font-size:14px;min-height:21px;color:var(--os-text-mute)}
+  .ok{color:var(--os-ok)} .err{color:var(--os-danger)}
+  .note{margin-top:18px;font-size:14px;color:var(--os-text-mute)}
+  .note.tight{margin:0 0 14px}
+  .notice{margin-bottom:24px;padding:14px 16px;border-radius:12px;border:1px solid var(--accent);background:rgba(var(--accent-rgb),.08);color:var(--os-text)}
+  body.os-app .check{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--os-text-2);margin-bottom:8px}
+  .rows{list-style:none;margin:0 0 16px;padding:0 18px;background:var(--os-card);border:1px solid var(--os-hairline);border-radius:14px}
+  .rows li{display:flex;align-items:center;gap:14px;padding:14px 0}
+  .rows li+li{border-top:1px solid var(--os-hairline)}
+  .rows .what{flex:1;min-width:0;color:var(--os-text);overflow-wrap:anywhere}
+  .rows .when{display:block;color:var(--os-text-mute);font-size:13px;margin-top:2px}
+  .rows button{min-height:34px;padding:0 14px}
+  .tag{font-size:13px;color:var(--accent)} .tag.off{color:var(--os-text-mute)}
   .revoke-hint{display:block;margin-top:2px}
-  #token-once code{display:block;margin-top:2px;word-break:break-all;user-select:all}
-  #token-once .token-label{display:block;margin-top:10px;font-size:12px;color:var(--mute)}
-  button.quiet{background:transparent;border:1px solid rgba(var(--line-rgb),.3);color:var(--text);padding:6px 12px;font-weight:500}
-  :root{color-scheme:dark;--bg:#0c1020;--well:#0a0d18;--text:#cdd9ee;--strong:#eaf2ff;--mute:#6f7d99;--text3:#a8b4cc;--faint:#5b6782;
-    --accent:#37b7ff;--btn-text:#04121f;--line-rgb:148,163,184;--ok:#5eead4;--err:#ff9aab}
-  :root[data-mode=light]{color-scheme:light;--bg:#f4f7fb;--well:#ffffff;--text:#243447;--strong:#16222e;--mute:#5b6c82;--text3:#3b4c61;--faint:#8593a8;
-    --accent:#1e7fb8;--btn-text:#ffffff;--line-rgb:100,116,139;--ok:#0e8a72;--err:#b13a52}
-</style><script src="__THEME_SYNC_JS__"></script>
+  #token-once{margin-top:16px}
+  #token-once code{display:block;margin-top:4px;color:var(--os-text);word-break:break-all;user-select:all}
+  #token-once .token-label{display:block;margin-top:12px;font-size:13px;color:var(--os-text-mute)}
+</style>
 </head>
-<body>
+<body class="os-app">
   <h2>Settings</h2>
   <div class="sub">Personalise your OS.</div>
   %NOTICE%
@@ -208,7 +198,7 @@ HTML;
             '%PASSWORD_SECTION%' => $passwordSection,
             '%REGISTRATION_SECTION%' => $registrationSection,
             '%SECURITY_SECTION%' => $securitySection,
-            '__THEME_SYNC_JS__' => AssetManager::getUrl('js/app-theme-sync.js', 'os'),
+            '__APP_HEAD__' => OsAppHead::html(),
             '__SETTINGS_APP_JS__' => AssetManager::getUrl('js/settings-app.js', 'os'),
         ]);
 

@@ -91,7 +91,7 @@ final class OsThemeTest extends TestCase
         self::assertSame([':root', ':root[data-skin-mode="light"]'], $blocks[1]);
 
         $static = __DIR__ . '/../../../src/Application/Static/css/';
-        $read = file_get_contents($static . 'shell.css') . file_get_contents($static . 'login.css');
+        $read = file_get_contents($static . 'shell.css') . file_get_contents($static . 'login.css') . file_get_contents($static . 'app.css');
         foreach ($blocks[2] as $declarations) {
             self::assertGreaterThan(20, preg_match_all('/(--[a-z0-9-]+):[^;]+;/', $declarations, $names));
             self::assertSame($declarations, implode('', $names[0]), 'variables and nothing else');
