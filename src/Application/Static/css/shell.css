@@ -534,9 +534,9 @@ body {
 .os-win__ctl button:hover { filter: brightness(1.35); }
 .os-win__ctl button.close { background: #e0655f; color: #fff; }
 .os-win__ctl button svg { width: 12px; height: 12px; }
-/* A finger needs more than 18px: the same buttons, further apart, each taking the bar's whole
+/* Where a finger is the main pointer, 18px is too small: the same buttons, further apart, each taking the bar's whole
    height and half the gap on both sides. */
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   .os-win__ctl { gap: 18px; padding-right: 3px; }
   .os-win__ctl button { position: relative; }
   .os-win__ctl button::after { content: ''; position: absolute; inset: -5px -9px; }
