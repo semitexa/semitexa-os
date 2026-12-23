@@ -113,4 +113,14 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
             ->with('windowMode', $mode)
             ->with('bridgeUrl', $bridgeUrl);
     }
+
+    /**
+     * An application waiting for this person's word, or why one was refused.
+     *
+     * @param array<string, mixed>|null $asked
+     */
+    public function withAgentRequest(?array $asked): static
+    {
+        return $this->with('agentRequest', $asked);
+    }
 }

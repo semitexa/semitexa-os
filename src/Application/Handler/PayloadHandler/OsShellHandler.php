@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Service\OsAgentConnection;
+use Semitexa\Core\Request;
+use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\Config;
@@ -63,6 +66,13 @@ final class OsShellHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected OsAdminSession $admins;
 
+    /** Unset, like the request, where the handler is built by hand: no application asks then. */
+    #[InjectAsReadonly]
+    protected OsAgentConnection $agents;
+
+    #[InjectAsMutable]
+    protected Request $request;
+
     /** Unset where the handler is built by hand (tests): nobody acts then. */
     #[InjectAsReadonly]
     protected OsActReturn $return;
@@ -116,13 +126,25 @@ final class OsShellHandler implements TypedHandlerInterface
         // Resolved once and reused below: every resolution is a sign-in registry query, and a
         // second one answering null (a blip, or the row ended meanwhile) read as "staff" further
         // down, showing a member the assistant's set-up (Fable review, account-security).
-        $here = $this->admins->currentHere($session);
+        $principal = $this->admins->principalHere($session);
+        $here = $principal?->user;
         if ($this->authPolicy->isRequired() && $here === null) {
             if ($session !== null) {
                 $this->admins->rememberIntendedPath($session, $this->authPolicy->shellPath());
             }
 
             return $resource->setRedirect($this->authPolicy->loginPath());
+        }
+
+        // An application waiting for this person's word (OsAgentConnection): asked in a dialog.
+        $asked = $session !== null && isset($this->agents)
+            ? $this->agents->dialog($session, isset($this->request) ? OAuthIssuer::for($this->request) : null, $principal, new \DateTimeImmutable())
+            : null;
+        if ($asked !== null) {
+            // Nobody else's page may frame the button that says yes.
+            $resource->setHeader('X-Frame-Options', 'DENY');
+            $resource->setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+            $resource->setHeader('Cache-Control', 'no-store');
         }
 
         // What the shell lists is what this admin may run: the manifest is
@@ -169,6 +191,7 @@ final class OsShellHandler implements TypedHandlerInterface
 
         return $resource
             ->withSkills($skills)
+            ->withAgentRequest($asked)
             ->withFeatures($this->features($here))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())

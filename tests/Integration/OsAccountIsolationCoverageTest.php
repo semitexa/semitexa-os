@@ -58,6 +58,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Os\\Application\\Payload\\Request\\TokenRevokePayload' => [self::OWN, self::TOKENS],
         // Starts an owner's act and answers its one-time link; who may is OsActingTest's.
         'Semitexa\\Os\\Application\\Payload\\Request\\ActStartPayload' => [self::STATELESS, 'Shows nothing kept: it starts an act and answers the link to it.'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\AgentAnswerPayload' => [self::OWN, 'Semitexa\\Os\\Tests\\Unit\\Auth\\OsAgentConnectionTest::the_code_is_for_the_person_who_said_yes'],
         'Semitexa\\Os\\Application\\Payload\\Request\\ConversationClearPayload' => [self::OWN, self::CONVERSATION],
         'Semitexa\\Os\\Application\\Payload\\Request\\ProactivePayload' => [self::OWN, self::CONVERSATION],
         'Semitexa\\Os\\Application\\Payload\\Request\\IntentPayload' => [self::OWN, self::CONVERSATION],

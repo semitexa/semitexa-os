@@ -32,6 +32,8 @@ final class OsGuardedSurfaceTest extends TestCase
      * console is gated.
      */
     private const PUBLIC_BY_DESIGN = [
+        // An application's request arrives before the person has signed in; it only waits for them.
+        'AgentAskPayload.php',
         // An owner's one-time link to a user's site, where they are nobody yet, and the way back.
         'ActEnterPayload.php',
         'ActLeavePayload.php',

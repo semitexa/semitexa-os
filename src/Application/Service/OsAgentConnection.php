@@ -1,0 +1,220 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Application\Service;
+
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeError;
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequest;
+use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
+use Semitexa\Core\Attribute\AsService;
+use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Core\Tenant\TenantContextAccess;
+use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Os\Application\Payload\Request\AgentAnswerPayload;
+use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
+use Semitexa\Platform\User\Auth\UserPrincipal;
+
+/**
+ * An application asks to work as the person at this desktop, and they answer in a dialog
+ * (OAuth 2.1 authorization, consent included). The request is checked when it comes and again
+ * when it is answered, and waits in the session in between. It is always asked: an answer given
+ * before is no answer to this request.
+ */
+#[AsService]
+final class OsAgentConnection
+{
+    /** How long a request waits: time enough to sign in. */
+    public const int WAITS_SECONDS = 600;
+
+    /** What a connected application may reach: the MCP endpoint, nothing else. */
+    private const string RESOURCE_PATH = '/mcp';
+
+    /** All an authorization request consists of; anything else sent is not kept. */
+    private const array PARAMETERS = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
+
+    private const string GONE = 'This request is no longer open. Start the connection again in the application.';
+
+    #[InjectAsReadonly]
+    protected OAuthAuthorizeRequestValidator $validator;
+
+    #[InjectAsReadonly]
+    protected OAuthAuthorizationCodes $codes;
+
+    #[InjectAsReadonly]
+    protected OsPersonalTokens $tokens;
+
+    #[InjectAsReadonly]
+    protected OsConsoleAccess $access;
+
+    /** The site the request is for; absent without tenancy. */
+    #[InjectAsReadonly(optional: true)]
+    protected TenantContextStoreInterface $tenants;
+
+    /**
+     * Takes the request in: the client's address to go to when it is refused there, null when the
+     * desktop has something to ask or to say.
+     *
+     * @param array<array-key, mixed> $query
+     */
+    public function ask(SessionInterface $session, string $issuer, array $query, \DateTimeImmutable $now): ?string
+    {
+        $query = array_intersect_key($query, array_flip(self::PARAMETERS));
+        try {
+            $this->validator->validate($query, $this->site(), $issuer . self::RESOURCE_PATH);
+        } catch (OAuthAuthorizeError $e) {
+            // Anyone may register an application here, so sending a browser on to one nobody has
+            // agreed to would make this site a redirector for whoever writes the link (RFC 9700
+            // §4.11.2). Only the connectors whose addresses are known are told directly.
+            if ($e->redirectTo?->client->isVerified() === true) {
+                return $e->redirectUrl($issuer);
+            }
+            $this->refuse($session, $e->getMessage());
+
+            return null;
+        }
+        $segment = $session->getPayload(OsAgentRequestSegment::class);
+        $segment->setId(bin2hex(random_bytes(16)));
+        $segment->setQuery(json_encode($query, JSON_THROW_ON_ERROR));
+        $segment->setAskedAt($now->getTimestamp());
+        $segment->setRefusal('');
+        $session->setPayload($segment);
+
+        return null;
+    }
+
+    /**
+     * What the desktop shows in its dialog; null when nothing waits. A refusal is said once, and so
+     * is why this person cannot say yes: the request is over then, and they are free to go and
+     * change what stands in the way.
+     *
+     * @return array{refusal: string}|array{refusal: '', id: string, client: string, verified: bool, goesTo: string, account: string, whyNot: ?string, back: ?string}|null
+     */
+    public function dialog(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, \DateTimeImmutable $now): ?array
+    {
+        $segment = $session->getPayload(OsAgentRequestSegment::class);
+        if ($segment->getRefusal() !== '') {
+            $refusal = $segment->getRefusal();
+            $this->forget($session);
+
+            return ['refusal' => $refusal];
+        }
+        if ($segment->getQuery() === '') {
+            return null;
+        }
+        try {
+            $request = $issuer === null ? null : $this->waiting($segment, $issuer, $now);
+        } catch (OAuthAuthorizeError $e) {
+            $this->forget($session);
+
+            return ['refusal' => $e->getMessage()];
+        }
+        if ($request === null) {
+            // Too late to ask, and nobody is waiting for a word about it.
+            $this->forget($session);
+
+            return null;
+        }
+
+        $id = $segment->getId();
+        $whyNot = $this->whyNot($principal, $request);
+        if ($whyNot !== null) {
+            $this->forget($session);
+        }
+
+        return [
+            'refusal' => '',
+            'id' => $id,
+            'client' => $request->client->getClientName() ?? '',
+            'verified' => $request->client->isVerified(),
+            'goesTo' => $request->redirectHost(),
+            'account' => $principal?->user->getEmail() ?? '',
+            'whyNot' => $whyNot,
+            'back' => $whyNot === null ? null : OAuthAuthorizeError::toClient('access_denied', $whyNot, $request)->redirectUrl($issuer),
+        ];
+    }
+
+    /**
+     * Carries the answer out: the client's address to go to, with the code or the refusal; null
+     * when there is nothing to answer any more, which the desktop then says.
+     */
+    public function answer(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, string $id, bool $allowed, \DateTimeImmutable $now): ?string
+    {
+        $segment = $session->getPayload(OsAgentRequestSegment::class);
+        if ($issuer === null || $id === '' || !hash_equals($segment->getId(), $id)) {
+            // A request that came since stays, to be asked about; this one is not it.
+            if ($segment->getQuery() === '') {
+                $this->refuse($session, self::GONE);
+            }
+
+            return null;
+        }
+        try {
+            $request = $this->waiting($segment, $issuer, $now);
+            // Before the code is made: a second press of the button finds nothing to answer.
+            $this->forget($session);
+            if ($request === null) {
+                $this->refuse($session, self::GONE);
+
+                return null;
+            }
+            $whyNot = $this->whyNot($principal, $request);
+            if (!$allowed || $whyNot !== null || $principal === null) {
+                return OAuthAuthorizeError::toClient('access_denied', $allowed && $whyNot !== null ? $whyNot : 'The person did not allow the connection.', $request)->redirectUrl($issuer);
+            }
+            $code = $this->codes->issue($request, $principal->user->getId(), $now);
+        } catch (OAuthAuthorizeError $e) {
+            $this->refuse($session, $e->getMessage());
+
+            return null;
+        }
+        $answer = ['code' => $code] + ($request->state === null ? [] : ['state' => $request->state]) + ['iss' => $issuer];
+
+        return $request->redirectUri . (str_contains($request->redirectUri, '?') ? '&' : '?') . http_build_query($answer, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** Why this person cannot let an application work as them; null when they can. */
+    private function whyNot(?UserPrincipal $principal, OAuthAuthorizeRequest $request): ?string
+    {
+        return match (true) {
+            $principal === null => 'This desktop has no account an application could work as.',
+            // It would go on in the user's name after the owner has left.
+            $principal->act !== null => 'You are signed in as this user, and only they can connect an application to their account. For an agent of your own, create an access token in Settings.',
+            $principal->user->isPasswordIssuedByOperator() => 'Choose your own password in Settings first, then start the connection again.',
+            !$this->tokens->offered($principal->user) || $principal->user->getTenantId() !== $request->tenantId => 'An application can be connected only to an account that belongs to this site.',
+            isset($this->access) && !$this->access->opens(AgentAnswerPayload::class) => 'Your account cannot connect applications on this site.',
+            default => null,
+        };
+    }
+
+    /** @throws OAuthAuthorizeError it no longer holds: its client is gone, or the site's address changed */
+    private function waiting(OsAgentRequestSegment $segment, string $issuer, \DateTimeImmutable $now): ?OAuthAuthorizeRequest
+    {
+        $query = json_decode($segment->getQuery(), true);
+        $age = $now->getTimestamp() - $segment->getAskedAt();
+        if (!is_array($query) || $age < 0 || $age > self::WAITS_SECONDS) {
+            return null;
+        }
+
+        return $this->validator->validate($query, $this->site(), $issuer . self::RESOURCE_PATH);
+    }
+
+    private function refuse(SessionInterface $session, string $why): void
+    {
+        $segment = new OsAgentRequestSegment();
+        $segment->setRefusal($why);
+        $session->setPayload($segment);
+    }
+
+    private function forget(SessionInterface $session): void
+    {
+        $session->setPayload(new OsAgentRequestSegment());
+    }
+
+    private function site(): string
+    {
+        return TenantContextAccess::tenantIdOrDefault(isset($this->tenants) ? $this->tenants->tryGet() : null);
+    }
+}

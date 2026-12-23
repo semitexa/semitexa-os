@@ -13,6 +13,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Session\OsActingSegment;
+use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -382,6 +383,8 @@ final class OsAdminSession
         }
         $segment->signOut();
         $session->setPayload($segment);
+        // An application asked this person, not whoever signs in here next.
+        $session->setPayload(new OsAgentRequestSegment());
         $session->regenerate();
     }
 
