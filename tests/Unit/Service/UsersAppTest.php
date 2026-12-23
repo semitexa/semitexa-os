@@ -22,7 +22,17 @@ use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
 use Semitexa\Os\Application\Ui\Form\UserSaveAction;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Orm\Domain\Model\ConnectionConfig;
+use Semitexa\Orm\Application\Service\Uuid7;
+use Semitexa\Orm\Exception\StaleAggregateException;
+use Semitexa\Orm\OrmManager;
+use Semitexa\Platform\User\Application\Service\AccountEmail;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\PasswordResetTokenStore;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Enum\SignInState;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
@@ -46,8 +56,17 @@ final class UsersAppTest extends TestCase
     /** @var list<PlatformUser> */
     private array $updated = [];
 
+    private OrmManager $orm;
+
+    /** A write of this status finds the row changed. */
+    private ?UserStatus $stale = null;
+
     protected function setUp(): void
     {
+        $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL,
+            started_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, actor_id VARCHAR(36) NOT NULL DEFAULT "", target_id VARCHAR(36) NOT NULL, ends_at DATETIME NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
         UsersExtensions::reset();
@@ -63,6 +82,7 @@ final class UsersAppTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->orm->shutdown();
         (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
@@ -209,6 +229,96 @@ final class UsersAppTest extends TestCase
         self::assertSame(UserStatus::Active, $this->users['m']->getStatus());
     }
 
+    /** tk-users-app-disable-ends-sessions: a session unused while the account was off was live again after it was let back in. */
+    #[Test]
+    public function changing_the_status_ends_every_session_and_every_owner_acting_as_the_user(): void
+    {
+        $registry = new SignInRegistry();
+        (new \ReflectionProperty($registry, 'orm'))->setValue($registry, $this->orm);
+        $now = new \DateTimeImmutable();
+        $open = function (string $act) use ($registry, $now): string {
+            $this->orm->getAdapter()->execute('INSERT INTO platform_user_act (id, target_id, ends_at) VALUES (:id, :user, :ends)', ['id' => $act, 'user' => 'm', 'ends' => '2999-01-01 00:00:00']);
+
+            return $registry->open($this->users['m'], 'Firefox on Linux', 3600, $now);
+        };
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'M', 'role' => 'member', 'status' => 'disabled'];
+
+        $before = $open('act1');
+        self::assertTrue($save->handle(self::context(['displayName' => 'Mo', 'status' => 'active'] + $values, 'm'))->accepted);
+        self::assertSame(SignInState::Live, $registry->check($before, $this->users['m'], 3600, $now), 'a new name ends nothing');
+
+        self::assertTrue($save->handle(self::context($values, 'm'))->accepted);
+        self::assertSame(SignInState::None, $registry->check($before, $this->users['m'], 3600, $now));
+
+        // Disabled some other way, which ended nothing: letting the account in again does.
+        $between = $open('act2');
+        self::assertTrue($save->handle(self::context(['status' => 'active'] + $values, 'm', ['shownStatus' => 'disabled']))->accepted);
+        self::assertSame(SignInState::None, $registry->check($between, $this->users['m'], 3600, $now));
+        self::assertSame(
+            [['act1', 'disabled'], ['act2', 'disabled']],
+            array_map(static fn (array $r): array => [$r['id'], $r['ended_reason']], $this->orm->getAdapter()->execute('SELECT id, ended_reason FROM platform_user_act ORDER BY id')->fetchAll()),
+        );
+    }
+
+    /** tk-user-email-change: an account made with a stand-in address gets the person's own. */
+    #[Test]
+    public function an_email_is_changed_for_someone_else_and_told_in_their_journal(): void
+    {
+        foreach ([
+            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
+            'CREATE TABLE platform_user_password_reset (token_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, used_at DATETIME NULL)',
+            'CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+                kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)',
+        ] as $sql) {
+            $this->orm->getAdapter()->execute($sql);
+        }
+        $id = '01900000-0000-7000-8000-00000000000a';
+        $this->orm->getAdapter()->execute("INSERT INTO platform_user (id, tenant_id) VALUES (:id, 'museum')", ['id' => Uuid7::toBytes($id)]);
+        $this->users[$id] = new PlatformUser(id: $id, email: 'anna@clients.invalid', passwordHash: 'x', displayName: 'Anna', tenantId: 'museum', role: UserRole::Member);
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'Anna K.', 'email' => ' Anna@Museum.test', 'role' => 'member', 'status' => 'active'];
+        $shown = ['shownEmail' => 'anna@clients.invalid'];
+
+        self::assertFalse($save->handle(self::context($values, $id))->accepted, 'a card that showed another email');
+        $wrong = $save->handle(self::context(['email' => 'nobody'] + $values, $id, $shown));
+        self::assertSame(['email' => 'This is not an email address.'], $wrong->fieldErrors);
+        self::assertSame([], $this->updated);
+
+        $saved = $save->handle(self::context($values, $id, $shown));
+        self::assertSame([true, '/os/app/users?ref=' . $id], [$saved->accepted, $saved->redirectTo]);
+        self::assertCount(1, $this->updated, 'the name and the email in one write');
+        self::assertSame(['Anna K.', 'anna@museum.test'], [$this->users[$id]->getDisplayName(), $this->users[$id]->getEmail()]);
+        $told = $this->orm->getAdapter()->execute('SELECT kind, detail FROM platform_user_security_event')->fetchAll();
+        self::assertSame([['kind' => 'email_changed', 'detail' => '{"from":"anna@clients.invalid","to":"anna@museum.test","by":"a"}']], $told);
+
+        // A status is a write of its own after the email (AccountEmail stores none), and one refused email leaves it unsaved.
+        $off = ['email' => 'anna@second.test', 'status' => 'disabled'] + $values;
+        $card = ['shownEmail' => 'anna@museum.test', 'shownStatus' => 'active'];
+        self::assertFalse($save->handle(self::context(['email' => 'nobody'] + $off, $id, $card))->accepted);
+        self::assertSame(UserStatus::Active, $this->users[$id]->getStatus());
+        self::assertTrue($save->handle(self::context($off, $id, $card))->accepted);
+        self::assertSame(['anna@second.test', UserStatus::Disabled], [$this->users[$id]->getEmail(), $this->users[$id]->getStatus()]);
+        self::assertCount(3, $this->updated);
+
+        // Someone writes the row between the two: the email goes back with the status.
+        $this->stale = UserStatus::Active;
+        $late = $save->handle(self::context(['email' => 'anna@third.test'] + $values, $id, ['shownEmail' => 'anna@second.test', 'shownStatus' => 'disabled']));
+        $this->stale = null;
+        self::assertStringStartsWith('Someone changed this user meanwhile', $late->message);
+        $emails = $this->orm->getAdapter()->execute("SELECT detail FROM platform_user_security_event WHERE kind = 'email_changed' ORDER BY at, id")->fetchAll();
+        self::assertCount(2, $emails, 'the two that were saved');
+        self::assertSame([], array_filter($emails, static fn (array $e): bool => str_contains(json_encode($e, JSON_THROW_ON_ERROR), 'third')));
+        $this->users[$id] = $this->users[$id]->withEmail('anna@second.test');
+        $this->updated = array_slice($this->updated, 0, 3);
+
+        $own = $save->handle(self::context(['displayName' => 'A', 'email' => 'me@elsewhere.test', 'role' => 'admin', 'status' => 'active'], 'a', ['shownEmail' => $this->users['a']->getEmail()]));
+        self::assertStringStartsWith('Your own email is changed by another administrator', $own->fieldErrors['email'] ?? '');
+        self::assertCount(3, $this->updated);
+    }
+
     /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
     #[Test]
     public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
@@ -221,7 +331,7 @@ final class UsersAppTest extends TestCase
         foreach ($save->fields() as $field) {
             $required[$field->name] = $field->required;
         }
-        self::assertSame(['displayName' => false, 'role' => true, 'status' => false], $required);
+        self::assertSame(['displayName' => false, 'email' => false, 'role' => true, 'status' => false], $required);
 
         self::assertTrue($save->handle(self::context(['displayName' => 'Pia', 'role' => 'member'], 'p'))->accepted);
         self::assertSame(['Pia', UserStatus::Pending], [$this->users['p']->getDisplayName(), $this->users['p']->getStatus()]);
@@ -257,6 +367,21 @@ final class UsersAppTest extends TestCase
     {
         (new \ReflectionProperty($action, 'users'))->setValue($action, $this->repository());
         (new \ReflectionProperty($action, 'access'))->setValue($action, new OsConsoleAccess());
+        if ($action instanceof UserSaveAction) {
+            foreach (['signIns' => new SignInRegistry(), 'acts' => new ActingAsUser()] as $property => $service) {
+                (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
+                (new \ReflectionProperty($action, $property))->setValue($action, $service);
+            }
+            $emails = new AccountEmail();
+            foreach (['resets' => new PasswordResetTokenStore(), 'journal' => new SecurityJournal()] as $property => $service) {
+                (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
+                (new \ReflectionProperty($emails, $property))->setValue($emails, $service);
+            }
+            (new \ReflectionProperty($emails, 'orm'))->setValue($emails, $this->orm);
+            (new \ReflectionProperty($emails, 'users'))->setValue($emails, $this->repository());
+            (new \ReflectionProperty($action, 'emails'))->setValue($action, $emails);
+            (new \ReflectionProperty($action, 'orm'))->setValue($action, $this->orm);
+        }
 
         return $action;
     }
@@ -307,6 +432,9 @@ final class UsersAppTest extends TestCase
     /** @internal for the repository double */
     public function record(PlatformUser $user): void
     {
+        if ($this->stale !== null && $user->getStatus() === $this->stale) {
+            throw new StaleAggregateException('changed meanwhile');
+        }
         $this->updated[] = $user;
         $this->users[$user->getId()] = $user;
     }

@@ -179,6 +179,47 @@ final class SettingsTokensTest extends TestCase
         self::assertTrue($this->store->findOwnedBy('alice')[0]->isRevoked());
     }
 
+    /** Cloud, 23.12: its cabinet gives tokens out in an app of its own (Connector). */
+    #[Test]
+    public function a_site_can_take_access_tokens_out_of_settings(): void
+    {
+        $alice = $this->signIn('alice');
+        $bob = $this->signIn('bob');
+        $this->issue($alice, 'still works');
+        $this->issue($alice, 'revoked before');
+        foreach ($this->store->findOwnedBy('alice') as $token) {
+            if ($token->getClientName() === 'revoked before') {
+                $this->revoke($alice, $token->getId());
+            }
+        }
+        $before = getenv(OsPersonalTokens::IN_SETTINGS);
+        putenv(OsPersonalTokens::IN_SETTINGS . '=off');
+        try {
+            $html = $this->settings($bob);
+            self::assertStringContainsString('id="password-form"', $html, 'the page itself rendered');
+            self::assertStringNotContainsString('Access tokens', $html);
+            self::assertStringNotContainsString('/mcp', $html);
+            self::assertStringNotContainsString('id="token-form"', $html);
+            self::assertSame(403, $this->issue($bob, 'cli')->getStatusCode());
+            self::assertSame([], $this->store->findOwnedBy('bob'));
+
+            $held = $this->settings($alice);
+            self::assertStringContainsString('still works', $held);
+            self::assertStringNotContainsString('revoked before', $held);
+            self::assertStringNotContainsString('/mcp', $held);
+
+            // The site's own code goes on.
+            $user = self::account('bob');
+            self::assertTrue($this->tokens->offered($user));
+            $id = $this->tokens->issue($user, 'Connector', days: 7)->credential->getId();
+            self::assertCount(1, $this->tokens->of($user));
+            self::assertSame(200, $this->revoke($bob, $id)->getStatusCode());
+        } finally {
+            putenv($before === false ? OsPersonalTokens::IN_SETTINGS : OsPersonalTokens::IN_SETTINGS . '=' . $before);
+        }
+        self::assertStringContainsString('id="token-form"', $this->settings($bob), 'on by default');
+    }
+
     #[Test]
     public function an_owner_of_no_one_site_is_offered_no_token(): void
     {

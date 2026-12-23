@@ -8,9 +8,13 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Core\Exception\ServiceUnavailableException;
 use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Os\Application\Payload\Session\OsActingSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\SignInState;
@@ -49,10 +53,122 @@ final class OsAdminSession
     #[InjectAsReadonly]
     protected SignInRegistry $signIns;
 
-    /** The signed-in admin, or null when nobody is. */
+    /** Owners acting as users. Unset where the service is built by hand (tests): nobody acts then. */
+    #[InjectAsReadonly]
+    protected ActingAsUser $acts;
+
+    /** The signed-in admin, or the user an owner is acting as here; null when nobody is. */
     public function current(?SessionInterface $session): ?PlatformUser
     {
-        if ($session === null || !isset($this->users)) {
+        return $this->currentPrincipal($session)?->user;
+    }
+
+    /** {@see current()} with the act, when an owner is acting as the user. */
+    public function currentPrincipal(?SessionInterface $session): ?UserPrincipal
+    {
+        if ($session === null) {
+            return null;
+        }
+        $handle = $this->actHandle($session);
+        if ($handle !== null) {
+            $check = $this->acts->check($handle, new \DateTimeImmutable());
+            if ($check->act === null || $check->target === null) {
+                // Over, or not to be read now. Nobody's, and so is every next one: an open desktop
+                // goes on asking as the user, and none of that may turn into the owner whose own
+                // session may lie beneath. A page the person opens lets go of it: forgetOverAct().
+                return null;
+            }
+            // On another site of a shared cookie the owner is still themselves.
+            if (SiteAccess::allows($check->target, $this->site())) {
+                return new UserPrincipal($check->target, $check->act);
+            }
+        }
+        $user = $this->own($session);
+
+        return $user === null ? null : new UserPrincipal($user);
+    }
+
+    /** From here on this session acts as the user of $handle (ActingAsUser::accept()), over an act it had; $from is the site to go back to. */
+    public function actUnder(SessionInterface $session, #[\SensitiveParameter] string $handle, string $from = ''): void
+    {
+        $this->endAct($session);
+        $session->regenerate();
+        self::keepAct($session, $handle);
+        $segment = $session->getPayload(OsActingSegment::class);
+        $segment->setFrom($from);
+        $session->setPayload($segment);
+    }
+
+    /** The site whose console the owner came from to act here. */
+    public function cameFrom(SessionInterface $session): string
+    {
+        return $session->getPayload(OsActingSegment::class)->getFrom();
+    }
+
+    /**
+     * Ends the act under way here, if any, and says whether there was one; the session's own sign-in is as it was.
+     *
+     * @throws ServiceUnavailableException the act cannot be read now: it is kept, to be ended a moment later
+     */
+    public function stopActing(SessionInterface $session): bool
+    {
+        $acted = $this->endAct($session);
+        if ($acted) {
+            $session->regenerate();
+        }
+
+        return $acted;
+    }
+
+    /** Whether this session held an act that is over; it no longer does. For a page a person opens ({@see OsActReturn}). */
+    public function forgetOverAct(SessionInterface $session): bool
+    {
+        $handle = $this->actHandle($session);
+        if ($handle === null || $this->acts->check($handle, new \DateTimeImmutable())->state !== SignInState::None) {
+            return false;
+        }
+        self::keepAct($session, null);
+        $session->regenerate();
+
+        return true;
+    }
+
+    private function endAct(SessionInterface $session): bool
+    {
+        $handle = $this->actHandle($session);
+        if ($handle === null) {
+            return false;
+        }
+        $now = new \DateTimeImmutable();
+        $check = $this->acts->check($handle, $now);
+        if ($check->state === SignInState::Unavailable) {
+            // Not known to be over: without its handle nobody could end it any more.
+            throw new ServiceUnavailableException();
+        }
+        if ($check->act !== null) {
+            $this->acts->end($check->act->id, ActingAsUser::ENDED_BY_ACTOR, $now);
+        }
+        self::keepAct($session, null);
+
+        return true;
+    }
+
+    private function actHandle(SessionInterface $session): ?string
+    {
+        return isset($this->acts) ? $session->getPayload(OsActingSegment::class)->getHandle() : null;
+    }
+
+    private static function keepAct(SessionInterface $session, #[\SensitiveParameter] ?string $handle): void
+    {
+        $segment = $session->getPayload(OsActingSegment::class);
+        $segment->setHandle($handle);
+        $session->setPayload($segment);
+    }
+
+    /** Who signed in to this session themselves. */
+    private function own(SessionInterface $session): ?PlatformUser
+    {
+        if (!isset($this->users)) {
             return null;
         }
 
@@ -80,7 +196,7 @@ final class OsAdminSession
     }
 
     /**
-     * The handle this session's row is found by, or null (signed out, or no registry). The
+     * The handle this session's own row is found by, or null (signed out, or no registry). The
      * password change hands it to SignInRegistry::keepOnly().
      */
     public function signInHandle(?SessionInterface $session): ?string
@@ -135,16 +251,20 @@ final class OsAdminSession
      */
     public function currentHere(?SessionInterface $session): ?PlatformUser
     {
-        $user = $this->current($session);
-
-        return $user !== null && SiteAccess::allows($user, isset($this->tenants) ? $this->tenants->tryGet() : null) ? $user : null;
+        return $this->principalHere($session)?->user;
     }
 
-    public function currentPrincipal(?SessionInterface $session): ?UserPrincipal
+    /** {@see currentHere()} with the act, when an owner is acting as the user. */
+    public function principalHere(?SessionInterface $session): ?UserPrincipal
     {
-        $user = $this->current($session);
+        $principal = $this->currentPrincipal($session);
 
-        return $user === null ? null : new UserPrincipal($user);
+        return $principal !== null && SiteAccess::allows($principal->user, $this->site()) ? $principal : null;
+    }
+
+    private function site(): ?TenantContextInterface
+    {
+        return isset($this->tenants) ? $this->tenants->tryGet() : null;
     }
 
     public function isSignedIn(?SessionInterface $session): bool
@@ -166,6 +286,8 @@ final class OsAdminSession
      */
     public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null): void
     {
+        // Whoever signs in here is themselves: an act under way in this session is over.
+        $this->endAct($session);
         $handle = $keepHandle;
         if ($handle === null && isset($this->signIns)) {
             $handle = $this->signIns->open($user, $client, self::lifetimeSeconds(), new \DateTimeImmutable());
@@ -226,8 +348,14 @@ final class OsAdminSession
         }
     }
 
+    /** Signing out while acting as a user ends the act, and only that. */
     public function signOut(SessionInterface $session): void
     {
+        if ($this->actHandle($session) !== null) {
+            $this->stopActing($session);
+
+            return;
+        }
         $segment = $session->getPayload(OsAdminSessionSegment::class);
         $handle = $segment->getSignInHandle();
         if ($handle !== null && isset($this->signIns)) {

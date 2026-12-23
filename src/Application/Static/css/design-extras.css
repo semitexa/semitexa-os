@@ -4,10 +4,9 @@
    verbatim from the Claude Design system (source of truth):
    type families, the type scale, tracking/leading. Colour, radius,
    shadow, motion all live in the skin tokens.css (--ui-*).
-   Shared by both OS surfaces (site + shell).
+   Shared by both OS surfaces (site + shell). The font files are asked for
+   by os_theme_head(), unless an app's theme brings its own.
    ============================================================ */
-
-@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 
 :root {
     /* ---------- Type families ---------- */

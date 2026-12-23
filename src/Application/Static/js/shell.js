@@ -343,7 +343,7 @@
                 + '</button>'
                 + (modes.length ? '<div class="os-modeswitch">' + btns + '</div>' : '')
                 + '<div class="os-topbar__right">' + layoutSwitchHTML() + themeSwitchHTML()
-                + (IS_OPERATOR ? '<button class="os-xray-toggle' + (S.xray?' active':'') + '" data-act="xray">' + ico('scan-eye',16) + t('xray_label', ' X-Ray') + '</button>' : '')
+                + (IS_OPERATOR ? '<button class="os-xray-toggle' + (S.xray?' active':'') + '" data-act="xray" aria-pressed="' + (S.xray ? 'true' : 'false') + '" title="' + esc(t('xray_label', ' X-Ray').trim()) + '" aria-label="' + esc(t('xray_label', ' X-Ray').trim()) + '">' + ico('scan-eye',16) + '<span class="os-xray-toggle__label">' + esc(t('xray_label', ' X-Ray').trim()) + '</span></button>' : '')
                 + '</div></header>';
         }
 
@@ -441,12 +441,12 @@
             }
             // Two Ambient sub-views: 'chat' (Планування — the conversation) and
             // 'workspace' (the 3D Weave graph, rendered in the persistent
-            // #weave-layer behind — see syncWorkspace). The toggle sits under the
-            // content, above the intent bar (which stays live in both views).
+            // #weave-layer behind — see syncWorkspace). The toggle is the top row of
+            // the intent bar (which stays live in both views), so chips never lie under it.
             const stage = (S.ambientView === 'workspace')
                 ? '<div class="os-workspace-stage"></div>' + weaveHintHTML() + weaveCtrlsHTML()
                 : '<div class="os-scroll" id="os-scroll">' + inner + '</div>';
-            return stage + ambientViewToggleHTML() + intentbarHTML();
+            return stage + intentbarHTML();
         }
 
         // Планування (chat) ↔ Workspace (3D graph) switch under the chat.
@@ -583,7 +583,7 @@
             // still thinking; messages queue and each appears instantly.
             const placeholder = t('tell_prefix', 'Tell ') + boot.assistantName + t('what_you_want_ph', ' what you want…');
             const idle = !((S.history && S.history.length) || (S.queue && S.queue.length) || S.run);
-            return '<div class="os-intentbar">'
+            return '<div class="os-intentbar">' + ambientViewToggleHTML()
                 + (idle ? '<div class="os-suggest">' + sugg + '</div>' : '')
                 + (busy && S.busyHint ? '<div class="os-busyhint">' + ico('loader-circle', 13) + '<span>' + esc(S.busyHint) + '</span></div>' : '')
                 + '<div class="os-intentbar__field' + (busy ? ' is-busy' : '') + '"><span class="dot"></span>'
@@ -889,6 +889,15 @@
             if (!weaveGraph) return;
             weaveGraph.zoom(weaveGraph.zoom() * factor, 250);
         }
+        // The whole graph in view, but never closer than it opens: fitted to the
+        // screen, a graph of one node was a disc as tall as the window.
+        function weaveFit(ms, pad) {
+            const b = weaveGraph && weaveGraph.getGraphBbox();
+            if (!b) return;
+            const k = Math.min(4, (weaveGraph.width() - 2 * pad) / Math.max(1, b.x[1] - b.x[0]), (weaveGraph.height() - 2 * pad) / Math.max(1, b.y[1] - b.y[0]));
+            weaveGraph.centerAt((b.x[0] + b.x[1]) / 2, (b.y[0] + b.y[1]) / 2, ms);
+            weaveGraph.zoom(Math.max(0.01, k), ms);
+        }
         function initWeaveGraph() {
             if (weaveGraph || !window.ForceGraph) return;
             const accent = cssVar('--accent', '#37b7ff');
@@ -934,7 +943,7 @@
                         openNodePop(n, e);
                     }
                 })
-                .onEngineStop(function () { if (weaveGraph) weaveGraph.zoomToFit(400, 60); });
+                .onEngineStop(function () { weaveFit(400, 60); });
             // Spread the layout so it reads as a constellation, not a clump.
             try { weaveGraph.d3Force('charge').strength(-320); } catch (e) {}
             try { weaveGraph.d3Force('link').distance(95); } catch (e) {}
@@ -1631,6 +1640,7 @@
         async function applySkin() {
             try {
                 const r = await fetch('/os/skin', { headers: { 'Accept': 'application/json' } });
+                if (r.status === 401) { signInAgain(); return; }
                 const d = r.ok ? await r.json() : { css: '' };
                 let el = document.getElementById('os-skin');
                 const css = (d && d.css) || '';
@@ -2008,7 +2018,7 @@
             else if (act === 'weave-add-save') { weaveAddNode(); }
             else if (act === 'weave-zoom-in') { weaveZoom(0.75); }
             else if (act === 'weave-zoom-out') { weaveZoom(1.4); }
-            else if (act === 'weave-fit') { if (weaveGraph) weaveGraph.zoomToFit(500, 70); }
+            else if (act === 'weave-fit') { weaveFit(500, 70); }
             else if (act === 'pop-add-save') { popAdd(); }
             else if (act === 'pop-edit') { const n = S.nodePop && S.nodePop.node; S.nodePop = null; if (n) openNodeEditor(n); }
             else if (act === 'pop-remove') { popRemove(); }
@@ -2170,6 +2180,15 @@
         // skin generated by a chat intent takes effect within a few seconds.
         applySkin();
         setInterval(applySkin, 4000);
+        // Who this desktop acts as (OsActBanner). When another tab starts or leaves an act, this one
+        // still shows the person it was opened for while its requests are already the other's.
+        const actsAs = () => document.querySelector('[data-os-acting]')?.dataset.osActing || '';
+        if ('BroadcastChannel' in window) {
+            const tabs = new BroadcastChannel('semitexa-os-acting');
+            tabs.onmessage = (e) => { if (e.data !== actsAs()) signInAgain(); };
+            const tell = () => tabs.postMessage(actsAs());
+            if (document.readyState === 'complete') tell(); else window.addEventListener('load', tell);
+        }
         // Keep the Chill processes panel live while it's open (task progress ticks).
         setInterval(() => { if (S.screen === 'os' && S.mode === 'chill' && !procFeedLive) refreshProcesses().then(render); }, 3500);
     })();

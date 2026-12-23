@@ -32,6 +32,9 @@ final class OsGuardedSurfaceTest extends TestCase
      * console is gated.
      */
     private const PUBLIC_BY_DESIGN = [
+        // An owner's one-time link to a user's site, where they are nobody yet, and the way back.
+        'ActEnterPayload.php',
+        'ActLeavePayload.php',
         'OsLoginPayload.php',
         'OsLoginSubmitPayload.php',
         'OsLogoutPayload.php',

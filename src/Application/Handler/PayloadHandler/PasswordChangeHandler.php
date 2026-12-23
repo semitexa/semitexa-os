@@ -70,10 +70,14 @@ final class PasswordChangeHandler implements TypedHandlerInterface
 
     public function handle(PasswordChangePayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $user = $this->admins->current(isset($this->session) ? $this->session : null);
+        $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
+        $user = $principal?->user;
 
         if ($user === null) {
             return $this->json($resource, 401, ['error' => 'Sign in to the console first.']);
+        }
+        if ($principal->isActedAs()) {
+            return $this->json($resource, 403, ['error' => 'The password is the user\'s own: leave their account first.']);
         }
 
         if (!$user->verifyPassword($payload->getCurrentPassword())) {

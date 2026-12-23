@@ -101,11 +101,11 @@ final class ConversationSummaryStore
                 'INSERT INTO `os_conversation_owner_summary`'
                 . ' (`id`, `tenant_id`, `owner_id`, `summary_text`, `active_intent`, `covered_through_id`, `updated_at`)'
                 . ' VALUES (:id, :tenant_id, :owner_id, :summary_text, :active_intent, :covered_through_id, :updated_at)'
-                . ' ON DUPLICATE KEY UPDATE'
-                . ' `summary_text` = VALUES(`summary_text`),'
-                . ' `active_intent` = VALUES(`active_intent`),'
-                . ' `covered_through_id` = VALUES(`covered_through_id`),'
-                . ' `updated_at` = VALUES(`updated_at`)',
+                . ($this->orm()->getDriver() === 'mysql'
+                    ? ' ON DUPLICATE KEY UPDATE `summary_text` = VALUES(`summary_text`), `active_intent` = VALUES(`active_intent`),'
+                        . ' `covered_through_id` = VALUES(`covered_through_id`), `updated_at` = VALUES(`updated_at`)'
+                    : ' ON CONFLICT (`id`) DO UPDATE SET `summary_text` = excluded.`summary_text`, `active_intent` = excluded.`active_intent`,'
+                        . ' `covered_through_id` = excluded.`covered_through_id`, `updated_at` = excluded.`updated_at`'),
                 [
                     'id' => ConversationSummary::idFor($this->currentTenantId(), ConversationStore::currentOwner()),
                     'tenant_id' => $this->currentTenantId(),

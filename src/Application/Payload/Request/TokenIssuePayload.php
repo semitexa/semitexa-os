@@ -33,6 +33,9 @@ final class TokenIssuePayload implements ValidatablePayloadInterface, OsContentS
 
     private string $name = '';
 
+    /** How long it works; the service says which are allowed, and what none means. */
+    private ?int $days = null;
+
     /** @return array<string, list<string>> */
     public function validate(): array
     {
@@ -54,5 +57,15 @@ final class TokenIssuePayload implements ValidatablePayloadInterface, OsContentS
     public function setName(string $name): void
     {
         $this->name = trim($name);
+    }
+
+    public function getDays(): ?int
+    {
+        return $this->days;
+    }
+
+    public function setDays(?int $days): void
+    {
+        $this->days = $days;
     }
 }

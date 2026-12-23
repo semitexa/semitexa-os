@@ -20,7 +20,7 @@
     border-radius: 16px;
     border: 1px solid rgba(var(--os-line-rgb, 148, 163, 184), 0.18);
     background: rgba(var(--os-panel-rgb, 30, 41, 59), 0.55);
-    box-shadow: 0 24px 60px rgba(2, 8, 23, 0.45);
+    box-shadow: 0 24px 60px rgba(var(--os-shadow-rgb, 2, 8, 23), 0.45);
     box-sizing: border-box;
 }
 
@@ -96,7 +96,7 @@
     border: none;
     border-radius: 10px;
     background: var(--accent, #37b7ff);
-    color: #04121f;
+    color: var(--os-on-accent, #04121f);
     font-size: 14px;
     font-weight: 600;
     font-family: inherit;

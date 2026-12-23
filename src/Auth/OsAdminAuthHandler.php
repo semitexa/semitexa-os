@@ -10,7 +10,6 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Service\OsAdminSession;
-use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * Presents the signed-in OS admin to the auth pipeline.
@@ -50,8 +49,8 @@ final class OsAdminAuthHandler implements AuthHandlerInterface
         // A user of this site only: with a session cookie shared across sites
         // (one host, or a parent-domain cookie), site A's admin was presented
         // to site B's protected routes.
-        $user = $this->admins->currentHere($this->session);
+        $principal = $this->admins->principalHere($this->session);
 
-        return $user === null ? null : AuthResult::successAsUser(new UserPrincipal($user));
+        return $principal === null ? null : AuthResult::successAsUser($principal);
     }
 }

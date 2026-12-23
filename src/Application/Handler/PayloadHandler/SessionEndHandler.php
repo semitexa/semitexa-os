@@ -45,9 +45,13 @@ final class SessionEndHandler implements TypedHandlerInterface
     public function handle(SessionEndPayload $payload, ResourceResponse $resource): ResourceResponse
     {
         $session = isset($this->session) ? $this->session : null;
-        $user = $this->admins->current($session);
+        $principal = $this->admins->currentPrincipal($session);
+        $user = $principal?->user;
         if ($user === null) {
             return $this->json($resource, 401, ['error' => 'Sign in to the console first.']);
+        }
+        if ($principal->isActedAs()) {
+            return $this->json($resource, 403, ['error' => 'The sessions are the user\'s own: leave their account first.']);
         }
         // As Settings shows it: the password form only (review, os#60).
         if ($user->isPasswordIssuedByOperator()) {

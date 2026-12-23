@@ -11,7 +11,11 @@ use Semitexa\Api\Domain\Contract\MachineCredentialRepositoryInterface;
 use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Environment;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Domain\Exception\ActRefusedException;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
 
 /**
  * An account's personal access tokens, as its Settings shows and changes them
@@ -24,8 +28,14 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
 #[AsService]
 class OsPersonalTokens
 {
+    /** `off`: Settings makes no tokens here, for a site that gives them out some other way. */
+    public const string IN_SETTINGS = 'SEMITEXA_OS_ACCESS_TOKENS';
+
     /** Live tokens an account may hold at once. */
     public const int LIVE_MAX = 20;
+
+    /** The latest agents' acts read at once; an older live one is read by itself. */
+    private const int ACTS_READ = 100;
 
     private const string MCP_ENDPOINT = 'Semitexa\\Mcp\\Application\\Payload\\Request\\McpEndpointPayload';
 
@@ -40,8 +50,18 @@ class OsPersonalTokens
     #[InjectAsReadonly]
     protected MachineCredentialRepositoryInterface $store;
 
+    /** The acts an owner's agents have; absent where the service is built by hand. */
+    #[InjectAsReadonly]
+    protected ActingAsUser $acts;
+
     /** Set by a test: whether the MCP endpoint counts as installed. */
     protected ?bool $endpointInstalled = null;
+
+    /** Whether Settings makes tokens; the site's own code makes and revokes them here either way. */
+    public static function areMadeInSettings(): bool
+    {
+        return !in_array(strtolower(trim((string) Environment::getEnvValue(self::IN_SETTINGS, 'on'))), ['off', '0', 'false', 'no'], true);
+    }
 
     /**
      * Whether new tokens are offered: where MCP is installed, to an account of a site (an
@@ -55,29 +75,82 @@ class OsPersonalTokens
             && ($user === null || $user->getTenantId() !== '');
     }
 
-    /** @return list<MachineCredential> the account's tokens, newest first, revoked ones included */
-    public function of(PlatformUser $user): array
+    /**
+     * The account's own; an owner acting as the user sees and holds only those of their own agents.
+     *
+     * @return list<MachineCredential> newest first, revoked ones included
+     */
+    public function of(PlatformUser $user, ?UserAct $act = null): array
     {
-        return $this->store()?->findOwnedBy($user->getId()) ?? [];
+        if ($act === null) {
+            return array_values(array_filter($this->store()?->findOwnedBy($user->getId()) ?? [], static fn (MachineCredential $c): bool => $c->getActId() === null));
+        }
+
+        return array_column(array_filter($this->agents($user), static fn (array $a): bool => $a['act']->actorId === $act->actorId), 'token');
     }
 
     /**
+     * The agents owners let work as this user, the newest first, ended ones included.
+     *
+     * @return list<array{act: UserAct, token: MachineCredential}>
+     */
+    public function agents(PlatformUser $user): array
+    {
+        $tokens = array_filter($this->store()?->findOwnedBy($user->getId()) ?? [], static fn (MachineCredential $c): bool => $c->getActId() !== null);
+        if ($tokens === [] || !isset($this->acts)) {
+            return [];
+        }
+        $acts = array_column($this->acts->acts($user->getId(), self::ACTS_READ, forAgents: true), null, 'id');
+        $agents = [];
+        foreach ($tokens as $token) {
+            $id = (string) $token->getActId();
+            // One that still works is never left out, however many came after it: it has to be revocable.
+            $act = $acts[$id] ?? ($token->isActive() ? $this->acts->checkId($id, new \DateTimeImmutable())->act : null);
+            if ($act !== null) {
+                $agents[] = ['act' => $act, 'token' => $token];
+            }
+        }
+
+        return $agents;
+    }
+
+    /**
+     * @param int|null $days how long it works, one of ActingAsUser::AGENT_DAYS; null: the account's own has no end, an owner's agent the first of them
      * @throws \RuntimeException with the words the person reads, when it cannot be issued
      */
-    public function issue(PlatformUser $user, string $name): IssuedMachineCredential
+    public function issue(PlatformUser $user, string $name, ?UserAct $act = null, ?int $days = null): IssuedMachineCredential
     {
-        $owners = $this->store();
-        if ($owners === null || !$this->offered($user)) {
+        if (!$this->offered($user)) {
             throw new \RuntimeException('Access tokens are not available on this site.');
         }
-        $live = count(array_filter($owners->findOwnedBy($user->getId()), static fn (MachineCredential $c): bool => $c->isActive()));
+        if ($days !== null && !in_array($days, ActingAsUser::AGENT_DAYS, true)) {
+            throw new \RuntimeException('Choose ' . implode(', ', ActingAsUser::AGENT_DAYS) . ' days.');
+        }
+        $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => $c->isActive()));
         if ($live >= self::LIVE_MAX) {
             throw new \RuntimeException('You have ' . self::LIVE_MAX . ' live tokens. Revoke one you no longer use first.');
         }
         try {
-            return $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name);
-        } catch (\InvalidArgumentException $e) {
+            if ($act !== null) {
+                return $this->issueForAgent($user, $name, $act, $days ?? ActingAsUser::AGENT_DAYS[0]);
+            }
+
+            return $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name, $days === null ? null : new \DateTimeImmutable('+' . $days . ' days'));
+        } catch (\InvalidArgumentException|ActRefusedException $e) {
             throw new \RuntimeException($e->getMessage(), 0, $e);
+        }
+    }
+
+    /** The agent's act is its own: the owner leaves the user's account and the agent goes on. */
+    private function issueForAgent(PlatformUser $user, string $name, UserAct $act, int $days): IssuedMachineCredential
+    {
+        $agent = $this->acts->startForAgent($act, $name, $days, new \DateTimeImmutable());
+        try {
+            return $this->issuer->issueForAct($agent->id, $user->getId(), $user->getTenantId(), $name, $agent->endsAt);
+        } catch (\Throwable $e) {
+            $this->acts->end($agent->id, ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
+
+            throw $e;
         }
     }
 
@@ -90,8 +163,29 @@ class OsPersonalTokens
      * Whether a token of this account was revoked (again); false for any other id. Not gated on
      * MCP being installed: a token issued before it was removed must still be revocable.
      */
-    public function revoke(PlatformUser $user, string $id): bool
+    public function revoke(PlatformUser $user, string $id, ?UserAct $act = null): bool
     {
+        if ($act !== null) {
+            return in_array($id, array_map(static fn (MachineCredential $c): string => $c->getId(), $this->of($user, $act)), true) && $this->revokeAgent($user, $id);
+        }
+
         return $this->store() !== null && isset($this->issuer) && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
+    }
+
+    /** Take an agent's token back, whichever owner gave it. The act ends first: that alone stops the token. */
+    public function revokeAgent(PlatformUser $user, string $id): bool
+    {
+        // Not by the list of agents: it leaves out an act that is over, and one ended while its token could not be revoked has to be finished.
+        foreach ($this->store()?->findOwnedBy($user->getId()) ?? [] as $token) {
+            $act = $token->getActId();
+            if ($act === null || $token->getId() !== $id || !isset($this->acts)) {
+                continue;
+            }
+            $this->acts->end($act, ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
+
+            return isset($this->issuer) && $this->issuer->revokeForAccount($id, $user->getId()) !== null;
+        }
+
+        return false;
     }
 }

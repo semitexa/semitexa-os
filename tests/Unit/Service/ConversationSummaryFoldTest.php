@@ -35,14 +35,6 @@ final class ConversationSummaryFoldTest extends TestCase
 
     private ConversationSummaryStore $summaries;
 
-    /**
-     * Persistence is asserted through the history rather than the store: the
-     * store's write is a MySQL `ON DUPLICATE KEY UPDATE`, which the in-memory
-     * SQLite this suite runs on cannot execute. Saving was proven separately by
-     * driving sixteen real turns through a live model against MySQL, which
-     * folded six of them and wrote the row; what belongs here is the behaviour
-     * that must not regress without one.
-     */
     #[Test]
     public function a_conversation_past_the_window_folds_its_oldest_turns_into_a_summary(): void
     {
@@ -54,6 +46,13 @@ final class ConversationSummaryFoldTest extends TestCase
             'the fold never ran — every turn is still being replayed verbatim',
         );
         self::assertStringContainsString('folded summary', $history[0]['content']);
+
+        // Kept for the next turn: on SQLite the write was refused and logged, and every turn folded the same six again.
+        $kept = $this->summaries->get();
+        self::assertSame(['a folded summary of the earlier turns', 'catching up'], [$kept['summary'], $kept['active_intent']]);
+        self::assertNotSame('', $kept['covered_through_id']);
+        $this->summaries->save('another', '', $kept['covered_through_id']);
+        self::assertSame('another', $this->summaries->get()['summary'], 'the one row is replaced');
     }
 
     /**
