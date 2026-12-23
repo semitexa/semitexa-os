@@ -14,6 +14,7 @@ use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Discovery\DiscoveredRoute;
 use Semitexa\Core\Exception\AccessDeniedException;
 use Semitexa\Core\Http\PayloadHydrator;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Request;
@@ -28,6 +29,8 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActEnterHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActLeaveHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ActStartHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\OsLoginHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\OsLogoutHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\PasswordChangeHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SessionEndHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\TokenIssueHandler;
@@ -36,13 +39,16 @@ use Semitexa\Os\Application\Payload\Request\ActEnterPayload;
 use Semitexa\Os\Application\Payload\Request\ActLeavePayload;
 use Semitexa\Os\Application\Payload\Request\ActStartPayload;
 use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
+use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
+use Semitexa\Os\Application\Payload\Request\OsLogoutPayload;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Payload\Request\TokenRevokePayload;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
+use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsActAccess;
 use Semitexa\Os\Application\Service\OsActBanner;
+use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
@@ -184,8 +190,11 @@ final class OsActingTest extends TestCase
 
         putenv('TENANT_CLINIC_DOMAIN=clinic.example.test');
         try {
+            self::assertStringContainsString('no way back', self::said($this->start($owner, self::ANNA, 'x'))['error'] ?? '', 'the console\'s own address is not known');
+            putenv('TENANT_CLOUD_DOMAIN=cloud.example.test');
             $url = self::said($this->start($owner, self::ANNA, 'x'))['url'] ?? '';
         } finally {
+            putenv('TENANT_CLOUD_DOMAIN');
             putenv('TENANT_CLINIC_DOMAIN');
         }
         self::assertMatchesRegularExpression('#^https?://clinic\.example\.test/os/act\?link=[\w-]{43}&from=cloud$#', $url);
@@ -219,15 +228,98 @@ final class OsActingTest extends TestCase
         }
     }
 
+    /** An open desktop goes on asking after the act is over: the second poll used to be the owner's, and so was what was typed next. */
     #[Test]
-    public function the_request_that_finds_the_act_over_is_nobody_s(): void
+    public function an_act_that_is_over_leaves_nobody_until_a_page_is_opened(): void
     {
         $session = $this->owner();
         $this->follow($session, $this->link($session));
+        self::assertNull($this->return()->afterOver($session), 'not while it goes on');
         $this->acts->endAllAs(self::ANNA, ActingAsUser::ENDED_DISABLED, new \DateTimeImmutable());
 
-        self::assertNull($this->admins->current($session), 'made as the user, it is not turned into the owner\'s');
-        self::assertSame(self::OWNER, $this->admins->currentHere($session)?->getId(), 'the next one is the owner\'s');
+        foreach (['a poll', 'the next poll', 'a note saved'] as $request) {
+            self::assertNull($this->admins->currentHere($session), $request . ' is not turned into the owner\'s');
+        }
+
+        $page = $this->handler(OsLoginHandler::class, $session, ['policy' => $this->policy, 'return' => $this->return()])->handle(new OsLoginPayload(), new OsLoginResource());
+        self::assertSame('/os', $page->getRedirectUrl());
+        self::assertSame(self::OWNER, $this->admins->currentHere($session)?->getId());
+        self::assertNull($this->return()->afterOver($session), 'once');
+    }
+
+    /** On a host of the user's own the owner has no session: they were left before the user's sign-in form. */
+    #[Test]
+    public function after_an_act_on_another_host_the_owner_is_led_back_to_the_console_they_came_from(): void
+    {
+        putenv('TENANT_CLOUD_DOMAIN=cloud.example.test');
+        try {
+            $over = new ActSession();
+            $this->follow($over, $this->link($this->owner()), 'cloud');
+            $this->acts->endAllAs(self::ANNA, ActingAsUser::ENDED_DISABLED, new \DateTimeImmutable());
+            $signedOut = new ActSession();
+            $this->follow($signedOut, $this->link($this->owner()), 'cloud');
+
+            $open = $this->handler(OsLoginHandler::class, $over, ['policy' => $this->policy, 'return' => $this->return()])->handle(new OsLoginPayload(), new OsLoginResource());
+            $out = $this->handler(OsLogoutHandler::class, $signedOut, ['policy' => $this->policy, 'return' => $this->return()])->handle(new OsLogoutPayload(), new OsLoginResource());
+            foreach (['the act ran out' => $open, 'signed out while acting' => $out] as $what => $answer) {
+                self::assertMatchesRegularExpression('#^https?://cloud\.example\.test/os$#', (string) $answer->getRedirectUrl(), $what);
+            }
+        } finally {
+            putenv('TENANT_CLOUD_DOMAIN');
+        }
+        self::assertEqualsCanonicalizing([ActingAsUser::ENDED_DISABLED, ActingAsUser::ENDED_BY_ACTOR], array_map(static fn ($a) => $a->endedReason, $this->acts->acts()));
+        $nobody = $this->handler(OsLogoutHandler::class, new ActSession(), ['policy' => $this->policy, 'return' => $this->return()])->handle(new OsLogoutPayload(), new OsLoginResource());
+        self::assertSame('/os/login', $nobody->getRedirectUrl());
+    }
+
+    /** "Back to my console" led to http://localhost from an install that names no address of its own. */
+    #[Test]
+    public function nobody_is_sent_to_another_site_from_a_console_with_no_known_address(): void
+    {
+        $owner = $this->owner();
+        $this->site->id = '';
+        $before = [];
+        foreach (['APP_URL', 'ROBOTS_HOST', 'APP_HOST'] as $name) {
+            $before[$name] = getenv($name);
+            putenv($name . '=');
+        }
+        putenv('TENANT_CLINIC_DOMAIN=clinic.example.test');
+        try {
+            $refused = $this->start($owner, self::ANNA, 'x');
+            putenv('APP_URL=https://console.example.test');
+            $started = $this->start($owner, self::ANNA, 'x');
+        } finally {
+            putenv('TENANT_CLINIC_DOMAIN');
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : $name . '=' . $value);
+            }
+        }
+        self::assertSame(422, $refused->getStatusCode());
+        self::assertStringContainsString('Set APP_URL.', self::said($refused)['error'] ?? '');
+        self::assertSame(201, $started->getStatusCode());
+        self::assertSame([], $this->acts->acts(), 'neither was followed');
+    }
+
+    /** The list reads the latest acts: a live token older than all of them had no button and could not be taken back. */
+    #[Test]
+    public function a_live_token_is_listed_and_revoked_however_many_came_after_it(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $issuer = $this->createWithDependencies(MachineCredentialIssuer::class, ['credentials' => $this->tokens]);
+        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'acts' => $this->acts, 'endpointInstalled' => true]);
+        $anna = $this->users->findById(self::ANNA) ?? self::fail();
+        $first = $tokens->issue($anna, 'the first', $this->admins->currentPrincipal($there)->act ?? self::fail(), 90)->credential;
+        for ($i = 0; $i < 101; $i++) {
+            $this->orm->getAdapter()->execute(
+                "INSERT INTO platform_user_act SELECT :id, :hash, actor_id, '', actor_credential_version, target_id, tenant_id, reason, '2099-01-01 00:00:00', '2099-02-01 00:00:00', '2099-01-01 00:00:00', '2099-01-02 00:00:00', 'revoked' FROM platform_user_act WHERE id = :from",
+                ['id' => 'later' . $i, 'hash' => 'h' . $i, 'from' => $first->getActId()],
+            );
+        }
+
+        self::assertSame(['the first'], array_map(static fn (array $a): string => $a['token']->getClientName(), $tokens->agents($anna)));
+        self::assertTrue($tokens->revokeAgent($anna, $first->getId()));
+        self::assertNull($this->acts->checkId((string) $first->getActId(), new \DateTimeImmutable())->act);
     }
 
     #[Test]
@@ -280,7 +372,7 @@ final class OsActingTest extends TestCase
         $there = new ActSession();
         $this->follow($there, $this->link($this->owner()));
         $issuer = $this->createWithDependencies(MachineCredentialIssuer::class, ['credentials' => $this->tokens]);
-        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'endpointInstalled' => true]);
+        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'acts' => $this->acts, 'endpointInstalled' => true]);
         $anna = $this->users->findById(self::ANNA) ?? self::fail();
         $act = $this->admins->currentPrincipal($there)->act ?? self::fail();
         $hers = $tokens->issue($anna, 'her laptop')->credential;
@@ -289,10 +381,16 @@ final class OsActingTest extends TestCase
         $payload->setName('support agent');
         self::assertSame(201, $this->handler(TokenIssueHandler::class, $there, ['tokens' => $tokens])->handle($payload, new ResourceResponse())->getStatusCode());
 
-        self::assertSame(['her laptop'], array_map(static fn ($c) => $c->getClientName(), $tokens->of($anna)));
+        self::assertEqualsCanonicalizing(['her laptop'], array_map(static fn ($c) => $c->getClientName(), $tokens->of($anna)));
         $made = $tokens->of($anna, $act);
-        self::assertSame([['support agent', $act->id]], array_map(static fn ($c) => [$c->getClientName(), $c->getActId()], $made));
-        self::assertSame($act->endsAt->getTimestamp(), $made[0]->getExpiresAt()?->getTimestamp());
+        self::assertSame(['support agent'], array_map(static fn ($c) => $c->getClientName(), $made));
+        $agent = $tokens->agents($anna)[0]['act'];
+        self::assertSame([$agent->id, true], [$made[0]->getActId(), $agent->id !== $act->id], 'an act of its own');
+        self::assertSame([$agent->endsAt->getTimestamp(), 7], [$made[0]->getExpiresAt()?->getTimestamp(), $agent->startedAt->diff($agent->endsAt)->days]);
+        self::assertNull($hers->getExpiresAt(), 'her own has no end unless one is asked for');
+        self::assertSame(90, (int) round((($tokens->issue($anna, 'her phone', null, 90)->credential->getExpiresAt()?->getTimestamp() ?? 0) - time()) / 86400));
+        $payload->setDays(31);
+        self::assertSame(422, $this->handler(TokenIssueHandler::class, $there, ['tokens' => $tokens])->handle($payload, new ResourceResponse())->getStatusCode());
 
         $revoke = function (string $id) use ($there, $tokens): int {
             $payload = new TokenRevokePayload();
@@ -300,16 +398,24 @@ final class OsActingTest extends TestCase
 
             return $this->handler(TokenRevokeHandler::class, $there, ['tokens' => $tokens])->handle($payload, new ResourceResponse())->getStatusCode();
         };
-        self::assertSame([404, 200], [$revoke($hers->getId()), $revoke($made[0]->getId())]);
-
         $access = $this->createWithDependencies(OsActAccess::class, ['acts' => $this->acts]);
         $now = new \DateTimeImmutable();
-        self::assertTrue($access->admit($act->id, self::ANNA, 'clinic', 'POST /mcp', $now));
-        self::assertFalse($access->admit($act->id, self::OWNER, 'clinic', 'POST /mcp', $now));
-        self::assertFalse($access->admit($act->id, self::ANNA, 'shop', 'POST /mcp', $now));
-        self::assertSame(['POST /mcp'], array_column($this->acts->done($act->id), 'action'));
         $this->leave($there);
-        self::assertFalse($access->admit($act->id, self::ANNA, 'clinic', 'POST /mcp', $now));
+        CurrentRequestStore::set(new Request('POST', '/mcp', ['Content-Type' => 'application/json'], [], [], [], [], '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cms_page_update","arguments":{"title":"secret"}}}'));
+        try {
+            self::assertTrue($access->admit($agent->id, self::ANNA, 'clinic', 'POST /mcp', $now), 'the agent goes on without the owner');
+        } finally {
+            CurrentRequestStore::clear();
+        }
+        self::assertFalse($access->admit($agent->id, self::OWNER, 'clinic', 'POST /mcp', $now));
+        self::assertFalse($access->admit($agent->id, self::ANNA, 'shop', 'POST /mcp', $now));
+        self::assertSame(['POST /mcp tools/call cms_page_update'], array_column($this->acts->done($agent->id), 'action'));
+
+        $this->follow($there, $this->link($this->owner()));
+        self::assertSame([404, 200], [$revoke($hers->getId()), $revoke($made[0]->getId())]);
+        self::assertFalse($access->admit($agent->id, self::ANNA, 'clinic', 'POST /mcp', $now));
+        self::assertTrue($tokens->of($anna, $act)[0]->isRevoked());
+        self::assertFalse($tokens->revokeAgent($anna, $hers->getId()), 'the card takes back no token of the user\'s own');
     }
 
     #[Test]
@@ -336,6 +442,32 @@ final class OsActingTest extends TestCase
         $this->orm->getAdapter()->execute('DROP TABLE platform_user_act_event');
         $this->expectException(AccessDeniedException::class);
         $record->handle($context);
+    }
+
+    #[Test]
+    public function a_late_link_is_said_in_a_dialog_of_the_desktop_it_came_from(): void
+    {
+        putenv('TENANT_CLOUD_DOMAIN=cloud.example.test');
+        try {
+            $payload = new ActEnterPayload();
+            $payload->setLink('spent');
+            $payload->setFrom('cloud');
+            $answer = $this->handler(ActEnterHandler::class, new ActSession(), ['policy' => $this->policy, 'acts' => $this->acts, 'sites' => $this->sites()])->handle($payload, new ResourceResponse());
+        } finally {
+            putenv('TENANT_CLOUD_DOMAIN');
+        }
+        self::assertMatchesRegularExpression('#^https?://cloud\.example\.test/os\?act=late$#', (string) $answer->getRedirectUrl());
+
+        $said = static function (string $path, string $act = ''): string {
+            CurrentRequestStore::set(new Request('GET', $path, [], $act === '' ? [] : ['act' => $act], [], [], []));
+            try {
+                return (new OsActBanner())->bodyEnd();
+            } finally {
+                CurrentRequestStore::clear();
+            }
+        };
+        self::assertStringContainsString('<dialog data-act-late', $said('/os', 'late'));
+        self::assertSame(['', ''], [$said('/os'), $said('/blog', 'late')]);
     }
 
     #[Test]
@@ -394,6 +526,11 @@ final class OsActingTest extends TestCase
         return $this->createWithDependencies(OsSiteAddress::class, ['tenants' => $this->site]);
     }
 
+    private function return(): OsActReturn
+    {
+        return $this->createWithDependencies(OsActReturn::class, ['admins' => $this->admins, 'policy' => $this->policy, 'sites' => $this->sites()]);
+    }
+
     private function link(ActSession $session): string
     {
         $url = self::said($this->start($session, self::ANNA, 'Fix the gallery'))['url'] ?? '';
@@ -410,15 +547,15 @@ final class OsActingTest extends TestCase
         // As the browser asks for it: a setter the address may not fill left every link dead.
         $payload = PayloadHydrator::hydrate(new ActEnterPayload(), new Request('GET', ActEnterPayload::PATH, [], ['link' => $link, 'from' => $from], [], [], []));
         self::assertInstanceOf(ActEnterPayload::class, $payload);
-        $answer = $this->handler(ActEnterHandler::class, $session, ['policy' => $this->policy, 'acts' => $this->acts, 'tenants' => $this->site])->handle($payload, new OsActResource());
-        self::assertSame($answer->getRedirectUrl() === null ? 410 : 303, $answer->getStatusCode());
+        $answer = $this->handler(ActEnterHandler::class, $session, ['policy' => $this->policy, 'acts' => $this->acts, 'sites' => $this->sites()])->handle($payload, new ResourceResponse());
+        self::assertSame(303, $answer->getStatusCode(), 'never a page of its own');
 
-        return $answer->getRedirectUrl();
+        return str_ends_with((string) $answer->getRedirectUrl(), '/os?act=late') ? null : $answer->getRedirectUrl();
     }
 
-    private function leave(ActSession $session): OsActResource
+    private function leave(ActSession $session): ResourceResponse
     {
-        return $this->handler(ActLeaveHandler::class, $session, ['policy' => $this->policy, 'sites' => $this->sites()])->handle(new ActLeavePayload(), new OsActResource());
+        return $this->createWithDependencies(ActLeaveHandler::class, ['session' => $session, 'policy' => $this->policy, 'return' => $this->return()])->handle(new ActLeavePayload(), new ResourceResponse());
     }
 
     /**

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Payload\Request;
 
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Attribute\AsPublicPayload;
-use Semitexa\Os\Application\Resource\Response\OsActResource;
 use Semitexa\Ssr\Application\Service\Seo\Sitemap\NotInSitemap;
 
 /** The way back from acting as a user. Public like signing out: it works when the act is already over. */
@@ -13,7 +13,7 @@ use Semitexa\Ssr\Application\Service\Seo\Sitemap\NotInSitemap;
 #[AsPublicPayload(
     path: self::PATH,
     methods: ['POST'],
-    responseWith: OsActResource::class,
+    responseWith: ResourceResponse::class,
     consumes: ['application/x-www-form-urlencoded'],
 )]
 final class ActLeavePayload

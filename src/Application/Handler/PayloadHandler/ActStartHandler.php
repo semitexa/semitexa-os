@@ -49,6 +49,11 @@ final class ActStartHandler implements TypedHandlerInterface
         if ($site === null && ActingAsUser::refusal($owner, $user) === null) {
             return self::refused($resource, 'The address of the site ' . $user->getTenantId() . ' is not known here: set its TENANT_…_DOMAIN, or open Users on that site.');
         }
+        if ($site !== null && $site !== '' && $this->sites->hereFromElsewhere() === null) {
+            $here = $this->sites->here();
+
+            return self::refused($resource, 'There would be no way back: the address of this console is not known. Set ' . ($here === '' ? 'APP_URL' : 'its TENANT_…_DOMAIN') . '.');
+        }
         try {
             $started = $this->acts->start(
                 $owner,

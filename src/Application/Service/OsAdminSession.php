@@ -71,12 +71,10 @@ final class OsAdminSession
         $handle = $this->actHandle($session);
         if ($handle !== null) {
             $check = $this->acts->check($handle, new \DateTimeImmutable());
-            if ($check->state === SignInState::None) {
-                // Over. This request is nobody's: it was made as the user, and must not turn into
-                // one of the owner whose own session may lie beneath. The next one is.
-                self::keepAct($session, null);
-            }
             if ($check->act === null || $check->target === null) {
+                // Over, or not to be read now. Nobody's, and so is every next one: an open desktop
+                // goes on asking as the user, and none of that may turn into the owner whose own
+                // session may lie beneath. A page the person opens lets go of it: forgetOverAct().
                 return null;
             }
             // On another site of a shared cookie the owner is still themselves.
@@ -106,12 +104,28 @@ final class OsAdminSession
         return $session->getPayload(OsActingSegment::class)->getFrom();
     }
 
-    /** Ends the act under way here, if any; the session's own sign-in is as it was. */
-    public function stopActing(SessionInterface $session): void
+    /** Ends the act under way here, if any, and says whether there was one; the session's own sign-in is as it was. */
+    public function stopActing(SessionInterface $session): bool
     {
-        if ($this->endAct($session)) {
+        $acted = $this->endAct($session);
+        if ($acted) {
             $session->regenerate();
         }
+
+        return $acted;
+    }
+
+    /** Whether this session held an act that is over; it no longer does. For a page a person opens ({@see OsActReturn}). */
+    public function forgetOverAct(SessionInterface $session): bool
+    {
+        $handle = $this->actHandle($session);
+        if ($handle === null || $this->acts->check($handle, new \DateTimeImmutable())->state !== SignInState::None) {
+            return false;
+        }
+        self::keepAct($session, null);
+        $session->regenerate();
+
+        return true;
     }
 
     private function endAct(SessionInterface $session): bool

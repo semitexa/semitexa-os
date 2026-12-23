@@ -169,11 +169,11 @@ if(endOthers){ endOthers.addEventListener('click', function(){ endSessions({othe
 document.querySelectorAll('.mcp-url').forEach(function(el){ el.textContent=window.location.origin+'/mcp'; });
 var tform=document.getElementById('token-form');
 if(tform){
-  var thint=document.getElementById('token-hint'), tname=document.getElementById('token-name'), tbtn=document.getElementById('create-token');
+  var thint=document.getElementById('token-hint'), tname=document.getElementById('token-name'), tbtn=document.getElementById('create-token'), tdays=document.getElementById('token-days');
   tform.addEventListener('submit', async function(e){
     e.preventDefault(); tbtn.disabled=true; thint.textContent=''; thint.className='hint';
     try{
-      var r=await fetch('/os/tokens',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:(tname.value||'').trim()})});
+      var r=await fetch('/os/tokens',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(tdays?{name:(tname.value||'').trim(),days:Number(tdays.value)}:{name:(tname.value||'').trim()})});
       var d=await r.json().catch(function(){return {};});
       if(r.status===401){ window.top.location.reload(); return; }
       if(r.ok&&d.ok&&d.token){

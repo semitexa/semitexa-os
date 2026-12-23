@@ -19,6 +19,7 @@ use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Os\Application\Service\OsSkillText;
 use Semitexa\Os\Application\Service\InputLayoutStore;
+use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
@@ -62,6 +63,10 @@ final class OsShellHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected OsAdminSession $admins;
 
+    /** Unset where the handler is built by hand (tests): nobody acts then. */
+    #[InjectAsReadonly]
+    protected OsActReturn $return;
+
     #[InjectAsReadonly]
     protected OsAuthPolicy $authPolicy;
 
@@ -100,6 +105,11 @@ final class OsShellHandler implements TypedHandlerInterface
         // because every one of those is a fact about the site they have not
         // earned yet.
         $session = isset($this->session) ? $this->session : null;
+
+        $console = isset($this->return) ? $this->return->afterOver($session) : null;
+        if ($console !== null) {
+            return $resource->setRedirect($console);
+        }
 
         // A user of another site counts as nobody: the shell rendered for
         // them, with a manifest and a launcher every route behind refused.

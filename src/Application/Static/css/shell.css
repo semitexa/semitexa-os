@@ -4,7 +4,9 @@
    Intent-first / UI-on-demand: Awakening → Ambient + Intent bar + Loop HUD
    + decision gates + surfaces raised on demand; modes (Ambient/Focus/Chill);
    X-Ray observability rail. Window is just one surface type, not the frame.
-   Fonts from design-extras.css (Syne / IBM Plex). Lucide icons via CDN.
+   Fonts from design-extras.css (Syne / IBM Plex).
+   An app's own colours and type come through #[AsOsTheme] (OsThemeCss), which
+   sets the variables below and never a rule. Lucide icons via CDN.
    ============================================================ */
 
 * { box-sizing: border-box; }
@@ -43,6 +45,15 @@ body {
   --os-code: #8aa6cc;            /* monospaced readout text */
   --os-chill-text: #ece4fb;      /* chill zone (purple) text */
   --os-chill-sub: #a99cc4;
+  --os-glow-rgb: 14, 165, 233;   /* the light behind a stage */
+  --os-shadow-rgb: 2, 8, 23;
+  /* A window's frame, the same navy in both modes (see .os-win) */
+  --os-win-bar: #143a5e;
+  --os-win-body: #0a1a2f;
+  --os-win-line: #24405f;
+  --os-win-text: #d6e6ff;
+  --os-win-icon: #9fc4ec;
+  --os-win-btn: #1c3350;
 }
 /* Light mode — the shell chrome flips its core surfaces; the JS resolves
  * auto/dark/light to a concrete data-skin-mode on <html>. A generated skin's
@@ -66,6 +77,7 @@ body {
   --os-line-rgb: 100, 116, 139;
   --os-deep-rgb: 222, 232, 244;
   --os-ink-rgb: 255, 255, 255;
+  --os-shadow-rgb: 2, 8, 23;
   --os-ok: #0e8a72;
   --os-warn: #8f6a10;
   --os-danger: #c2314b;
@@ -91,7 +103,7 @@ body {
 
 /* ---------- Awakening ---------- */
 .os-awaken { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(900px 720px at 50% 44%, rgba(14,165,233,.16), transparent 62%); }
+    background: radial-gradient(900px 720px at 50% 44%, rgba(var(--os-glow-rgb),.16), transparent 62%); }
 .os-awaken__grid { position: absolute; inset: 0; background-image: radial-gradient(rgba(var(--os-line-rgb),.08) 1px, transparent 1px);
     background-size: 46px 46px; mask-image: radial-gradient(720px 520px at 50% 50%, #000, transparent 74%); }
 .os-awaken__brand { position: absolute; top: 34px; left: 36px; font-family: var(--font-display); font-weight: 800; letter-spacing: -.03em; font-size: 24px; color: var(--os-text-2); }
@@ -109,7 +121,7 @@ body {
 .os-awaken__auth { margin-top: 36px; font-family: var(--font-mono); font-size: 16px; letter-spacing: .14em; color: var(--accent); text-transform: uppercase; }
 .os-snapshot { margin-top: 34px; width: 560px; max-width: calc(100vw - 48px); background: rgba(var(--os-surface-rgb),.78);
     border: 1px solid rgba(var(--os-line-rgb),.25); border-radius: 18px; backdrop-filter: blur(14px);
-    box-shadow: 0 20px 45px rgba(2,8,23,.5); padding: 28px 30px; animation: riseIn .42s cubic-bezier(.22,1,.36,1); }
+    box-shadow: 0 20px 45px rgba(var(--os-shadow-rgb),.5); padding: 28px 30px; animation: riseIn .42s cubic-bezier(.22,1,.36,1); }
 .os-snapshot__eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
 .os-snapshot__title { font-family: var(--font-display); font-weight: 700; font-size: 28px; color: var(--os-text); margin: 14px 0 4px; }
 .os-snapshot__rows { display: flex; flex-direction: column; gap: 10px; margin: 18px 0 24px; }
@@ -128,16 +140,16 @@ body {
 
 /* ---------- OS layout ---------- */
 .os-shell { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.os-topbar { height: var(--os-topbar-h); flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 0 22px;
+/* Three places: the clock on the left, the mode switch in the middle of the screen, the tools on the right. */
+.os-topbar { height: var(--os-topbar-h); flex: 0 0 auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; column-gap: 14px; padding: 0 22px;
     border-bottom: 1px solid rgba(var(--os-line-rgb),.16); background: rgba(var(--os-surface-rgb),.5); backdrop-filter: blur(14px); position: relative; z-index: 60; }
-.os-topbar__brand { font-family: var(--font-display); font-weight: 800; letter-spacing: -.03em; font-size: 20px; color: var(--os-text); white-space: nowrap; }
-.os-topbar__clock { display: inline-flex; align-items: center; gap: 10px; padding: 4px 12px 4px 8px; border-radius: 12px; border: 1px solid transparent; background: transparent; cursor: pointer; white-space: nowrap; transition: background .2s, border-color .2s; }
+.os-topbar__clock { grid-column: 1; justify-self: start; display: inline-flex; align-items: center; gap: 10px; padding: 4px 12px 4px 8px; border-radius: 12px; border: 1px solid transparent; background: transparent; cursor: pointer; white-space: nowrap; transition: background .2s, border-color .2s; }
 .os-topbar__clock:hover { background: rgba(var(--os-surface-rgb),.55); border-color: rgba(var(--accent-rgb),.35); }
 .os-clock__ico { display: flex; align-items: center; color: var(--accent); }
 .os-clock__text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.12; }
 .os-clock__time { font-family: var(--font-mono); font-size: 17px; font-weight: 700; letter-spacing: .02em; color: var(--os-text); }
 .os-clock__date { font-family: var(--font-ui); font-size: 11px; color: var(--os-text-mute); letter-spacing: .03em; }
-.os-modeswitch { margin-left: auto; display: flex; align-items: center; gap: 6px; background: rgba(var(--os-panel-rgb),.5);
+.os-modeswitch { grid-column: 2; display: flex; align-items: center; gap: 6px; background: rgba(var(--os-panel-rgb),.5);
     border: 1px solid rgba(var(--os-line-rgb),.18); border-radius: 999px; padding: 4px; }
 .os-modebtn { height: 32px; padding: 0 16px; border-radius: 999px; border: none; background: transparent; color: var(--os-text-3);
     font: 600 13px var(--font-ui); cursor: pointer; transition: background .2s, color .2s; }
@@ -145,7 +157,21 @@ body {
 .os-xray-toggle { height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(var(--os-line-rgb),.2); background: rgba(var(--os-panel-rgb),.5);
     color: var(--os-text-3); font: 600 13px var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
 .os-xray-toggle.active { border-color: rgba(var(--accent-rgb),.6); color: var(--os-text); background: rgba(var(--accent-rgb),.12); }
-.os-topbar__right { display: flex; align-items: center; gap: 12px; }
+.os-topbar__right { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 12px; }
+/* Who is signed in as a user is told under the bar where the modes hold its middle (OsActBanner). */
+:root:has(.os-modeswitch) { --os-act-top: calc(var(--os-topbar-h) + 6px); }
+@media (max-width: 900px) {
+    .os-xray-toggle { width: 38px; padding: 0; justify-content: center; }
+    .os-xray-toggle__label { display: none; }
+}
+/* Too narrow for the three in a row: the modes take a row of their own, still in the middle. */
+@media (max-width: 760px) {
+    :root:has(.os-modeswitch) { --os-topbar-h: 104px; }
+    .os-topbar { padding: 0 12px; }
+    .os-topbar:has(.os-modeswitch) { grid-template-rows: 56px 40px; align-content: start; }
+    .os-topbar .os-modeswitch { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+    .os-topbar__right { gap: 8px; }
+}
 .os-themeswitch { display: flex; align-items: center; gap: 4px; background: rgba(var(--os-panel-rgb),.5); border: 1px solid rgba(var(--os-line-rgb),.18); border-radius: 999px; padding: 4px; }
 .os-themebtn { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; border: none; background: transparent; color: var(--os-text-3); cursor: pointer; transition: background .2s, color .2s; }
 .os-themebtn:hover { color: var(--os-text); }
@@ -277,12 +303,22 @@ body {
 .os-suggest { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 14px; }
 .os-suggest-chip { font-size: 13px; color: var(--os-text-3); background: rgba(var(--os-panel-rgb),.6); border: 1px solid rgba(var(--os-line-rgb),.22); border-radius: 999px; padding: 9px 16px; cursor: pointer; backdrop-filter: blur(8px); transition: all .2s; }
 .os-suggest-chip:hover { border-color: rgba(var(--accent-rgb),.5); color: var(--os-text); }
-.os-intentbar__field { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 16px; padding: 10px 12px 10px 20px; box-shadow: 0 16px 40px rgba(2,8,23,.5); backdrop-filter: blur(16px); }
+/* The chat ends above the switch and up to two rows of chips. */
+.os-stage:has(.os-suggest) .os-scroll { padding-bottom: 250px; }
+/* On a phone the chips are one row that scrolls: wrapped, they took half the screen. */
+@media (max-width: 760px) {
+    .os-intentbar { width: calc(100% - 32px); }
+    .os-suggest { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+    .os-suggest-chip { flex: 0 0 auto; }
+    .os-stage:has(.os-suggest) .os-weave-ctrls { bottom: 220px; }
+    .os-root--graph .os-suggest { pointer-events: auto; }
+}
+.os-intentbar__field { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 16px; padding: 10px 12px 10px 20px; box-shadow: 0 16px 40px rgba(var(--os-shadow-rgb),.5); backdrop-filter: blur(16px); }
 .os-intentbar__field .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: pDot 2s infinite; flex: 0 0 auto; }
 .os-intentbar__field input { flex: 1; background: transparent; border: none; outline: none; color: var(--os-text); font: 400 17px var(--font-ui); }
 .os-intentbar__send { width: 42px; height: 42px; border-radius: 11px; border: none; background: rgba(var(--accent-rgb),.18); color: var(--accent); cursor: pointer; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 @keyframes os-spin { to { transform: rotate(360deg); } }
-.os-intentbar__field.is-busy { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb),.30), 0 16px 40px rgba(2,8,23,.5); }
+.os-intentbar__field.is-busy { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb),.30), 0 16px 40px rgba(var(--os-shadow-rgb),.5); }
 .os-intentbar__field.is-busy .dot { animation: pDot 1s infinite; }
 .os-intentbar__spin { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: var(--accent); flex: 0 0 auto; }
 .os-intentbar__spin i { animation: os-spin .8s linear infinite; }
@@ -296,7 +332,7 @@ body {
  * #root). z-index:-1 keeps it under the top bar / toggle / intent bar / editor
  * modal; pointer events reach it only through the transparent workspace stage
  * (below), so the graph stays interactive while the chrome/forms stay usable. */
-#weave-layer { position: fixed; left: 0; right: 0; top: 60px; bottom: 0; z-index: 1; }
+#weave-layer { position: fixed; left: 0; right: 0; top: var(--os-topbar-h); bottom: 0; z-index: 1; }
 .os-workspace-stage { flex: 1 1 auto; min-height: 0; }
 /* While browsing the graph (workspace, no modal open), the whole #root chrome is
  * transparent to the pointer so drags/clicks fall through to the graph behind;
@@ -304,9 +340,10 @@ body {
  * class, so #root is fully interactive again and the graph is frozen behind. */
 .os-root--graph { pointer-events: none; }
 .os-root--graph .os-topbar,
-.os-root--graph .os-ambview,
 .os-root--graph .os-weave-ctrls,
-.os-root--graph .os-intentbar { pointer-events: auto; }
+.os-root--graph .os-intentbar > *,
+.os-root--graph .os-suggest-chip { pointer-events: auto; }
+.os-root--graph .os-suggest { pointer-events: none; }
 .os-weave-ctrls { position: absolute; right: 22px; bottom: 108px; display: flex; flex-direction: column; gap: 6px; z-index: 57; }
 .os-weave-ctrl { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid rgba(var(--os-line-rgb),.2); background: rgba(var(--os-surface-rgb),.72); color: var(--os-text); cursor: pointer; backdrop-filter: blur(12px); transition: border-color .2s, color .2s; }
 .os-weave-ctrl:hover { border-color: var(--accent); color: var(--accent); }
@@ -318,7 +355,7 @@ body {
 .os-btn-add:hover { background: rgba(var(--accent-rgb),.2); }
 /* Contextual node popover (tap a node) */
 .os-nodepop__backdrop { position: fixed; inset: 0; z-index: 190; } /* transparent click-away layer */
-.os-nodepop { position: fixed; width: 300px; padding: 10px; background: rgba(var(--os-surface-rgb),.97); border: 1px solid rgba(var(--accent-rgb),.35); border-radius: 14px; box-shadow: 0 20px 60px rgba(2,8,23,.55); }
+.os-nodepop { position: fixed; width: 300px; padding: 10px; background: rgba(var(--os-surface-rgb),.97); border: 1px solid rgba(var(--accent-rgb),.35); border-radius: 14px; box-shadow: 0 20px 60px rgba(var(--os-shadow-rgb),.55); }
 .os-nodepop__head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 10px; }
 .os-nodepop__dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
 .os-nodepop__title { flex: 1; font-family: var(--font-display); font-weight: 700; font-size: 15px; color: var(--os-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -330,14 +367,15 @@ body {
 .os-nodepop__add input:focus { border-color: var(--accent); }
 .os-nodepop__go { flex: 0 0 auto; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 9px; border: none; background: rgba(var(--accent-rgb),.16); color: var(--accent); cursor: pointer; }
 .os-nodepop__go:hover { background: rgba(var(--accent-rgb),.28); }
-.os-ambview { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 56; display: flex; gap: 4px; padding: 4px; background: rgba(var(--os-surface-rgb),.7); border: 1px solid rgba(var(--os-line-rgb),.2); border-radius: 999px; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgba(2,8,23,.35); }
+/* The intent bar's top row: as tall as the chips below it, it is never over them. */
+.os-ambview { width: max-content; margin: 0 auto 14px; display: flex; gap: 4px; padding: 4px; background: rgba(var(--os-surface-rgb),.7); border: 1px solid rgba(var(--os-line-rgb),.2); border-radius: 999px; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgba(var(--os-shadow-rgb),.35); }
 .os-ambview__btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 15px; border-radius: 999px; border: none; background: transparent; color: var(--os-text-3); font: 600 12.5px var(--font-ui); cursor: pointer; transition: background .2s, color .2s; }
 .os-ambview__btn:hover { color: var(--os-text); }
 .os-ambview__btn.active { background: rgba(var(--accent-rgb),.18); color: var(--os-text); }
 
 /* Workspace node editor (click a node) */
-.os-nedit__backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(2,8,23,.55); backdrop-filter: blur(3px); }
-.os-nedit { width: min(440px, calc(100% - 48px)); max-height: calc(100% - 80px); overflow-y: auto; background: rgba(var(--os-surface-rgb),.97); border: 1px solid rgba(var(--accent-rgb),.35); border-radius: 16px; box-shadow: 0 30px 80px rgba(2,8,23,.6); }
+.os-nedit__backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(var(--os-shadow-rgb),.55); backdrop-filter: blur(3px); }
+.os-nedit { width: min(440px, calc(100% - 48px)); max-height: calc(100% - 80px); overflow-y: auto; background: rgba(var(--os-surface-rgb),.97); border: 1px solid rgba(var(--accent-rgb),.35); border-radius: 16px; box-shadow: 0 30px 80px rgba(var(--os-shadow-rgb),.6); }
 .os-nedit__head { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid rgba(var(--os-line-rgb),.18); color: var(--accent); }
 .os-nedit__title { font-family: var(--font-display); font-weight: 700; font-size: 18px; color: var(--os-text); }
 .os-nedit__body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
@@ -367,7 +405,7 @@ body {
 /* Chill leisure zone — calm purple backdrop on the stage, an intent-first hero
    ("in the mood for something?") + leisure chips; everything routes via the LLM. */
 .os-stage.chill { background: radial-gradient(900px 620px at 72% 30%, rgba(141,95,182,.20), transparent 58%),
-    radial-gradient(900px 560px at 14% 88%, rgba(14,165,233,.10), transparent 55%); }
+    radial-gradient(900px 560px at 14% 88%, rgba(var(--os-glow-rgb),.10), transparent 55%); }
 .os-chill { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .os-chill-hero { margin: auto; text-align: center; max-width: 700px; animation: riseIn .5s cubic-bezier(.22,1,.36,1); }
 .os-chill-hero__greet { font-family: var(--font-display); font-weight: 700; font-size: 46px; letter-spacing: -.02em; line-height: 1.06; color: var(--os-chill-text); }
@@ -380,7 +418,7 @@ body {
 .os-btn-purple:hover { background: rgba(183,148,246,.24); }
 .os-cue-voice { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 520px; max-width: calc(100% - 60px);
     background: rgba(var(--os-surface-rgb),.92); border: 1px solid rgba(183,148,246,.35); border-radius: 16px; padding: 20px 24px;
-    box-shadow: 0 20px 45px rgba(2,8,23,.6); backdrop-filter: blur(14px); animation: cueIn .4s cubic-bezier(.22,1,.36,1); }
+    box-shadow: 0 20px 45px rgba(var(--os-shadow-rgb),.6); backdrop-filter: blur(14px); animation: cueIn .4s cubic-bezier(.22,1,.36,1); }
 .os-cue-voice__eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--os-chill-sub); }
 .os-cue-voice__body { font-size: 18px; color: var(--os-chill-text); line-height: 1.5; margin: 10px 0 16px; }
 
@@ -404,7 +442,7 @@ body {
 
 /* ---------- Cue toast ---------- */
 .os-cue { position: absolute; right: 28px; bottom: 30px; width: 340px; background: rgba(var(--os-surface-rgb),.92); border: 1px solid rgba(var(--accent-rgb),.34);
-    border-radius: 14px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(2,8,23,.55); backdrop-filter: blur(14px); z-index: 70; animation: cueIn .4s cubic-bezier(.22,1,.36,1); }
+    border-radius: 14px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(var(--os-shadow-rgb),.55); backdrop-filter: blur(14px); z-index: 70; animation: cueIn .4s cubic-bezier(.22,1,.36,1); }
 .os-cue__head { display: flex; align-items: center; gap: 10px; }
 .os-cue__title { font-family: var(--font-display); font-weight: 700; font-size: 16px; color: var(--os-text); }
 .os-cue__body { font-size: 14px; color: var(--os-text-3); line-height: 1.45; margin-top: 8px; }
@@ -444,8 +482,8 @@ body {
 
 /* Focus app launcher — search bar mirrors the intent bar's glass field. */
 .os-launcher { margin: 2px 0 22px; }
-.os-launcher__bar { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 14px; padding: 11px 12px 11px 16px; box-shadow: 0 10px 30px rgba(2,8,23,.35); backdrop-filter: blur(16px); }
-.os-launcher__bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb),.30), 0 10px 30px rgba(2,8,23,.35); }
+.os-launcher__bar { display: flex; align-items: center; gap: 12px; background: rgba(var(--os-surface-rgb),.82); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 14px; padding: 11px 12px 11px 16px; box-shadow: 0 10px 30px rgba(var(--os-shadow-rgb),.35); backdrop-filter: blur(16px); }
+.os-launcher__bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb),.30), 0 10px 30px rgba(var(--os-shadow-rgb),.35); }
 .os-launcher__ico { display: flex; align-items: center; flex: 0 0 auto; color: var(--accent); }
 .os-launcher__bar input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--os-text); font: 400 16px var(--font-ui); }
 .os-launcher__bar input::placeholder { color: var(--os-text-dim); }
@@ -466,13 +504,14 @@ body {
 /* Canonical Semitexa dialog frame — kept IDENTICAL to the native semitexa-wm
    frame drawn in OS mode (semitexa-wm.c): navy titlebar #143a5e + 2px cyan
    accent underline, coral close, navy-filled min/max buttons, rounded corners.
-   Change both together (see var/docs/os-window-spec.md). */
+   Change both together (see var/docs/os-window-spec.md); an app's theme
+   recolours this one only. */
 .os-win {
     position: absolute; width: 480px; height: 380px; pointer-events: auto;
     min-width: 260px; min-height: 160px;
     display: flex; flex-direction: column;
-    background: #0a1a2f; border: 1px solid #24405f;
-    border-radius: 10px; box-shadow: 0 18px 44px rgba(2, 8, 23, .55); overflow: hidden;
+    background: var(--os-win-body); border: 1px solid var(--os-win-line);
+    border-radius: 10px; box-shadow: 0 18px 44px rgba(var(--os-shadow-rgb),.55); overflow: hidden;
     animation: os-win-in 260ms cubic-bezier(.22, 1, .36, 1);
 }
 .os-win.focused { border-color: var(--accent); }   /* active window → cyan border (matches WM C_BORDER_ACT) */
@@ -485,16 +524,16 @@ body {
 .os-win--game { width: 440px; height: 560px; }
 .os-win.max { position: fixed; inset: 0; width: auto; height: auto; border-radius: 0; }
 @keyframes os-win-in { 0% { opacity: 0; transform: scale(.97); } 100% { opacity: 1; transform: scale(1); } }
-.os-win__bar { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 12px; background: #143a5e; border-bottom: 2px solid var(--accent); cursor: move; user-select: none; flex: 0 0 auto; }  /* height = WM TITLE_H */
+.os-win__bar { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 12px; background: var(--os-win-bar); border-bottom: 2px solid var(--accent); cursor: move; user-select: none; flex: 0 0 auto; }  /* height = WM TITLE_H */
 .os-win.max .os-win__bar { cursor: default; }
-.os-win__title { flex: 1; display: flex; align-items: center; gap: 8px; font: 500 13px var(--font-ui); color: #d6e6ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.os-win__title i { color: #9fc4ec; flex: 0 0 auto; }
+.os-win__title { flex: 1; display: flex; align-items: center; gap: 8px; font: 500 13px var(--font-ui); color: var(--os-win-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.os-win__title i { color: var(--os-win-icon); flex: 0 0 auto; }
 .os-win__ctl { display: flex; gap: 8px; }
-.os-win__ctl button { width: 18px; height: 18px; padding: 0; border: none; border-radius: 3px; background: #1c3350; color: #9fc4ec; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: filter 120ms; }
+.os-win__ctl button { width: 18px; height: 18px; padding: 0; border: none; border-radius: 3px; background: var(--os-win-btn); color: var(--os-win-icon); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: filter 120ms; }
 .os-win__ctl button:hover { filter: brightness(1.35); }
 .os-win__ctl button.close { background: #e0655f; color: #fff; }
 .os-win__ctl button svg { width: 12px; height: 12px; }
-.os-win__body { flex: 1; min-height: 0; background: #0a1a2f; }
+.os-win__body { flex: 1; min-height: 0; background: var(--os-win-body); }
 .os-win__body iframe { width: 100%; height: 100%; border: none; display: block; }
 .os-drag-ov { position: fixed; inset: 0; z-index: 9999; cursor: move; }
 /* Resize handles: 8 invisible grab zones on the frame edge (like the WM's
@@ -522,7 +561,7 @@ body {
 .os-chatdock { position: fixed; right: 24px; bottom: 24px; z-index: 60;
     width: 360px; max-height: min(560px, calc(100vh - 150px)); display: flex; flex-direction: column;
     background: rgba(var(--os-surface-rgb),.92); border: 1px solid rgba(var(--accent-rgb),.28); border-radius: 16px;
-    box-shadow: 0 20px 50px rgba(2,8,23,.6); backdrop-filter: blur(18px); overflow: hidden;
+    box-shadow: 0 20px 50px rgba(var(--os-shadow-rgb),.6); backdrop-filter: blur(18px); overflow: hidden;
     animation: riseIn .32s cubic-bezier(.22,1,.36,1); }
 .os-chatdock__bar { display: flex; align-items: center; justify-content: space-between; padding: 11px 12px 11px 16px;
     border-bottom: 1px solid rgba(var(--os-line-rgb),.14); flex: 0 0 auto; background: rgba(var(--accent-rgb),.06); }
@@ -541,10 +580,10 @@ body {
 /* Collapsed → a round chat bubble. */
 .os-chatdock-fab { position: fixed; right: 24px; bottom: 24px; z-index: 60; width: 56px; height: 56px; border-radius: 50%;
     border: 1px solid rgba(var(--accent-rgb),.4); background: rgba(var(--os-surface-rgb),.92); color: var(--accent); cursor: pointer;
-    display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 32px rgba(2,8,23,.55); backdrop-filter: blur(14px);
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 32px rgba(var(--os-shadow-rgb),.55); backdrop-filter: blur(14px);
     transition: transform .15s, background .15s; }
 .os-chatdock-fab:hover { transform: translateY(-2px); background: rgba(var(--accent-rgb),.16); }
-.os-chatdock-fab__badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #e0655f; color: #fff; font: 700 11px/18px var(--font-ui); text-align: center; box-shadow: 0 2px 8px rgba(2,8,23,.5); }
+.os-chatdock-fab__badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #e0655f; color: #fff; font: 700 11px/18px var(--font-ui); text-align: center; box-shadow: 0 2px 8px rgba(var(--os-shadow-rgb),.5); }
 
 /* ---------- Chill: processes + leisure ---------- */
 .os-chill { flex: 1; display: flex; flex-direction: column; gap: 26px; min-height: 0; max-width: 1040px; margin: 0 auto; width: 100%; }
@@ -585,7 +624,7 @@ body {
 .os-proc-recent__row i { color: var(--os-ok); flex: 0 0 auto; }
 
 /* ---------- Long-wait hint (cold model / slow turn) ---------- */
-.os-busyhint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 52px; /* clears the Ambient sub-view toggle pill (bottom:104px) */
+.os-busyhint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 14px;
     width: fit-content; max-width: 100%; padding: 7px 14px; border-radius: 999px;
     background: rgba(var(--os-surface-rgb),.75); border: 1px solid rgba(var(--os-line-rgb),.22);
     backdrop-filter: blur(10px); color: var(--os-text-mute); font-size: 12.5px; line-height: 1.4;

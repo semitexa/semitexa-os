@@ -13,6 +13,7 @@ use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Resource\Response\UsersAppResource;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
+use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -33,6 +34,10 @@ final class UsersAppHandler implements TypedHandlerInterface
     /** Unset where the handler is built by hand (tests): the card offers no signing in as the user then. */
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
+
+    /** Unset where built by hand: no agents on the card then. */
+    #[InjectAsReadonly]
+    protected OsPersonalTokens $tokens;
 
     public function handle(UsersAppPayload $payload, UsersAppResource $resource): UsersAppResource
     {
@@ -63,7 +68,7 @@ final class UsersAppHandler implements TypedHandlerInterface
                 'lastLoginAt' => $user->getLastLoginAt()?->setTimezone($utc)->format('Y-m-d H:i') . ($user->getLastLoginAt() !== null ? ' UTC' : ''),
                 'self' => $visitor !== null && $visitor->getId() === $user->getId(),
             ],
-            ['displayName' => $user->getDisplayName(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value],
+            ['displayName' => $user->getDisplayName(), 'email' => $user->getEmail(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value],
             UserAdministration::mayManage($visitor),
             $visitor === null ? [] : self::sections($user, $visitor),
             $visitor === null ? [] : self::actions($user, $visitor),
@@ -82,9 +87,9 @@ final class UsersAppHandler implements TypedHandlerInterface
         }
         $utc = new \DateTimeZone('UTC');
         $now = new \DateTimeImmutable();
-        $past = [];
+        $past = $agents = [];
         try {
-            foreach ($this->acts->acts($user->getId(), 20) as $act) {
+            foreach ($this->acts->acts($user->getId(), 20, forAgents: false) as $act) {
                 $past[] = [
                     'who' => $act->actorId === $owner->getId() ? 'You' : ($this->users->findById($act->actorId)?->getEmail() ?? 'A deleted account'),
                     'reason' => $act->reason,
@@ -94,13 +99,31 @@ final class UsersAppHandler implements TypedHandlerInterface
                     'done' => array_map(static fn (array $d): array => ['at' => $d['at']->setTimezone($utc)->format('H:i:s'), 'action' => $d['action']], $this->acts->done($act->id, 200)),
                 ];
             }
+            $over = 0;
+            foreach (isset($this->tokens) ? $this->tokens->agents($user) : [] as ['act' => $act, 'token' => $token]) {
+                // Every live one is there to be revoked; of those that ended, the latest.
+                $live = !$act->isOver($now) && !$token->isRevoked();
+                if (!$live && ++$over > 20) {
+                    continue;
+                }
+                $used = $token->getLastUsedAt();
+                $agents[] = [
+                    'id' => $token->getId(),
+                    'name' => $token->getClientName(),
+                    'who' => $act->actorId === $owner->getId() ? 'You' : ($this->users->findById($act->actorId)?->getEmail() ?? 'A deleted account'),
+                    'until' => ($act->endedAt ?? $act->endsAt)->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
+                    'used' => $used === null ? null : $used->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
+                    'live' => $live,
+                    'done' => array_map(static fn (array $d): array => ['at' => $d['at']->setTimezone($utc)->format('Y-m-d H:i:s'), 'action' => $d['action']], $this->acts->done($act->id, 100, latest: true)),
+                ];
+            }
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('A user card could not read who signed in as the user', ['error' => $e->getMessage()]);
 
-            return ['refusal' => null, 'past' => [], 'failed' => true];
+            return ['refusal' => null, 'past' => [], 'agents' => [], 'failed' => true];
         }
 
-        return ['refusal' => ActingAsUser::refusal($owner, $user), 'past' => $past, 'failed' => false];
+        return ['refusal' => ActingAsUser::refusal($owner, $user), 'past' => $past, 'agents' => $agents, 'failed' => false];
     }
 
     /**

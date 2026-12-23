@@ -49,12 +49,13 @@
                 title: 'Account',
                 showStatus: true,
                 showSubmit: true,
-                statusInitialMessage: card.self ? 'Your own role and status are changed by another administrator.' : '',
+                statusInitialMessage: card.self ? 'Your own email, role and status are changed by another administrator.' : '',
                 autoFields: true,
                 submitAction: 'os.users.save',
                 submitText: 'Save',
                 ariaLabel: 'Edit ' ~ (card.name ?: card.email),
                 userId: card.id,
+                shownEmail: card.email,
                 shownRole: card.role,
                 shownStatus: card.status,
             }, {content: _fields}) }}
@@ -92,6 +93,40 @@
                         <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">Sign in as this user</button></div>
                     </form>
                     <script src="{{ asset('js/users-app.js', 'os') }}" defer></script>
+                {% endif %}
+                {% if acts.agents %}
+                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">Agents working as this user</h3>
+                {% endif %}
+                {% for agent in acts.agents %}
+                    <div data-users-agent sx-layout="stack" sx-gap="1" style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-2);">
+                        <div sx-layout="cluster" sx-justify="between" sx-gap="2">
+                            <span style="overflow-wrap:anywhere;"><strong>{{ agent.name }}</strong><br><span ui-text="muted">{{ agent.who }}, {{ agent.live ? 'until' : 'ended' }} {{ agent.until }}, {{ agent.used ? 'last used ' ~ agent.used : 'never used' }}</span></span>
+                            {% if agent.live %}
+                                {{ component('platform.form', {
+                                    showStatus: true,
+                                    showSubmit: true,
+                                    statusInitialMessage: '',
+                                    submitAction: 'os.users.agent-revoke',
+                                    submitText: 'Revoke',
+                                    submitTone: 'danger',
+                                    ariaLabel: 'Revoke the token of ' ~ agent.name,
+                                    userId: card.id,
+                                    tokenId: agent.id,
+                                }) }}
+                            {% endif %}
+                        </div>
+                        {% if agent.done %}
+                            <details>
+                                <summary style="cursor:pointer;">What it did, the latest first</summary>
+                                <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
+                                    {% for step in agent.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
+                                </ul>
+                            </details>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+                {% if acts.past %}
+                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">Sign-ins as this user</h3>
                 {% endif %}
                 {% for act in acts.past %}
                     <details data-users-act-past>

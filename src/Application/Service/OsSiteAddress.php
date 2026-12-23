@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Environment;
 use Semitexa\Core\Tenant\DefaultTenantContext;
 use Semitexa\Core\Tenant\Layer\OrganizationValue;
 use Semitexa\Core\Tenant\TenantContextAccess;
@@ -29,12 +30,27 @@ final class OsSiteAddress
     /** The site's origin: '' when it is this one, null when nothing says. */
     public function of(string $tenantId): ?string
     {
-        if ($this->here() === $tenantId) {
-            return '';
-        }
+        return $this->here() === $tenantId ? '' : self::origin($tenantId);
+    }
+
+    /** The origin of the site this request is for, for a link back from another one; null when nothing says. */
+    public function hereFromElsewhere(): ?string
+    {
+        return self::origin($this->here());
+    }
+
+    private static function origin(string $tenantId): ?string
+    {
         $install = AiSitemapLocator::originUrl();
         if ($tenantId === '') {
-            return $install;
+            // With none of these the locator answers http://localhost, which is no address of it.
+            foreach (['APP_URL', 'ROBOTS_HOST', 'APP_HOST'] as $setting) {
+                if (trim((string) Environment::getEnvValue($setting, '')) !== '') {
+                    return $install;
+                }
+            }
+
+            return null;
         }
         $context = new DefaultTenantContext();
         $context->setLayers(new OrganizationValue($tenantId));

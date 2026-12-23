@@ -38,12 +38,15 @@ final class TokenIssueHandler implements TypedHandlerInterface
         if ($user === null) {
             return OsJsonAnswer::of($resource, 401, ['error' => 'Sign in to the console first.']);
         }
+        if (!OsPersonalTokens::areMadeInSettings()) {
+            return OsJsonAnswer::of($resource, 403, ['error' => 'Access tokens are not made here.']);
+        }
         if (!$principal->isActedAs() && $user->isPasswordIssuedByOperator()) {
             return OsJsonAnswer::of($resource, 403, ['error' => 'Choose your own password first.']);
         }
 
         try {
-            $issued = $this->tokens->issue($user, $payload->getName(), $principal->act);
+            $issued = $this->tokens->issue($user, $payload->getName(), $principal->act, $payload->getDays());
         } catch (\RuntimeException $e) {
             return OsJsonAnswer::of($resource, 422, ['errors' => ['name' => [$e->getMessage()]]]);
         }

@@ -12,6 +12,7 @@ use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
+use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsRegistration;
@@ -30,6 +31,10 @@ final class OsLoginHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected OsAdminSession $admins;
 
+    /** Unset where the handler is built by hand (tests): nobody acts then. */
+    #[InjectAsReadonly]
+    protected OsActReturn $return;
+
     #[InjectAsReadonly]
     protected OsAuthPolicy $policy;
 
@@ -43,10 +48,15 @@ final class OsLoginHandler implements TypedHandlerInterface
     {
         $next = $this->policy->safeReturnPath($payload->getNext());
 
+        $console = isset($this->return) ? $this->return->afterOver($this->sessionOrNull()) : null;
+
         // Signed in for this site only: another site's user was sent back to
         // the shell, which sent them here, and could not sign in as this one.
         if (!$this->policy->isRequired() || $this->admins->currentHere($this->sessionOrNull()) !== null) {
             return $resource->setRedirect($next);
+        }
+        if ($console !== null) {
+            return $resource->setRedirect($console);
         }
 
         return $resource

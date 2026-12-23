@@ -22,6 +22,7 @@ use Semitexa\Os\Application\Service\OsUiApps;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\ProductName;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -359,8 +360,12 @@ HTML;
         if (!isset($this->tokens)) {
             return '';
         }
+        $made = OsPersonalTokens::areMadeInSettings();
         try {
-            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $enc), $this->tokens->of($user, $act));
+            $held = $this->tokens->of($user, $act);
+            // Switched off, the section is gone; a token that still works stays in sight, to revoke.
+            $held = $made ? $held : array_values(array_filter($held, static fn (MachineCredential $c): bool => $c->isActive()));
+            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $enc), $held);
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('Settings could not list the account\'s access tokens', ['error' => $e->getMessage()]);
 
@@ -368,7 +373,7 @@ HTML;
         }
 
         $list = $rows === [] ? '' : '<ul class="rows" id="tokens">' . implode('', $rows) . '</ul>';
-        if (!$this->tokens->offered($user)) {
+        if (!$made || !$this->tokens->offered($user)) {
             // Without MCP (or for an Owner) tokens already held are still listed, to revoke.
             return $list === '' ? '' : '<h3>Access tokens</h3>' . $list;
         }
@@ -376,12 +381,20 @@ HTML;
         return '<h3>Access tokens</h3>'
             . '<div class="note tight">' . ($act === null
                 ? 'Let your own AI agent act as you: it gets your tools and your data, nothing more.'
-                : 'A token for your agent to work as this user. It stops with this sign-in, and what it does is recorded.') . ' Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
+                : 'A token for your agent to work as this user. It goes on after you leave, for the time you choose; what it does is recorded as yours. Take it back here or on the user\'s card in Users.') . ' Give it the token as <code>Authorization: Bearer …</code> for <code class="mcp-url">/mcp</code>.</div>'
             . $list
             . '<form id="token-form"><div class="field"><label for="token-name">New token</label>'
             . '<input id="token-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="The agent it is for, e.g. Claude Desktop" required></div>'
+            . ($act === null ? '' : self::daysField())
             . '<div class="actions"><button id="create-token" type="submit">Create token</button><span class="hint" id="token-hint"></span></div></form>'
             . '<div class="notice" id="token-once" hidden>Copy it now: it is not shown again.</div>';
+    }
+
+    private static function daysField(): string
+    {
+        $options = array_map(static fn (int $days): string => '<option value="' . $days . '">' . $days . ' days</option>', ActingAsUser::AGENT_DAYS);
+
+        return '<div class="field"><label for="token-days">Works for</label><select id="token-days">' . implode('', $options) . '</select></div>';
     }
 
     /** @param \Closure(string): string $enc */
@@ -389,8 +402,12 @@ HTML;
     {
         $used = $token->getLastUsedAt();
         $when = 'Created ' . self::when($token->getCreatedAt()) . ' · ' . ($used === null ? 'never used' : 'last used ' . self::when($used));
-        $action = $token->isRevoked()
-            ? '<span class="tag off">Revoked</span>'
+        $ends = $token->getExpiresAt();
+        if ($ends !== null) {
+            $when .= ' · until ' . self::when($ends);
+        }
+        $action = $token->isRevoked() || $token->isExpired(new \DateTimeImmutable())
+            ? '<span class="tag off">' . ($token->isRevoked() ? 'Revoked' : 'Expired') . '</span>'
             : '<button class="quiet revoke-token" type="button" data-token="' . $enc($token->getId()) . '">Revoke</button>';
 
         return '<li><span class="what">' . $enc($token->getClientName()) . '<span class="when">' . $enc($when) . '</span></span>' . $action . '</li>';

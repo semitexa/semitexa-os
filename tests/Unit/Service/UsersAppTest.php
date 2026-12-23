@@ -23,8 +23,12 @@ use Semitexa\Os\Application\Ui\Form\UserSaveAction;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
+use Semitexa\Orm\Application\Service\Uuid7;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\PasswordResetTokenStore;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\SignInState;
@@ -254,6 +258,52 @@ final class UsersAppTest extends TestCase
         );
     }
 
+    /** tk-user-email-change: an account made with a stand-in address gets the person's own. */
+    #[Test]
+    public function an_email_is_changed_for_someone_else_and_told_in_their_journal(): void
+    {
+        foreach ([
+            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
+            'CREATE TABLE platform_user_password_reset (token_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, used_at DATETIME NULL)',
+            'CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+                kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)',
+        ] as $sql) {
+            $this->orm->getAdapter()->execute($sql);
+        }
+        $id = '01900000-0000-7000-8000-00000000000a';
+        $this->orm->getAdapter()->execute("INSERT INTO platform_user (id, tenant_id) VALUES (:id, 'museum')", ['id' => Uuid7::toBytes($id)]);
+        $this->users[$id] = new PlatformUser(id: $id, email: 'anna@clients.invalid', passwordHash: 'x', displayName: 'Anna', tenantId: 'museum', role: UserRole::Member);
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'Anna K.', 'email' => ' Anna@Museum.test', 'role' => 'member', 'status' => 'active'];
+        $shown = ['shownEmail' => 'anna@clients.invalid'];
+
+        self::assertFalse($save->handle(self::context($values, $id))->accepted, 'a card that showed another email');
+        $wrong = $save->handle(self::context(['email' => 'nobody'] + $values, $id, $shown));
+        self::assertSame(['email' => 'This is not an email address.'], $wrong->fieldErrors);
+        self::assertSame([], $this->updated);
+
+        $saved = $save->handle(self::context($values, $id, $shown));
+        self::assertSame([true, '/os/app/users?ref=' . $id], [$saved->accepted, $saved->redirectTo]);
+        self::assertCount(1, $this->updated, 'the name and the email in one write');
+        self::assertSame(['Anna K.', 'anna@museum.test'], [$this->users[$id]->getDisplayName(), $this->users[$id]->getEmail()]);
+        $told = $this->orm->getAdapter()->execute('SELECT kind, detail FROM platform_user_security_event')->fetchAll();
+        self::assertSame([['kind' => 'email_changed', 'detail' => '{"from":"anna@clients.invalid","to":"anna@museum.test","by":"a"}']], $told);
+
+        // A status is a write of its own after the email (AccountEmail stores none), and one refused email leaves it unsaved.
+        $off = ['email' => 'anna@second.test', 'status' => 'disabled'] + $values;
+        $card = ['shownEmail' => 'anna@museum.test', 'shownStatus' => 'active'];
+        self::assertFalse($save->handle(self::context(['email' => 'nobody'] + $off, $id, $card))->accepted);
+        self::assertSame(UserStatus::Active, $this->users[$id]->getStatus());
+        self::assertTrue($save->handle(self::context($off, $id, $card))->accepted);
+        self::assertSame(['anna@second.test', UserStatus::Disabled], [$this->users[$id]->getEmail(), $this->users[$id]->getStatus()]);
+        self::assertCount(3, $this->updated);
+
+        $own = $save->handle(self::context(['displayName' => 'A', 'email' => 'me@elsewhere.test', 'role' => 'admin', 'status' => 'active'], 'a', ['shownEmail' => $this->users['a']->getEmail()]));
+        self::assertStringStartsWith('Your own email is changed by another administrator', $own->fieldErrors['email'] ?? '');
+        self::assertCount(3, $this->updated);
+    }
+
     /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
     #[Test]
     public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
@@ -266,7 +316,7 @@ final class UsersAppTest extends TestCase
         foreach ($save->fields() as $field) {
             $required[$field->name] = $field->required;
         }
-        self::assertSame(['displayName' => false, 'role' => true, 'status' => false], $required);
+        self::assertSame(['displayName' => false, 'email' => false, 'role' => true, 'status' => false], $required);
 
         self::assertTrue($save->handle(self::context(['displayName' => 'Pia', 'role' => 'member'], 'p'))->accepted);
         self::assertSame(['Pia', UserStatus::Pending], [$this->users['p']->getDisplayName(), $this->users['p']->getStatus()]);
@@ -307,6 +357,14 @@ final class UsersAppTest extends TestCase
                 (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
                 (new \ReflectionProperty($action, $property))->setValue($action, $service);
             }
+            $emails = new AccountEmail();
+            foreach (['resets' => new PasswordResetTokenStore(), 'journal' => new SecurityJournal()] as $property => $service) {
+                (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
+                (new \ReflectionProperty($emails, $property))->setValue($emails, $service);
+            }
+            (new \ReflectionProperty($emails, 'orm'))->setValue($emails, $this->orm);
+            (new \ReflectionProperty($emails, 'users'))->setValue($emails, $this->repository());
+            (new \ReflectionProperty($action, 'emails'))->setValue($action, $emails);
         }
 
         return $action;
