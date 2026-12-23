@@ -128,6 +128,10 @@ final class OsConsoleAccess
         if ($class !== null && !$this->siteLets($class, null)) {
             return false;
         }
+        // Nothing to switch to: the assistant would offer a language the site does not have.
+        if ($class === SetLocaleSkill::class && count(OsLanguages::available()) < 2) {
+            return false;
+        }
         if (!isset($this->policy) || !$this->policy->isRequired()) {
             return true;
         }

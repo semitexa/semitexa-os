@@ -1348,7 +1348,7 @@
         async function probeBridge() {
             if (!OS_PERMITTED) return;
             try {
-                await fetch(BRIDGE + '/', { mode: 'no-cors' });
+                await fetch(BRIDGE + '/', { mode: 'no-cors', signal: AbortSignal.timeout(3000) }); // a bridge that never answers is down
                 S.windowMode = 'os';
             } catch (e) { /* bridge down → stay in web (iframe) mode */ }
         }

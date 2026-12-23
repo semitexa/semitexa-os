@@ -182,7 +182,7 @@ final class OsPreferences
             return '';
         }
 
-        return in_array($raw, $this->supportedLocales(), true) ? $raw : '';
+        return in_array($raw, OsLanguages::available(), true) ? $raw : '';
     }
 
     /**
@@ -240,24 +240,14 @@ final class OsPreferences
     public function setLocale(string $locale): array
     {
         $locale = strtolower(trim($locale));
-        if ($locale !== '' && !in_array($locale, $this->supportedLocales(), true)) {
+        if ($locale !== '' && !in_array($locale, OsLanguages::available(), true)) {
             throw new \InvalidArgumentException(
-                'Locale must be one of: ' . implode(', ', $this->supportedLocales()) . ' (or empty to follow the request).',
+                'Locale must be one of: ' . implode(', ', OsLanguages::available()) . ' (or empty to follow the request).',
             );
         }
         $this->write(self::KEY_LOCALE, $locale);
 
         return $this->all();
-    }
-
-    /** @return string[] the effective (tenant) supported set, else the global pack. */
-    private function supportedLocales(): array
-    {
-        $supported = \Semitexa\Locale\Context\LocaleContextStore::getSupportedLocales();
-
-        return $supported !== []
-            ? $supported
-            : \Semitexa\Locale\Configuration\LocaleConfig::fromEnvironment()->supportedLocales;
     }
 
     /** The light/dark preference — one of auto|dark|light (default auto). */
