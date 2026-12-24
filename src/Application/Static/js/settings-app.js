@@ -3,10 +3,6 @@
 // fills; the password form is there only for a signed-in account.
 var NAMES=JSON.parse(document.getElementById('settings-names').textContent);
 var A0=NAMES.assistant, U0=NAMES.user;
-// What this script says, in the console's language: #settings-words holds every text the
-// packs keep under os.settings.script.
-var WORDS=JSON.parse(document.getElementById('settings-words').textContent);
-function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, function(as, name){ return values&&name in values?values[name]:as; }); }
 // Why something was not saved. A session that has ended is refused by the framework, with a code.
 function refusal(r, d, key){ return r.status===401?say('signed-out'):d.error||say(key); }
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as

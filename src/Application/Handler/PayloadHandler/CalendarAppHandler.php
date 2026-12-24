@@ -10,6 +10,7 @@ use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\CalendarAppPayload;
 use Semitexa\Os\Application\Service\OsAppHead;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -17,6 +18,8 @@ use Semitexa\Ssr\Application\Service\Asset\AssetManager;
  * component (the OS dogfoods the platform component) by mounting its shell +
  * loading the platform-ui calendar assets, tinted to the OS dark palette via
  * `--ui-*` overrides. Standalone HTML embedded as an iframe by the Focus zone.
+ * Its words are the component's own (platform-ui's packs), in the console's
+ * language; the names of days and months are the browser's, for the page's `lang`.
  */
 #[AsPayloadHandler(payload: CalendarAppPayload::class, resource: ResourceResponse::class)]
 final class CalendarAppHandler implements TypedHandlerInterface
@@ -25,8 +28,8 @@ final class CalendarAppHandler implements TypedHandlerInterface
     {
         $html = <<<'HTML'
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Calendar</title>
+<html lang="__LANG__"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
 __APP_HEAD__
 <link rel="stylesheet" href="__CALENDAR_CSS__">
 <style>
@@ -42,6 +45,7 @@ __APP_HEAD__
     data-ui-calendar-delete="/platform/calendar/events/delete"
     data-ui-calendar-view="month"
     data-ui-calendar-live="0"
+    data-ui-calendar-words="__CALENDAR_WORDS__"
     class="uical"></div>
   <script type="importmap">__IMPORT_MAP__</script>
   <script type="module" src="__CALENDAR_RUNTIME_JS__"></script>
@@ -61,7 +65,11 @@ HTML;
             ],
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
+        $words = OsWords::ofConsole();
         $html = strtr($html, [
+            '__LANG__' => $words->lang(),
+            '__TITLE__' => $words->html('os.skills.calendar.title'),
+            '__CALENDAR_WORDS__' => OsWords::escaped(json_encode((object) $words->under('platform-ui.calendar.'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
             '__APP_HEAD__' => OsAppHead::html(),
             '__CALENDAR_CSS__' => AssetManager::getUrl('css/calendar.css', 'platform-ui'),
             '__IMPORT_MAP__' => $importMap,

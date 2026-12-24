@@ -180,7 +180,7 @@ __APP_HEAD__
   %SECURITY_SECTION%
   %REGISTRATION_SECTION%
 <script type="application/json" id="settings-names">%NAMES_JSON%</script>
-<script type="application/json" id="settings-words">%WORDS_JSON%</script>
+%SCRIPT_WORDS%
 <script src="__SETTINGS_APP_JS__"></script>
 </body></html>
 HTML;
@@ -202,7 +202,7 @@ HTML;
             '%ANAME_ATTR%' => OsWords::escaped($prefs['assistant_name']),
             '%UNAME_ATTR%' => OsWords::escaped($prefs['user_name']),
             '%NAMES_JSON%' => $json($staff ? ['assistant' => $prefs['assistant_name'], 'user' => $prefs['user_name']] : []),
-            '%WORDS_JSON%' => $json($words->under(self::SCRIPT_TEXTS)),
+            '%SCRIPT_WORDS%' => OsAppHead::words($words, self::SCRIPT_TEXTS),
             '%NOTICE%' => $notice,
             '%LANGUAGE_FIELD%' => $languageField,
             '%PASSWORD_SECTION%' => $passwordSection,

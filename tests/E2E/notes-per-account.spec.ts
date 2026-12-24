@@ -94,8 +94,9 @@ test('a text typed back is saved, whether the other save was on its way or its a
         await route.fetch();
         await route.abort('connectionreset');
     }, { times: 1 });
+    const offline = await page.locator('#app-words').evaluate((words) => JSON.parse(words.textContent!).offline as string);
     await note.fill(C);
-    await expect(page.locator('#saved')).toContainText('not saved');
+    await expect(page.locator('#saved')).toHaveText(offline); // in whatever language this person's console speaks
     // The server did keep C: the page's own copy of the note says so.
     const onServer = await (await page.request.get('/os/app/notes')).text();
     expect(onServer).toContain(`"text":"${C}"`);

@@ -9,6 +9,7 @@ use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\TerminalSkill;
 
 /**
@@ -33,7 +34,7 @@ final class TerminalRunPayload implements ValidatablePayloadInterface, OsOperato
      */
     public function validate(): array
     {
-        return trim($this->skill) === '' ? ['skill' => ['A skill name is required.']] : [];
+        return trim($this->skill) === '' ? ['skill' => [OsWords::ofConsole()->say('os.terminal.refused.no-name')]] : [];
     }
 
     public function getSkill(): string

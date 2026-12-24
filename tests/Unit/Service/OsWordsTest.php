@@ -16,7 +16,7 @@ final class OsWordsTest extends TestCase
     private const string SRC = __DIR__ . '/../../../src/Application';
 
     /** What the code names by its key; the desktop's own texts and the assistant's are read by their scripts. */
-    private const string GROUPS = 'settings|preferences|refused|login|agent|act';
+    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts';
 
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
@@ -183,18 +183,29 @@ final class OsWordsTest extends TestCase
             self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z.-]+)'\\])/", $template, $m), "{$page} says something");
             $asked = [...$asked, ...array_map(static fn (string $key): string => ($words === 'w' ? 'agent.' : 'login.') . $key, array_filter([...$m[1], ...$m[2]]))];
         }
+        foreach (['notes' => 'Notes', 'terminal' => 'Terminal', 'prompts' => 'Prompts'] as $window => $class) {
+            $page = (string) file_get_contents(self::SRC . "/Handler/PayloadHandler/{$class}AppHandler.php");
+            self::assertGreaterThan(0, preg_match_all('/\{\{([a-z-]+)\}\}/', $page, $m), "{$class} says something");
+            $asked = [...$asked, ...array_map(static fn (string $key): string => "{$window}.{$key}", $m[1])];
+        }
         self::assertSame([], array_values(array_diff($asked, array_keys($en))));
+        $ofScripts = '/^(window|[a-z]+\.script)\./';
         $unasked = array_diff(array_keys($en), $asked);
-        self::assertSame([], array_values(array_filter($unasked, static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) !== 1)));
+        self::assertSame([], array_values(array_filter($unasked, static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) !== 1 && preg_match($ofScripts, $key) !== 1)));
 
-        $script = (string) file_get_contents(self::SRC . '/Static/js/settings-app.js');
-        preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
-        preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $said);
-        $held = array_filter(array_keys($en), static fn (string $key): bool => str_starts_with($key, 'settings.script.'));
+        $said = [];
+        foreach (['settings', 'notes', 'terminal', 'prompts'] as $window) {
+            $script = (string) file_get_contents(self::SRC . "/Static/js/{$window}-app.js");
+            preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
+            preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $keys);
+            foreach ($keys[1] as $key) {
+                $said[] = \array_key_exists("window.{$key}", $en) ? "window.{$key}" : "{$window}.script.{$key}";
+            }
+        }
         self::assertEqualsCanonicalizing(
-            array_map(static fn (string $key): string => substr($key, strlen('settings.script.')), array_values($held)),
-            array_values(array_unique($said[1])),
-            'the script says what the packs hold for it, and all of it',
+            array_values(preg_grep($ofScripts, array_keys($en)) ?: []),
+            array_values(array_unique($said)),
+            'the scripts say what the packs hold for them, and all of it',
         );
     }
 
@@ -233,7 +244,7 @@ final class OsWordsTest extends TestCase
     /** The Latin words of a Ukrainian text that are no name, no setting and no address. */
     private static function latin(string $text): string
     {
-        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|https|Claude Desktop|UTC/', '', $text);
+        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|https|Claude Desktop|UTC|\bEnter\b/', '', $text);
         preg_match_all('/[A-Za-z]+/', $text, $m);
 
         return implode(' ', $m[0]);

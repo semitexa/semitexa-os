@@ -17,6 +17,7 @@ use Semitexa\Assistant\Domain\Model\SkillManifest;
 use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsSkillText;
 use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -60,15 +61,17 @@ final class TerminalAppHandler implements TypedHandlerInterface
         // would end the block.
         $skillsJson = (string) json_encode($console, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
 
+        $words = OsWords::ofConsole();
         $html = <<<'HTML'
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Terminal</title>
+<html lang="__LANG__"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
 __APP_HEAD__
 <style>
   body.os-app{height:100vh;padding:0;display:flex;flex-direction:column;font:14px/1.55 var(--font-mono)}
   .hint{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--os-hairline);color:var(--os-text-mute);font-family:var(--font-ui)}
   .hint b{color:var(--os-text-3);font-weight:500}
+  #chips{display:flex;flex-wrap:wrap;gap:8px}
   .chip{cursor:pointer;color:var(--accent);border:1px solid rgba(var(--accent-rgb),.35);border-radius:8px;padding:3px 10px}
   .chip:hover{background:rgba(var(--accent-rgb),.12)}
   .out{flex:1;overflow:auto;padding:18px 20px;white-space:pre-wrap}
@@ -80,18 +83,22 @@ __APP_HEAD__
 </style>
 </head>
 <body class="os-app">
-  <div class="hint"><b>console skills:</b> <span id="chips"></span></div>
-  <div class="out" id="out"><span class="muted">Type a skill name and press Enter. Console skills run here — out of the main UI.</span></div>
-  <div class="row"><span>&gt;</span><input id="cmd" placeholder="skill name…" autocomplete="off" autofocus></div>
+  <div class="hint"><b>{{skills}}</b> <span id="chips"></span></div>
+  <div class="out" id="out"><span class="muted">{{how}}</span></div>
+  <div class="row"><span>&gt;</span><input id="cmd" placeholder="{{placeholder}}" autocomplete="off" autofocus></div>
 <script type="application/json" id="terminal-skills">%SKILLS%</script>
+__SCRIPT_WORDS__
 <script src="__TERMINAL_APP_JS__"></script>
 </body></html>
 HTML;
 
         return $resource
-            ->setContent(CspNonce::stamp(strtr($html, [
+            ->setContent(CspNonce::stamp($words->fill($html, 'os.terminal.', [
+                '__LANG__' => $words->lang(),
+                '__TITLE__' => $words->html('os.skills.terminal.title'),
                 '%SKILLS%' => $skillsJson,
                 '__APP_HEAD__' => OsAppHead::html(),
+                '__SCRIPT_WORDS__' => OsAppHead::words($words, 'os.terminal.script.'),
                 '__TERMINAL_APP_JS__' => AssetManager::getUrl('js/terminal-app.js', 'os'),
             ])))
             ->setHeader('Content-Type', 'text/html; charset=utf-8');

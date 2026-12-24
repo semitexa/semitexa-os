@@ -106,6 +106,18 @@ final class SettingsLanguageTest extends TestCase
         foreach (['<h3>Події безпеки</h3>', 'Firefox, Linux', 'Власник підключив агента: Claude Code, дозвіл від Boss', 'Відкрито, але тут не працює: посилання з листів ведуть на museum.example.com через незахищений http', 'Gone (не встановлено)'] as $text) {
             self::assertStringContainsString($text, $html);
         }
+
+        // What its script says is handed over with it, and with that what any window's script may say.
+        /** @var array<string, string> $pack */
+        $pack = json_decode((string) file_get_contents(\dirname(__DIR__, 3) . '/src/Application/View/locales/uk.json'), true);
+        $said = [];
+        foreach ($pack as $key => $text) {
+            if (preg_match('/^(?:settings\.script|window)\.(.+)$/', $key, $name) === 1) {
+                $said[$name[1]] = $text;
+            }
+        }
+        self::assertSame('Ваш сеанс завершено: перезавантажте сторінку та увійдіть.', $said['signed-out'] ?? null);
+        self::assertEquals($said, json_decode((string) \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR)->getElementById('app-words')?->textContent, true));
     }
 
     /** The browser spec signs in as the owner, who has them (settings-language.spec.ts). */

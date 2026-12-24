@@ -11,15 +11,16 @@ function line(html){out.innerHTML+='\n'+html;out.scrollTop=out.scrollHeight}
 async function run(name){
   name=(name||'').trim(); if(!name) return;
   line('<span class="cmd">&gt; '+esc(name)+'</span>');
-  if(!SKILLS.some(function(s){return s.name===name})){ line('<span class="err">unknown console skill: '+esc(name)+'</span>'); return; }
-  line('<span class="muted">running…</span>');
+  if(!SKILLS.some(function(s){return s.name===name})){ line('<span class="err">'+esc(say('unknown',{name:name}))+'</span>'); return; }
+  line('<span class="muted">'+esc(say('running'))+'</span>');
   try{
     var r=await fetch('/os/terminal/run',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({skill:name})});
     var d=await r.json();
+    if(r.status===401){ line('<span class="err">'+esc(say('signed-out'))+'</span>'); return; } // refused by the framework, with a code
     var o=(d.output||'').replace(/\s+$/,'');
-    line(o?esc(o):'<span class="muted">(no output)</span>');
+    line(o?esc(o):'<span class="muted">'+esc(say('no-output'))+'</span>');
     if(d.error) line('<span class="err">'+esc(d.error)+'</span>');
-    line('<span class="muted">exit '+(d.exit_code==null?'?':d.exit_code)+'</span>');
-  }catch(e){ line('<span class="err">'+esc(e.message)+'</span>'); }
+    line('<span class="muted">'+esc(say('exit',{code:d.exit_code==null?'?':d.exit_code}))+'</span>');
+  }catch(e){ line('<span class="err">'+esc(say('no-answer'))+'</span>'); }
 }
 cmd.addEventListener('keydown',function(e){ if(e.key==='Enter'){ var v=cmd.value; cmd.value=''; run(v); } });
