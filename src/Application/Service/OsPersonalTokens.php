@@ -64,15 +64,27 @@ class OsPersonalTokens
     }
 
     /**
-     * Whether new tokens are offered: where MCP is installed, to an account of a site (an
+     * Whether new tokens are offered: where the account's site answers at /mcp, to an account of a site (an
      * Owner belongs to no one site, and a token acts on one; Fable review, os#61).
      */
     public function offered(?PlatformUser $user = null): bool
     {
         return $this->store() !== null
             && isset($this->issuer)
-            && ($this->endpointInstalled ?? class_exists(self::MCP_ENDPOINT))
+            && ($this->endpointInstalled ?? self::hasEndpoint($user))
             && ($user === null || $user->getTenantId() !== '');
+    }
+
+    /** The endpoint may be installed and on some of the app's sites only (MCP_ENDPOINT). */
+    private static function hasEndpoint(?PlatformUser $user): bool
+    {
+        if (!class_exists(self::MCP_ENDPOINT)) {
+            return false;
+        }
+        /** @var array{string, string} $ask a semitexa/mcp from before it could be asked has no such method: there, installed is all there is to know */
+        $ask = [self::MCP_ENDPOINT, 'isServedOn'];
+
+        return $user === null || !is_callable($ask) || $ask($user->getTenantId()) === true;
     }
 
     /**
