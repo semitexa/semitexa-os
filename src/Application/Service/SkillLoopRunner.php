@@ -32,6 +32,7 @@ use Semitexa\Assistant\Domain\Model\SkillEntry;
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
 use Semitexa\Assistant\Domain\Model\SkillScope;
+use Semitexa\Assistant\Exception\PolicyViolationException;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Model\IntentOutcome;
 
@@ -147,39 +148,34 @@ final class SkillLoopRunner
         $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent);
 
         if (!$this->provider()->healthCheck()) {
-            return new IntentOutcome(
+            return $this->reply(new IntentOutcome(
                 intent: $intent,
                 decision: IntentDecision::Error,
+                message: OsReplies::say('model.unreachable', [], 'I cannot reach my language model right now. Please try again in a minute.'),
                 error: 'LLM provider is unreachable at ' . $this->provider()->baseUrl()
                     . '. Ensure Ollama (or your LLM runtime) is running.',
                 providerName: $this->provider()->name(),
                 providerModel: $this->provider()->model(),
-            );
+            ));
         }
 
-        $manifest = $this->manifest($scope);
-
-        $outcome = $this->orchestrate($intent, $manifest, $currentTurnId, $scope);
-
-        $this->session->record($outcome);
-        // User turn already persisted at the top of the loop (crash-safe); append the reply.
-        $this->conversation->append(ConversationStore::ROLE_ASSISTANT, $outcome->displayText(), $this->turnMeta($outcome));
-
-        return $outcome;
+        return $this->reply($this->orchestrate($intent, $this->manifest($scope), $currentTurnId));
     }
 
     /**
-     * Compact per-turn metadata stored alongside an assistant transcript line.
-     *
-     * @return array<string, mixed>
+     * Writes how a turn or an approval ended into the chat, which is all the shell shows of it: an ending that
+     * is not written there is no answer at all. What the person asked for is there since {@see run()} began.
      */
-    private function turnMeta(IntentOutcome $outcome): array
+    private function reply(IntentOutcome $outcome): IntentOutcome
     {
-        return [
+        $this->session->record($outcome);
+        $this->conversation->append(ConversationStore::ROLE_ASSISTANT, $outcome->displayText(), [
             'decision' => $outcome->decision->value,
             'skill' => $outcome->skill,
             'surface' => $outcome->surface()->value,
-        ];
+        ]);
+
+        return $outcome;
     }
 
     /**
@@ -188,16 +184,11 @@ final class SkillLoopRunner
      * is gated ({@see IntentDecision::NeedsConfirmation}) and {@see self::executePipeline()}
      * is called only after approval; otherwise it runs immediately.
      */
-    private function handlePipeline(string $intent, PlannerResponse $response, ScopedSkillManifest $manifest, SkillScope $scope): IntentOutcome
+    private function handlePipeline(string $intent, PlannerResponse $response, ScopedSkillManifest $manifest, SkillTrail $ran): IntentOutcome
     {
         $steps = $response->steps;
         if ($steps === []) {
-            return new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::Error,
-                reason: $response->reason,
-                error: 'Planner proposed a pipeline with no steps.',
-            );
+            return $this->failed($intent, 'Planner proposed a pipeline with no steps.', $ran, $response);
         }
 
         $needsConfirmation = false;
@@ -206,13 +197,7 @@ final class SkillLoopRunner
         foreach ($steps as $step) {
             $entry = $manifest->findSkill($step['skill']);
             if ($entry === null) {
-                return new IntentOutcome(
-                    intent: $intent,
-                    decision: IntentDecision::Error,
-                    reason: $response->reason,
-                    pipeline: $steps,
-                    error: "Pipeline references unknown skill '{$step['skill']}' — rejected.",
-                );
+                return $this->failed($intent, "Pipeline references unknown skill '{$step['skill']}' — rejected.", $ran, $response);
             }
             if ($firstUi === null && $entry->isUi()) {
                 $firstUi = $entry;
@@ -232,25 +217,17 @@ final class SkillLoopRunner
         // one dialog (or asks, if one is already running) rather than spawning a
         // duplicate per step.
         if ($firstUi !== null) {
-            return $this->handleUiSkill($intent, $firstUi, $firstUiArguments, $response->reason, $response->confidence);
+            return $this->handleUiSkill($intent, $firstUi, $firstUiArguments, $response, $ran);
         }
 
         if ($needsConfirmation) {
-            return new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::NeedsConfirmation,
-                reason: $response->reason,
-                skill: $steps[0]['skill'],
-                confidence: $response->confidence,
-                pipeline: $steps,
-                providerName: $this->provider()->name(),
-                providerModel: $this->provider()->model(),
-            );
+            // The shell approves a chain of one as the skill it is, by name and arguments.
+            $only = count($steps) === 1 ? $steps[0] : null;
+
+            return $this->awaitingApproval($intent, $steps[0]['skill'], $only['arguments'] ?? [], $response, $ran, $only === null ? $steps : []);
         }
 
-        // run() records the conversation turn for this intent, so the internal
-        // call must not (else the executed pipeline turn would be logged twice).
-        return $this->executePipeline($intent, $steps, $scope, recordTurn: false);
+        return $this->runChain($intent, $steps, $manifest, $ran);
     }
 
     /**
@@ -258,62 +235,49 @@ final class SkillLoopRunner
      * and return a single combined {@see IntentOutcome} (the Observe payload).
      *
      * @param list<array{skill: string, arguments: array<string, mixed>}> $steps
-     * @param bool $recordTurn whether to log this as its own conversation/session
-     *                         turn — false when {@see self::run()} already records
-     *                         the turn for the same intent (internal call)
      */
-    public function executePipeline(string $intent, array $steps, SkillScope $scope, bool $recordTurn = true): IntentOutcome
+    public function executePipeline(string $intent, array $steps, SkillScope $scope): IntentOutcome
     {
-        $manifest = $this->manifest($scope);
-        $outputs = [];
-        $ran = [];
-        $lastExit = 0;
-        $error = null;
+        return $this->reply($this->runChain($intent, $steps, $this->manifest($scope), new SkillTrail()));
+    }
 
+    /** @param list<array{skill: string, arguments: array<string, mixed>}> $steps */
+    private function runChain(string $intent, array $steps, ScopedSkillManifest $manifest, SkillTrail $ran): IntentOutcome
+    {
+        // Asked about every step before the first one runs: a chain rejected half way has already done something.
         foreach ($steps as $step) {
-            $skill = $step['skill'];
-            $entry = $manifest->findSkill($skill);
-            if ($entry === null) {
-                return new IntentOutcome(
-                    intent: $intent,
-                    decision: IntentDecision::Error,
-                    pipeline: $steps,
-                    error: "Unknown skill '{$skill}' in pipeline — rejected.",
-                );
+            if ($manifest->findSkill($step['skill']) === null) {
+                return $this->failed($intent, "Unknown skill '{$step['skill']}' in pipeline — rejected, no step was run.", $ran);
             }
+        }
 
-            $arguments = $step['arguments'] ?? [];
+        foreach ($steps as $i => $step) {
+            $ran = $this->runSkill($step['skill'], $step['arguments'], $manifest, $ran);
+            if ($ran->last()?->isSuccess() !== true) {
+                return $this->executed($intent, $ran, notRun: array_column(array_slice($steps, $i + 1), 'skill'));
+            }
+        }
+
+        return $this->executed($intent, $ran);
+    }
+
+    /**
+     * Runs one skill and adds it to $ran. What the executor refuses (a missing argument, one the skill does not
+     * take) is a step that failed, for the planner to put right and the person to read, not a request that broke.
+     *
+     * @param array<string, mixed> $arguments
+     */
+    private function runSkill(string $skill, array $arguments, ScopedSkillManifest $manifest, SkillTrail $ran): SkillTrail
+    {
+        $entry = $manifest->findSkill($skill);
+        $skill = $entry->name ?? $skill;
+        try {
             $result = $this->executor()->execute($skill, $arguments, $manifest, $this->channelFor($entry));
-
-            $ran[] = ['skill' => $skill, 'arguments' => $arguments];
-            $outputs[] = '» ' . $skill . "\n" . trim((string) $result->output);
-
-            if ($result->exitCode !== 0) {
-                $lastExit = $result->exitCode;
-                $error = $result->error;
-                break; // stop the chain on first failure
-            }
+        } catch (PolicyViolationException $e) {
+            $result = new ExecutionResult(skill: $skill, exitCode: 1, output: '', approved: false, error: $e->getMessage());
         }
 
-        $outcome = new IntentOutcome(
-            intent: $intent,
-            decision: IntentDecision::Executed,
-            skill: null,
-            exitCode: $lastExit,
-            output: implode("\n\n", $outputs),
-            error: $error,
-            providerName: $this->provider()->name(),
-            providerModel: $this->provider()->model(),
-            pipeline: $ran,
-        );
-
-        if ($recordTurn) {
-            $this->session->record($outcome);
-            $this->conversation->append(ConversationStore::ROLE_USER, $intent);
-            $this->conversation->append(ConversationStore::ROLE_ASSISTANT, $outcome->displayText(), $this->turnMeta($outcome));
-        }
-
-        return $outcome;
+        return $ran->with($skill, $arguments, $result);
     }
 
     /**
@@ -327,23 +291,16 @@ final class SkillLoopRunner
     {
         $manifest = $this->manifest($scope);
         $entry = $manifest->findSkill($skill);
-        if ($entry === null) {
-            return new IntentOutcome(
+
+        return $this->reply($entry === null
+            ? new IntentOutcome(
                 intent: $intent,
                 decision: IntentDecision::Error,
                 skill: $skill,
                 arguments: $arguments,
                 error: "Unknown skill '{$skill}' — rejected.",
-            );
-        }
-
-        $outcome = $this->execute($intent, $skill, $arguments, $entry->riskLevel->value, null, $manifest);
-        $this->session->record($outcome);
-        // The user's intent + the proposal were recorded when the gate was
-        // raised; here we append only the executed result of the approval.
-        $this->conversation->append(ConversationStore::ROLE_ASSISTANT, $outcome->displayText(), $this->turnMeta($outcome));
-
-        return $outcome;
+            )
+            : $this->executed($intent, $this->runSkill($skill, $arguments, $manifest, new SkillTrail()), riskLevel: $entry->riskLevel->value));
     }
 
     /**
@@ -367,18 +324,16 @@ final class SkillLoopRunner
      * real chain; the weak local model stays effectively single-shot — degraded,
      * but never worse than the pre-loop behavior.
      */
-    private function orchestrate(string $intent, ScopedSkillManifest $manifest, string $currentTurnId, SkillScope $scope): IntentOutcome
+    private function orchestrate(string $intent, ScopedSkillManifest $manifest, string $currentTurnId): IntentOutcome
     {
         $maxSteps = $this->maxAgentSteps();
 
         $working = $this->plannerHistory($intent, $currentTurnId); // summary + verbatim window
         $userMessage = $intent;
 
-        /** @var list<array{skill: string, arguments: array<string, mixed>, result: ExecutionResult}> $steps */
-        $steps = [];
+        $ran = new SkillTrail();
         /** @var list<array{skill: string, arguments: array<string, mixed>}> $executedCalls */
         $executedCalls = [];
-        $observations = [];
         $lastConfidence = null;
 
         for ($step = 1; $step <= $maxSteps; $step++) {
@@ -388,34 +343,26 @@ final class SkillLoopRunner
             // Terminal replies — return the assistant's decision as the final outcome,
             // carrying the skills already run this turn so the shell shows the trail.
             if ($response->type === PlannerResponseType::Answer) {
-                return $this->observe($intent, IntentDecision::Answer, $response, $this->pipelineOf($steps));
+                return $this->observe($intent, IntentDecision::Answer, $response, $ran);
             }
             if ($response->type === PlannerResponseType::Ask) {
-                return $this->observe($intent, IntentDecision::Ask, $response, $this->pipelineOf($steps));
+                return $this->observe($intent, IntentDecision::Ask, $response, $ran);
             }
             if ($response->type === PlannerResponseType::Refuse) {
-                return $this->observe($intent, IntentDecision::Refuse, $response, $this->pipelineOf($steps));
+                return $this->observe($intent, IntentDecision::Refuse, $response, $ran);
             }
             if ($response->type === PlannerResponseType::ProposePipeline) {
-                return $this->handlePipeline($intent, $response, $manifest, $scope);
+                return $this->handlePipeline($intent, $response, $manifest, $ran);
             }
 
             // ProposeSkill.
             $skill = $response->skill;
             if ($skill === null) {
-                return $this->finalize($intent, $steps, $lastConfidence, 'Planner proposed a skill but did not name one.');
+                return $this->failed($intent, 'Planner proposed a skill but did not name one.', $ran, $response);
             }
             $entry = $manifest->findSkill($skill);
             if ($entry === null) {
-                return new IntentOutcome(
-                    intent: $intent,
-                    decision: IntentDecision::Error,
-                    skill: $skill,
-                    arguments: $response->arguments,
-                    reason: $response->reason,
-                    pipeline: $this->pipelineOf($steps),
-                    error: "Planner proposed unknown skill '{$skill}' — rejected.",
-                );
+                return $this->failed($intent, "Planner proposed unknown skill '{$skill}' — rejected.", $ran, $response);
             }
             // Canonicalize: findSkill() tolerates model drift ('attach_folder' for
             // 'attach-folder'), but everything downstream must see ONE canonical name.
@@ -424,21 +371,10 @@ final class SkillLoopRunner
             // UI + confirmation skills hand off to the user, so they can't be
             // auto-continued — return them as terminal outcomes (single-shot parity).
             if ($entry->isUi()) {
-                return $this->handleUiSkill($intent, $entry, $response->arguments, $response->reason, $response->confidence);
+                return $this->handleUiSkill($intent, $entry, $response->arguments, $response, $ran);
             }
             if ($entry->confirmation !== AiConfirmationMode::Never) {
-                return new IntentOutcome(
-                    intent: $intent,
-                    decision: IntentDecision::NeedsConfirmation,
-                    reason: $response->reason,
-                    skill: $skill,
-                    arguments: $response->arguments,
-                    riskLevel: $entry->riskLevel->value,
-                    confidence: $response->confidence,
-                    pipeline: $this->pipelineOf($steps),
-                    providerName: $this->provider()->name(),
-                    providerModel: $this->provider()->model(),
-                );
+                return $this->awaitingApproval($intent, $skill, $response->arguments, $response, $ran, riskLevel: $entry->riskLevel->value);
             }
 
             // Loop guard: an identical re-proposal means the model is spinning —
@@ -455,8 +391,7 @@ final class SkillLoopRunner
             }
             $executedCalls[] = $call;
 
-            $result = $this->executor()->execute($skill, $response->arguments, $manifest, $this->channelFor($entry));
-            $steps[] = ['skill' => $skill, 'arguments' => $response->arguments, 'result' => $result];
+            $ran = $this->runSkill($skill, $response->arguments, $manifest, $ran);
 
             // Fold results into a fresh USER message every step — $working (the
             // plannerHistory() context) is NEVER mutated mid-loop. Two reasons:
@@ -467,11 +402,11 @@ final class SkillLoopRunner
             // every step from here on — not a conformant multi-turn shape.
             // Repeating the intent alongside the running results keeps exactly
             // one user-role message per call and never loses the original ask.
-            $observations[] = $this->observationLine($skill, $result);
-            $userMessage = $intent . "\n\nResults so far:\n" . implode("\n\n", $observations) . "\n\n" . $this->continueNudge();
+            $userMessage = $intent . "\n\nResults so far:\n" . $ran->observations() . "\n\n" . $this->continueNudge();
         }
 
-        return $this->finalize($intent, $steps, $lastConfidence);
+        // The step budget is spent, or the planner repeats itself: report what ran.
+        return $this->executed($intent, $ran, $lastConfidence);
     }
 
     /**
@@ -492,10 +427,9 @@ final class SkillLoopRunner
         return 1;
     }
 
-    /** Cap on how much of a skill's output is fed back as an observation. */
-    private const OBSERVATION_MAX_CHARS = 1500;
-
     private ?PromptRenderer $promptRenderer = null;
+
+    private ?PersonaRegistry $personas = null;
 
     /** The continue-or-answer nudge, resolved from the prompt catalog. */
     private function continueNudge(): string
@@ -514,30 +448,6 @@ final class SkillLoopRunner
     private function promptRenderer(): PromptRenderer
     {
         return $this->promptRenderer ??= new PromptRenderer();
-    }
-
-    /**
-     * One skill's contribution to the running progress note fed back to the
-     * planner: the skill's (bounded) output, or its error. The continue-or-answer
-     * nudge is appended once by the caller around the joined lines.
-     */
-    private function observationLine(string $skill, ExecutionResult $result): string
-    {
-        if ($result->exitCode !== 0) {
-            $error = trim((string) $result->error);
-
-            return "The skill `{$skill}` failed with: " . ($error !== '' ? $error : 'unknown error');
-        }
-
-        $output = trim($result->output);
-        if (mb_strlen($output) > self::OBSERVATION_MAX_CHARS) {
-            $output = mb_substr($output, 0, self::OBSERVATION_MAX_CHARS) . "\n…(truncated)";
-        }
-        if ($output === '') {
-            $output = '(the skill produced no output)';
-        }
-
-        return "Result of skill `{$skill}`:\n{$output}";
     }
 
     /**
@@ -563,96 +473,76 @@ final class SkillLoopRunner
     }
 
     /**
-     * The executed skill chain as the {@see IntentOutcome::$pipeline} trail.
+     * The outcome of skills that ran, the last of them to its end or to its failure: one skill reads as that
+     * skill, a chain combines what every step said and lists them in `pipeline`.
      *
-     * @param list<array{skill: string, arguments: array<string, mixed>, result: ExecutionResult}> $steps
-     * @return list<array{skill: string, arguments: array<string, mixed>}>
+     * @param list<string> $notRun the steps a stopped chain did not reach
      */
-    private function pipelineOf(array $steps): array
+    private function executed(string $intent, SkillTrail $ran, ?float $confidence = null, ?string $riskLevel = null, array $notRun = []): IntentOutcome
     {
-        return array_map(
-            static fn (array $step): array => ['skill' => $step['skill'], 'arguments' => $step['arguments']],
-            $steps,
-        );
-    }
-
-    /**
-     * Build the final outcome when the loop ends by exhausting its step budget (or
-     * a spinning guard) rather than on a terminal answer: report what actually ran.
-     * A single skill reads exactly like the old single-shot Executed outcome; a
-     * chain combines every step's output and lists the trail in `pipeline`.
-     *
-     * @param list<array{skill: string, arguments: array<string, mixed>, result: ExecutionResult}> $steps
-     */
-    private function finalize(string $intent, array $steps, ?float $confidence, ?string $error = null): IntentOutcome
-    {
-        // A malformed planner reply (e.g. propose_skill with no name) must surface
-        // as an error EVEN IF earlier steps in this same chain already executed
-        // successfully — falling through to report the last good step as the
-        // whole turn's result would silently hide that the planner malfunctioned
-        // partway through. `pipeline` still carries whatever DID run, so the
-        // caller sees the partial progress alongside the error.
-        if ($error !== null) {
-            return new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::Error,
-                confidence: $confidence,
-                error: $error,
-                pipeline: $this->pipelineOf($steps),
-                providerName: $this->provider()->name(),
-                providerModel: $this->provider()->model(),
-            );
+        $steps = $ran->pipeline();
+        $last = $ran->last();
+        if ($last === null) {
+            return $this->failed($intent, 'The assistant could not act on this request.', $ran);
         }
-
-        if ($steps === []) {
-            return new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::Error,
-                confidence: $confidence,
-                error: 'The assistant could not act on this request.',
-            );
-        }
-
-        $last = $steps[count($steps) - 1]['result'];
-        $single = count($steps) === 1;
-        // A failed step's contribution shows its error, not its (likely empty or
-        // irrelevant) output — otherwise a mid-chain failure is silently omitted
-        // from the combined trail, making the pipeline read as if it fully succeeded.
-        $combined = implode("\n\n", array_map(
-            fn (array $step): string => '» ' . $step['skill'] . "\n" . $this->stepDisplayText($step['result']),
-            $steps,
-        ));
+        $only = count($steps) === 1 && $notRun === [] ? $steps[0] : null;
 
         return new IntentOutcome(
             intent: $intent,
             decision: IntentDecision::Executed,
-            skill: $single ? $steps[0]['skill'] : null,
-            arguments: $single ? $steps[0]['arguments'] : [],
+            skill: $only['skill'] ?? null,
+            arguments: $only['arguments'] ?? [],
+            riskLevel: $riskLevel,
             confidence: $confidence,
             exitCode: $last->exitCode,
-            output: $single ? $last->output : $combined,
+            output: $ran->report($notRun),
             error: $last->error,
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
-            pipeline: $this->pipelineOf($steps),
+            pipeline: $steps,
+        );
+    }
+
+    /** The outcome of a turn the planner or a caller got wrong. What had run by then is said, never hidden behind the error. */
+    private function failed(string $intent, string $error, SkillTrail $ran, ?PlannerResponse $response = null): IntentOutcome
+    {
+        return new IntentOutcome(
+            intent: $intent,
+            decision: IntentDecision::Error,
+            message: $ran->before($error),
+            reason: $response?->reason,
+            skill: $response?->skill,
+            arguments: $response->arguments ?? [],
+            confidence: $response?->confidence,
+            error: $error,
+            providerName: $this->provider()->name(),
+            providerModel: $this->provider()->model(),
+            pipeline: $ran->pipeline(),
         );
     }
 
     /**
-     * One step's contribution to {@see finalize()}'s combined multi-step text: the
-     * step's output on success, or its error on failure — mirrors
-     * {@see observationLine()}'s success/failure branching so a mid-chain failure
-     * is visible in the pipeline trail instead of silently reading as blank output.
+     * The outcome that asks the person first. `pipeline` is only ever the chain to approve, empty for a single
+     * skill: the shell runs what stands there, so the skills that ran already go into the message instead.
+     *
+     * @param array<string, mixed> $arguments
+     * @param list<array{skill: string, arguments: array<string, mixed>}> $chain
      */
-    private function stepDisplayText(ExecutionResult $result): string
+    private function awaitingApproval(string $intent, string $skill, array $arguments, PlannerResponse $response, SkillTrail $ran, array $chain = [], ?string $riskLevel = null): IntentOutcome
     {
-        if ($result->exitCode !== 0) {
-            $error = trim((string) $result->error);
-
-            return '(failed) ' . ($error !== '' ? $error : 'unknown error');
-        }
-
-        return trim($result->output);
+        return new IntentOutcome(
+            intent: $intent,
+            decision: IntentDecision::NeedsConfirmation,
+            message: $ran->last() === null ? null : $ran->before((string) $response->reason),
+            reason: $response->reason,
+            skill: $skill,
+            arguments: $arguments,
+            riskLevel: $riskLevel,
+            confidence: $response->confidence,
+            providerName: $this->provider()->name(),
+            providerModel: $this->provider()->model(),
+            pipeline: $chain,
+        );
     }
 
     /**
@@ -668,8 +558,8 @@ final class SkillLoopRunner
         string $intent,
         SkillEntry $entry,
         array $arguments,
-        ?string $reason,
-        ?float $confidence,
+        PlannerResponse $response,
+        SkillTrail $ran,
     ): IntentOutcome {
         $applied = UiSkillDialog::query($entry, $arguments);
         $entryUrl = UiSkillDialog::entryUrl($entry->entry, $applied);
@@ -679,9 +569,9 @@ final class SkillLoopRunner
                 intent: $intent,
                 decision: IntentDecision::DialogExists,
                 skill: $entry->name,
-                reason: $reason,
-                message: $entry->name . ' is already open. Open another, or switch to the one in Focus?',
-                confidence: $confidence,
+                reason: $response->reason,
+                message: $ran->before($entry->name . ' is already open. Open another, or switch to the one in Focus?'),
+                confidence: $response->confidence,
                 providerName: $this->provider()->name(),
                 providerModel: $this->provider()->model(),
                 // The matched target, exactly as the open branch reports it.
@@ -704,9 +594,9 @@ final class SkillLoopRunner
             intent: $intent,
             decision: IntentDecision::OpenDialog,
             skill: $entry->name,
-            reason: $reason,
-            message: 'Opened ' . $entry->name . ' in Focus.',
-            confidence: $confidence,
+            reason: $response->reason,
+            message: $ran->before('Opened ' . $entry->name . ' in Focus.'),
+            confidence: $response->confidence,
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
             // What it was opened WITH, not what was proposed — see UiSkillDialog.
@@ -715,58 +605,23 @@ final class SkillLoopRunner
         );
     }
 
-
-
-
     /**
-     * @param array<string, scalar|null> $arguments
+     * The outcome of a turn the assistant ends in its own words. An answer is worded from what the skills
+     * returned; a question or a refusal is not, so the skills that ran are named before it.
      */
-    private function execute(
-        string $intent,
-        string $skill,
-        array $arguments,
-        ?string $riskLevel,
-        ?float $confidence,
-        ScopedSkillManifest $manifest,
-    ): IntentOutcome {
-        $entry = $manifest->findSkill($skill);
-        $result = $this->executor()->execute($skill, $arguments, $manifest, $this->channelFor($entry));
+    private function observe(string $intent, IntentDecision $decision, PlannerResponse $response, SkillTrail $ran): IntentOutcome
+    {
+        $message = $response->message ?? $response->reason;
 
-        return new IntentOutcome(
-            intent: $intent,
-            decision: IntentDecision::Executed,
-            skill: $skill,
-            arguments: $arguments,
-            riskLevel: $riskLevel,
-            confidence: $confidence,
-            exitCode: $result->exitCode,
-            output: $result->output,
-            error: $result->error,
-            providerName: $this->provider()->name(),
-            providerModel: $this->provider()->model(),
-        );
-    }
-
-    /**
-     * @param list<array{skill: string, arguments: array<string, mixed>}> $pipeline
-     *        the skills already run this turn before the assistant settled on a
-     *        non-executing reply (empty for a plain single-shot answer/ask/refuse)
-     */
-    private function observe(
-        string $intent,
-        IntentDecision $decision,
-        PlannerResponse $response,
-        array $pipeline = [],
-    ): IntentOutcome {
         return new IntentOutcome(
             intent: $intent,
             decision: $decision,
-            message: $response->message ?? $response->reason,
+            message: $decision === IntentDecision::Answer ? $message : $ran->before($message),
             reason: $response->reason,
             confidence: $response->confidence,
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
-            pipeline: $pipeline,
+            pipeline: $ran->pipeline(),
         );
     }
 
@@ -1080,7 +935,7 @@ final class SkillLoopRunner
      */
     private function plannerPersona(): string
     {
-        $persona = (new PersonaRegistry())->framing('os');
+        $persona = ($this->personas ??= new PersonaRegistry())->framing('os');
         // The same answer the shell's strings and her name are built from —
         // SEMITEXA_OS_LOCALE included. A language a project added with its own
         // pack is named as it names itself.

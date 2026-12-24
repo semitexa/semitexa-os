@@ -1,0 +1,305 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Service;
+
+require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Assistant\Application\Service\PersonaRegistry;
+use Semitexa\Assistant\Application\Service\SkillExecutor;
+use Semitexa\Assistant\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Domain\Enum\AiArgumentPolicy;
+use Semitexa\Assistant\Domain\Enum\AiConfirmationMode;
+use Semitexa\Assistant\Domain\Enum\AiExecutionKind;
+use Semitexa\Assistant\Domain\Enum\AiRiskLevel;
+use Semitexa\Assistant\Domain\Model\ScopedSkillManifest;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Assistant\Domain\Model\SkillManifest;
+use Semitexa\Assistant\Domain\Model\SkillScope;
+use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Http\Client\FakeHttpClient;
+use Semitexa\Core\Http\Client\HttpResponse;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolResult;
+use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Os\Application\Service\OpenDialogStore;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\SkillLoopRunner;
+use Semitexa\Os\Domain\Enum\IntentDecision;
+use Semitexa\Os\Domain\Model\IntentOutcome;
+use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Symfony\Component\Console\Application;
+
+/**
+ * The chat is all a person sees of a turn: the shell takes its cards away and shows the conversation. So what
+ * is written there has to say what was done, or it is asked for a second time.
+ *
+ * The skills and the model are played: the real runner, executor and conversation are behind them.
+ */
+final class ChatSaysWhatRanTest extends TestCase
+{
+    use HasAnOsChat;
+
+    private FakeHttpClient $model;
+
+    /** Classes that exist, for skills that do not: the executor asks for the class, the test plays the skill. */
+    private const PLAYED = [
+        'first' => \stdClass::class,
+        'second' => \ArrayObject::class,
+        'third' => \SplObjectStorage::class,
+        'sell' => \SplStack::class,
+        'Desk' => \SplQueue::class,
+    ];
+
+    /** @var array<string, ToolResult> what a skill answers, by its name; one not named here says "<name> is done." */
+    private array $answers = [];
+
+    /** @var list<string> the skills that were run, in order */
+    private array $ran = [];
+
+    #[Test]
+    public function a_skill_that_failed_is_not_reported_as_run(): void
+    {
+        $this->answers = ['os:status' => ToolResult::error('The console is not there.')];
+
+        $outcome = $this->runner()->approveAndExecute('how is the console?', 'os:status', [], SkillScope::unrestricted());
+
+        self::assertSame([IntentDecision::Executed, 1, 'The console is not there.'], [$outcome->decision, $outcome->exitCode, $outcome->error]);
+        self::assertSame(['assistant: (failed) The console is not there.'], $this->said());
+    }
+
+    #[Test]
+    public function a_chain_that_stopped_says_what_ran_what_failed_and_what_did_not_run(): void
+    {
+        $this->answers = ['recall' => ToolResult::error('Nothing is known about Anna.')];
+
+        $outcome = $this->runner()->executePipeline('look at Anna', [
+            ['skill' => 'os:status', 'arguments' => []],
+            ['skill' => 'recall', 'arguments' => ['query' => 'Anna']],
+            ['skill' => 'set-user-name', 'arguments' => ['name' => 'Anna']],
+            ['skill' => 'os:updates', 'arguments' => []],
+        ], SkillScope::unrestricted());
+
+        self::assertSame(['os:status', 'recall'], $this->ran);
+        self::assertSame([1, 'Nothing is known about Anna.', ['os:status', 'recall']], [$outcome->exitCode, $outcome->error, array_column($outcome->pipeline, 'skill')]);
+        self::assertSame(
+            ["assistant: » os:status\nos:status is done.\n\n» recall\n(failed) Nothing is known about Anna.\n\nNot run: set-user-name, os:updates."],
+            $this->said(),
+        );
+    }
+
+    /** @return iterable<string, array{array{skill: string, arguments: array<string, mixed>}, list<string>, string}> */
+    public static function refusedSteps(): iterable
+    {
+        // Known before anything runs, so nothing runs: a chain rejected half way has already done something.
+        yield 'a skill this person does not have' => [
+            ['skill' => 'sell-the-house', 'arguments' => []],
+            [],
+            "Unknown skill 'sell-the-house' in pipeline — rejected, no step was run.",
+        ];
+        // The executor's own refusals came out as a 500, after the steps before had run.
+        yield 'an argument the skill does not take' => [
+            ['skill' => 'recall', 'arguments' => ['query' => 'Anna', 'delete' => true]],
+            ['os:status'],
+            "» os:status\nos:status is done.\n\n» recall\n(failed) Argument 'delete' is not allowlisted for skill 'recall'.\n\nNot run: os:updates.",
+        ];
+    }
+
+    /**
+     * @param array{skill: string, arguments: array<string, mixed>} $refused
+     * @param list<string> $ran
+     */
+    #[Test]
+    #[DataProvider('refusedSteps')]
+    public function a_step_that_may_not_run_is_answered_with_what_ran_before_it(array $refused, array $ran, string $said): void
+    {
+        $this->runner()->executePipeline('do it all', [
+            ['skill' => 'os:status', 'arguments' => []],
+            $refused,
+            ['skill' => 'os:updates', 'arguments' => []],
+        ], SkillScope::unrestricted());
+
+        self::assertSame([$ran, ['assistant: ' . $said]], [$this->ran, $this->said()]);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function refusedApprovals(): iterable
+    {
+        yield 'a skill this person does not have' => ['sell-the-house', "Unknown skill 'sell-the-house' — rejected."];
+        yield 'an argument the skill does not take' => ['os:status', "(failed) Skill 'os:status' does not accept arguments."];
+    }
+
+    #[Test]
+    #[DataProvider('refusedApprovals')]
+    public function an_approval_that_is_refused_is_answered_too(string $skill, string $said): void
+    {
+        $this->runner()->approveAndExecute('do it', $skill, ['loudly' => true], SkillScope::unrestricted());
+
+        self::assertSame([[], ['assistant: ' . $said]], [$this->ran, $this->said()]);
+    }
+
+    /** The shell approves what stands in `pipeline`: with the skills that ran there, it ran those again and not the one approved. */
+    #[Test]
+    public function an_approval_after_two_skills_ran_is_for_the_skill_it_names(): void
+    {
+        $outcome = $this->turn(['call' => 'first'], ['call' => 'second'], ['call' => 'sell', 'with' => ['price' => '1']]);
+
+        self::assertSame(
+            [IntentDecision::NeedsConfirmation, 'sell', ['price' => '1'], []],
+            [$outcome->decision, $outcome->skill, $outcome->arguments, $outcome->pipeline],
+        );
+        self::assertSame(['first', 'second'], $this->ran);
+        self::assertSame("Already done: first, second.\n\nTool call: sell", $outcome->message);
+    }
+
+    #[Test]
+    public function a_chain_of_one_is_approved_with_its_arguments(): void
+    {
+        $sell = ['skill' => 'sell', 'arguments' => ['price' => '1']];
+        $first = ['skill' => 'first', 'arguments' => []];
+
+        $one = $this->turn(['chain' => [$sell]]);
+        self::assertSame(['sell', ['price' => '1'], [], null], [$one->skill, $one->arguments, $one->pipeline, $one->message]);
+
+        $two = $this->turn(['chain' => [$first, $sell]]);
+        self::assertSame([[], [$first, $sell], null], [$two->arguments, $two->pipeline, $two->message]);
+        self::assertSame([], $this->ran);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, IntentDecision, string}> */
+    public static function endings(): iterable
+    {
+        yield 'a question' => [['call' => 'ask_user', 'with' => ['message' => 'At what time?']], IntentDecision::Ask, "Already done: first. Failed: second.\n\nAt what time?"];
+        yield 'a refusal' => [['call' => 'refuse_request', 'with' => ['message' => 'Not that.']], IntentDecision::Refuse, "Already done: first. Failed: second.\n\nNot that."];
+        yield 'a window' => [['call' => 'Desk'], IntentDecision::OpenDialog, "Already done: first. Failed: second.\n\nOpened Desk in Focus."];
+        yield 'a chain nobody can run' => [['chain' => [['skill' => 'nothing', 'arguments' => []]]], IntentDecision::Error, "Already done: first. Failed: second.\n\nPipeline references unknown skill 'nothing' — rejected."];
+        yield 'a chain that needs nobody' => [
+            ['chain' => [['skill' => 'third', 'arguments' => []]]],
+            IntentDecision::Executed,
+            "» first\nfirst is done.\n\n» second\n(failed) Closed.\n\n» third\nthird is done.",
+        ];
+        // The planner words an answer from what the skills returned.
+        yield 'an answer' => [['call' => 'final_answer', 'with' => ['message' => 'First is done, second is closed.']], IntentDecision::Answer, 'First is done, second is closed.'];
+    }
+
+    /** @param array<string, mixed> $end */
+    #[Test]
+    #[DataProvider('endings')]
+    public function a_turn_that_ends_otherwise_says_what_it_did_before(array $end, IntentDecision $decision, string $said): void
+    {
+        $this->answers = ['second' => ToolResult::error('Closed.')];
+
+        $outcome = $this->turn(['call' => 'first'], ['call' => 'second'], $end);
+
+        self::assertSame([$decision, $said], [$outcome->decision, $outcome->displayText()]);
+    }
+
+    #[Test]
+    public function a_model_that_cannot_be_reached_is_said_in_the_chat(): void
+    {
+        $this->runner(reachable: false)->run('hello', SkillScope::unrestricted());
+
+        $chat = $this->said();
+        // Both were written within one millisecond here, and the ids of one millisecond are in no order.
+        sort($chat);
+        self::assertSame(
+            ['assistant: I cannot reach my language model right now. Please try again in a minute.', 'user: hello'],
+            $chat,
+        );
+    }
+
+    /**
+     * One turn over a manifest of its own, the planner playing $plays in order: a tool call, or a chain in the
+     * text form a planner without tools answers in.
+     *
+     * @param array{call?: string, with?: array<string, mixed>, chain?: list<array{skill: string, arguments: array<string, mixed>}>} ...$plays
+     */
+    private function turn(array ...$plays): IntentOutcome
+    {
+        $runner = $this->runner();
+        foreach ($plays as $play) {
+            $part = isset($play['chain'])
+                ? ['text' => json_encode(['type' => 'propose_pipeline', 'steps' => $play['chain']])]
+                : ['functionCall' => ['name' => $play['call'] ?? '', 'args' => $play['with'] ?? []]];
+            $this->model->queue(HttpResponse::make(200, (string) json_encode(['candidates' => [['content' => ['parts' => [$part]]]]])));
+        }
+        $skills = array_map(self::skill(...), array_keys(self::PLAYED));
+        $manifest = new ScopedSkillManifest(new SkillManifest('test', '', $skills), SkillLoopRunner::OS_CHANNELS);
+        $outcome = (new \ReflectionMethod($runner, 'orchestrate'))->invoke($runner, 'do it', $manifest, '');
+        self::assertInstanceOf(IntentOutcome::class, $outcome);
+
+        return $outcome;
+    }
+
+    private static function skill(string $name): SkillEntry
+    {
+        return new SkillEntry(
+            name: $name,
+            sourceCommand: null,
+            summary: $name,
+            useWhen: '',
+            avoidWhen: '',
+            riskLevel: AiRiskLevel::Low,
+            confirmation: $name === 'sell' ? AiConfirmationMode::Always : AiConfirmationMode::Never,
+            supportsDryRun: false,
+            argumentPolicy: AiArgumentPolicy::All,
+            inputs: [],
+            channels: [$name === 'Desk' ? 'ui' : 'web'],
+            executionKind: AiExecutionKind::DirectCommand,
+            skillClass: self::PLAYED[$name],
+            entry: $name === 'Desk' ? '/os/app/desk' : null,
+        );
+    }
+
+    private function runner(bool $reachable = true): SkillLoopRunner
+    {
+        $this->model = (new FakeHttpClient())->when('GET', '#/models/#', HttpResponse::make($reachable ? 200 : 503, '{"name":"played"}'));
+        $gemini = $this->createWithDependencies(GeminiProvider::class, [
+            'apiKey' => 'k', 'baseUrl' => 'https://gemini.test', 'model' => 'played', 'timeout' => 5, 'maxRetries' => 0,
+            'connectTimeout' => 1, 'contextCache' => false, 'contextCacheTtl' => 1, 'contextCacheMinChars' => 1, 'http' => $this->model,
+        ]);
+        $settings = $this->createStub(SettingsStoreInterface::class);
+        $runner = $this->createWithDependencies(SkillLoopRunner::class, [
+            ...$this->osChat($gemini),
+            'scopes' => new TenantSkillScope(),
+            'dialogs' => $this->createWithDependencies(OpenDialogStore::class, ['settings' => $settings]),
+            'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings]),
+            // The OS persona reads the site's own settings and graph; what the model is told is not the question here.
+            'personas' => new PersonaRegistry($this->createStub(ClassDiscovery::class)),
+        ]);
+        $names = array_flip(self::PLAYED);
+        foreach ((new TenantSkillScope())->manifestFor(SkillScope::unrestricted(), SkillLoopRunner::OS_CHANNELS)->skills() as $skill) {
+            $names[(string) $skill->skillClass] = $skill->name;
+        }
+        $played = fn (string $name): ToolResult => $this->play($name);
+        (new \ReflectionProperty($runner, 'executor'))->setValue($runner, new SkillExecutor(
+            new Application(),
+            static fn (string $class): ToolInterface => new class ($names[$class] ?? $class, $played) implements ToolInterface {
+                /** @param \Closure(string): ToolResult $played */
+                public function __construct(private readonly string $name, private readonly \Closure $played)
+                {
+                }
+
+                public function call(array $arguments, ToolCall $call): ToolResult
+                {
+                    return ($this->played)($this->name);
+                }
+            },
+        ));
+
+        return $runner;
+    }
+
+    private function play(string $name): ToolResult
+    {
+        $this->ran[] = $name;
+
+        return $this->answers[$name] ?? ToolResult::text($name . ' is done.');
+    }
+}

@@ -30,12 +30,17 @@ final class OsSessionStore
     protected SettingsStoreInterface $settings;
 
     /**
-     * Record a terminal, meaningful outcome (a skill ran or the assistant
+     * Record a terminal, meaningful outcome (a skill did its work or the assistant
      * answered). Best-effort — never let session logging break the loop.
      */
     public function record(IntentOutcome $outcome): void
     {
         if (!in_array($outcome->decision, [IntentDecision::Executed, IntentDecision::Answer, IntentDecision::OpenDialog], true)) {
+            return;
+        }
+        // A skill that failed did nothing to come back to: kept here, it was the last thing the person had done
+        // and a habit offered to them again (CodeRabbit, os#85). The chat says how it failed.
+        if ($outcome->decision === IntentDecision::Executed && ($outcome->exitCode ?? 0) !== 0) {
             return;
         }
 

@@ -119,6 +119,25 @@ final class OsPrivateSessionTest extends TestCase
         self::assertStringContainsString('from the desktop', $settings->get('os', 'session'));
     }
 
+    /**
+     * What a skill failed at is not something done: it came back as the last thing the person had done, and as a
+     * habit offered to them again (CodeRabbit, os#85).
+     */
+    #[Test]
+    public function a_skill_that_failed_is_not_in_the_history(): void
+    {
+        $session = self::session(self::settings());
+        $this->signIn('anna');
+        $session->record(new IntentOutcome('open my notes', IntentDecision::Executed, skill: 'open-app', exitCode: 0));
+        $session->record(new IntentOutcome('attach a folder', IntentDecision::Executed, skill: 'attach-folder', exitCode: 1, error: 'Missing argument "folder".'));
+
+        self::assertSame(['open my notes'], self::intents($session));
+        self::assertSame(
+            ['count' => 1, 'last_intent' => 'open my notes', 'last_skill' => 'open-app', 'recent' => [['intent' => 'open my notes', 'skill' => 'open-app', 'decision' => 'executed']]],
+            array_diff_key($session->snapshot(), ['last_at' => true]),
+        );
+    }
+
     /** @return list<string> */
     private static function intents(OsSessionStore $session): array
     {

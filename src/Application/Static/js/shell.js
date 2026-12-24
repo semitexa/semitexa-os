@@ -351,7 +351,7 @@
                 return '<div class="os-gate" style="max-width:720px"><div class="os-confirm">'
                     + '<div class="os-confirm__head"><div class="os-confirm__skill">' + esc(heading) + '</div>'
                     + '<div class="os-confirm__policy">' + esc(t('risk_prefix', 'risk · ') + (r.policy || 'medium')) + '</div></div>'
-                    + '<div class="os-confirm__sum">' + esc(r.reason || r.message || t('run_this_skill', 'Run this skill?')) + '</div>'
+                    + '<div class="os-confirm__sum">' + esc(r.message || r.reason || t('run_this_skill', 'Run this skill?')) + '</div>'
                     + (chips ? '<div class="os-pipe">' + chips + '</div>' : '')
                     + '<div class="os-gate__actions"><button class="os-btn-go" data-act="approve">' + ico('check',17) + t('approve_run', ' Approve &amp; run') + '</button>'
                     + '<button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';
@@ -1258,11 +1258,10 @@
             refreshSuggestions(); // the system just learned something — re-adapt the chips
             refreshPrefs();       // a rename intent may have changed the assistant's name
             markWeaveStale();     // a skill (remember/…) may have grown the graph
-            if (d === 'executed' && resp.skill === 'show-in-world' && resp.arguments && resp.arguments.query) {
-                enterWorkspaceFocused(String(resp.arguments.query)); // visual navigation by intent
-            }
-            if (d === 'executed' && resp.skill === 'attach-folder' && resp.arguments && resp.arguments.folder) {
-                completeAttachIntent(String(resp.arguments.folder), String(resp.arguments.connect_to || ''));
+            // Two skills leave their second half to the shell. One that failed (or was refused) leaves nothing.
+            if (d === 'executed' && resp.exit_code === 0 && resp.arguments) {
+                if (resp.skill === 'show-in-world' && resp.arguments.query) enterWorkspaceFocused(String(resp.arguments.query));
+                if (resp.skill === 'attach-folder' && resp.arguments.folder) completeAttachIntent(String(resp.arguments.folder), String(resp.arguments.connect_to || ''));
             }
 
             if (d === 'needs_confirmation') { S.run.stage = 'confirm'; log('planner · propose_skill · ' + (resp.skill||'')); render(); return; }

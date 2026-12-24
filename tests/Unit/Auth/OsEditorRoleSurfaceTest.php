@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Auth;
 
+require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
@@ -34,10 +36,10 @@ use Semitexa\Os\Application\Service\WeaveShowSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
-use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
  * What a role opens.
@@ -54,7 +56,7 @@ use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
  */
 final class OsEditorRoleSurfaceTest extends TestCase
 {
-    use BuildsContainerManagedObjects;
+    use HasAnOsChat;
 
     /** Who the process held before the test: the store is global to it, and a test here signs people in. */
     private ?AuthenticatableInterface $userBefore = null;
@@ -270,6 +272,7 @@ final class OsEditorRoleSurfaceTest extends TestCase
         $runner = $this->createWithDependencies(SkillLoopRunner::class, [
             'scopes' => new TenantSkillScope(),
             'access' => $this->access(),
+            ...$this->osChat(),
         ]);
         $this->signIn(UserRole::Editor);
 
@@ -277,9 +280,9 @@ final class OsEditorRoleSurfaceTest extends TestCase
         self::assertSame(IntentDecision::Error, $approved->decision);
         self::assertSame("Unknown skill 'show-in-world' — rejected.", $approved->error);
 
-        $chained = $runner->executePipeline('attach it', [['skill' => 'attach-folder', 'arguments' => ['folder' => 'x']]], SkillScope::forTenant('museum'), false);
+        $chained = $runner->executePipeline('attach it', [['skill' => 'attach-folder', 'arguments' => ['folder' => 'x']]], SkillScope::forTenant('museum'));
         self::assertSame(IntentDecision::Error, $chained->decision);
-        self::assertSame("Unknown skill 'attach-folder' in pipeline — rejected.", $chained->error);
+        self::assertSame("Unknown skill 'attach-folder' in pipeline — rejected, no step was run.", $chained->error);
     }
 
     /** os:status counted the whole install's registry: other sites' skills and the operator's. */
