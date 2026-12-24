@@ -190,6 +190,20 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame(0, $this->issued());
     }
 
+    /** An application may register on any site of the app, and /mcp may be on for another one only (MCP_ENDPOINT). */
+    #[Test]
+    public function a_site_without_the_endpoint_says_that_it_connects_none(): void
+    {
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        (new \ReflectionProperty($tokens, 'endpointInstalled'))->setValue($tokens, false);
+        $this->ask();
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now);
+
+        self::assertSame('Connecting applications is turned off on this site.', $dialog['whyNot'] ?? null);
+        self::assertSame(['access_denied', 0], [self::returned($dialog['back'] ?? null, self::CLAUDE)['error'], $this->issued()]);
+    }
+
     /** Anyone may register an application: a link to a broken request must not carry a browser off to its address. */
     #[Test]
     public function a_broken_request_is_sent_back_to_a_known_connector_only(): void

@@ -191,7 +191,8 @@ final class OsAgentConnection
             // It would go on in the user's name after the owner has left.
             $principal->act !== null => 'You are signed in as this user, and only they can connect an application to their account. For an agent of your own, create an access token in Settings.',
             $principal->user->isPasswordIssuedByOperator() => 'Choose your own password in Settings first, then start the connection again.',
-            !$this->tokens->offered($principal->user) || $principal->user->getTenantId() !== $request->tenantId => 'An application can be connected only to an account that belongs to this site.',
+            $principal->user->getTenantId() === '' || $principal->user->getTenantId() !== $request->tenantId => 'An application can be connected only to an account that belongs to this site.',
+            !$this->tokens->offered($principal->user) => 'Connecting applications is turned off on this site.',
             isset($this->access) && !$this->access->opens(AgentAnswerPayload::class) => 'Your account cannot connect applications on this site.',
             default => null,
         };

@@ -179,6 +179,32 @@ final class SettingsTokensTest extends TestCase
         self::assertTrue($this->store->findOwnedBy('alice')[0]->isRevoked());
     }
 
+    /** One app answers for several sites, and /mcp may be on one of them (MCP_ENDPOINT). */
+    #[Test]
+    public function a_site_without_the_endpoint_offers_no_token(): void
+    {
+        $endpoint = (new \ReflectionClassConstant(OsPersonalTokens::class, 'MCP_ENDPOINT'))->getValue();
+        if (!is_string($endpoint) || !class_exists($endpoint)) {
+            self::assertSame(false, (new OsPersonalTokens())->offered(), 'not installed');
+
+            return;
+        }
+        (new \ReflectionProperty($this->tokens, 'endpointInstalled'))->setValue($this->tokens, null);
+        $alice = self::account('alice');
+        $before = getenv('MCP_ENDPOINT');
+        try {
+            $offered = [];
+            foreach (['on', 'off', 'elsewhere', 'elsewhere,' . $alice->getTenantId()] as $setting) {
+                putenv('MCP_ENDPOINT=' . $setting);
+                $offered[] = $this->tokens->offered($alice);
+            }
+        } finally {
+            putenv($before === false ? 'MCP_ENDPOINT' : 'MCP_ENDPOINT=' . $before);
+        }
+        // A semitexa/mcp from before it could be asked: where it is installed, the token is offered.
+        self::assertSame(method_exists($endpoint, 'isServedOn') ? [true, false, false, true] : [true, true, true, true], $offered);
+    }
+
     /** Cloud, 23.12: its cabinet gives tokens out in an app of its own (Connector). */
     #[Test]
     public function a_site_can_take_access_tokens_out_of_settings(): void
