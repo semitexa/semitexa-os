@@ -83,7 +83,10 @@
         const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
         const ico = (n, w) => '<i data-lucide="' + n + '" style="width:' + (w||18) + 'px;height:' + (w||18) + 'px;stroke-width:1.5"></i>';
         const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const fmtDate = (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+        // The date is words, so it is in the console's language: the way this browser writes it, where it knows how.
+        const SPOKEN = document.documentElement.lang || 'en';
+        const DATES = (navigator.languages || []).find((l) => l.toLowerCase().split('-')[0] === SPOKEN) || SPOKEN;
+        const fmtDate = (d) => d.toLocaleDateString(DATES, { weekday: 'short', month: 'short', day: 'numeric' });
 
         // The compact chat dock (Focus/Chill) remembers open/collapsed across reloads.
         const CHATDOCK = (() => { try { return localStorage.getItem('semitexa_os_chatdock') === 'open' ? 'open' : 'collapsed'; } catch (e) { return 'collapsed'; } })();
@@ -1185,6 +1188,17 @@
         // A session can lapse while the shell is open. 401 means the answer is
         // the sign-in page, and only a navigation can render it.
         function signInAgain() {
+            loadAgain();
+        }
+        // The desktop loads itself again, and its windows with it. One that shows a new token has the
+        // browser ask first (settings-app.js). Somebody who stays to copy it is not asked again by the
+        // next poll, but a minute later: a session that has ended still brings the sign-in page, and a
+        // language picked meanwhile is still the desktop's.
+        let asked = false;
+        function loadAgain() {
+            if (asked) return;
+            asked = true;
+            setTimeout(() => { asked = false; refreshPrefs(); }, 60000);
             window.location.reload();
         }
         async function post(url, body) {
@@ -1548,9 +1562,9 @@
                 // language server-side: the string bundle rides on the BOOT
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
-                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale) { // boot names the bare language
-                    location.reload();
-                    return;
+                // Not over a chat message that waits: whatever takes the last one away asks for these again.
+                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale && S.queue.length === 0) { // boot names the bare language
+                    loadAgain();
                 }
                 // Chill chips: a chat skill may have changed/reset a remembered
                 // leisure app — the map is server-owned, mirror it verbatim.
@@ -2096,18 +2110,19 @@
                 else if (S.focusedId === id) { dialogState(id, 'minimized'); }
                 else { focusDialog(id); }
             }
-            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); }); refreshHistory(); processQueue(); }
+            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); refreshPrefs(); }); refreshHistory(); processQueue(); }
             else if (act === 'dlg-switch') {
                 const sk = t.dataset.skill; S.run = null; S.queue.shift(); S.mode = 'focus';
                 fetchDialogs().then(() => {
                     render();
                     const d = (S.dialogs || []).find(x => x.skill === sk);
                     if (d) { d.state === 'minimized' ? dialogState(d.id, 'normal').then(() => focusDialog(d.id)) : focusDialog(d.id); }
+                    refreshPrefs();
                 });
                 refreshHistory(); processQueue();
             }
             else if (act === 'approve') approve();
-            else if (act === 'dismiss') { S.run = null; S.surfaces = []; S.queue.shift(); refreshHistory(); processQueue(); }
+            else if (act === 'dismiss') { S.run = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
@@ -2138,6 +2153,7 @@
             if (m && m.type === 'os:prefs-changed') {
                 if (m.assistantName) boot.assistantName = m.assistantName;
                 if (m.userName) boot.userName = m.userName;
+                if (m.locale) refreshPrefs(); // another language: the server is asked which, and the page is loaded again
                 render();
             }
             // A window asks to open a record of an app (a link with ?ref=, see
@@ -2217,7 +2233,12 @@
         const actsAs = () => document.querySelector('[data-os-acting]')?.dataset.osActing || '';
         if ('BroadcastChannel' in window) {
             const tabs = new BroadcastChannel('semitexa-os-acting');
-            tabs.onmessage = (e) => { if (e.data !== actsAs()) signInAgain(); };
+            tabs.onmessage = (e) => {
+                if (e.data === actsAs()) return;
+                // It goes now: whose desktop this is comes before a new token some window shows.
+                wmLayer.querySelectorAll('iframe').forEach((f) => { try { f.contentDocument.documentElement.removeAttribute('data-keep'); } catch (err) {} }); // a page of another origin
+                window.location.reload();
+            };
             const tell = () => tabs.postMessage(actsAs());
             if (document.readyState === 'complete') tell(); else window.addEventListener('load', tell);
         }

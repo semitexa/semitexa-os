@@ -41,6 +41,9 @@ class OsRegistration
     private const MODULE = 'os';
     private const KEY = 'registration.open';
 
+    /** Where the console's texts keep the reasons. */
+    private const string WHY = 'os.settings.registration.why.';
+
     #[Config(env: 'SEMITEXA_OS_SIGNUP_PATH', default: '/os/signup')]
     protected string $signUpPath = '/os/signup';
 
@@ -96,30 +99,37 @@ class OsRegistration
     }
 
     /**
-     * Why registration cannot open here, or null when it can.
+     * Why registration cannot open here, in the console's language, or null when it can.
      */
     public function whyClosed(): ?string
     {
-        return match (true) {
-            !$this->signUp->isAvailable() => 'no mailer is configured, so no confirmation link would reach anyone',
-            $this->site() === null => 'this is the default site; a member belongs to a site of its own',
-            !$this->linkComesBackHere() => sprintf(
-                'the confirmation links go to %s, not to this site (%s): PLATFORM_USER_VERIFY_URL names one site for the whole install',
-                $this->linkHost() ?? 'nowhere',
-                $this->host() === '' ? 'no host' : $this->host(),
-            ),
-            default => self::linkProblem($this->verifyUrl, $this->confirmPath),
+        $why = match (true) {
+            !$this->signUp->isAvailable() => ['no-mailer', []],
+            $this->site() === null => ['default-site', []],
+            !$this->linkComesBackHere() => ['other-site', ['linked' => (string) $this->linkHost(), 'here' => $this->host() === '' ? '—' : $this->host()]],
+            default => self::linkFault($this->verifyUrl, $this->confirmPath),
         };
+
+        return $why === null ? null : OsWords::ofConsole()->say(self::WHY . $why[0], $why[1]);
+    }
+
+    /** What is wrong with the mailed link itself, if anything; in English, as the doctor says all else. */
+    public static function linkProblem(string $verifyUrl, string $confirmPath): ?string
+    {
+        $why = self::linkFault($verifyUrl, $confirmPath);
+
+        return $why === null ? null : new OsWords()->say(self::WHY . $why[0], $why[1]);
     }
 
     /**
-     * What is wrong with the mailed link itself, if anything (review, os#58):
-     * it carries the way to set a password, so plain http only on a local
-     * development host; and it has to open this package's confirmation page,
-     * or every mail sent would land on a 404 no later fix can reach. A
-     * project's own mailer (no URL) is its own business.
+     * Review, os#58: the mailed link carries the way to set a password, so
+     * plain http only on a local development host; and it has to open this
+     * package's confirmation page, or every mail sent would land on a 404 no
+     * later fix can reach. A project's own mailer (no URL) is its own business.
+     *
+     * @return array{string, array<string, string>}|null the reason's key and what it names
      */
-    public static function linkProblem(string $verifyUrl, string $confirmPath): ?string
+    private static function linkFault(string $verifyUrl, string $confirmPath): ?array
     {
         $host = parse_url($verifyUrl, PHP_URL_HOST);
         if (!is_string($host) || $host === '') {
@@ -130,12 +140,12 @@ class OsRegistration
         $local = in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)
             || str_ends_with($host, '.test') || str_ends_with($host, '.localhost');
         if ($scheme !== 'https' && !$local) {
-            return sprintf('the confirmation links go over plain %s to %s, and they lead to setting a password: PLATFORM_USER_VERIFY_URL must be https', $scheme === '' ? 'text' : $scheme, $host);
+            return ['not-https', ['scheme' => $scheme === '' ? 'http' : $scheme, 'host' => $host]];
         }
         // Exactly: the router matches a literal path, so /confirm/ never reaches /confirm (review, os#58).
         $path = (string) parse_url($verifyUrl, PHP_URL_PATH);
         if ($path !== $confirmPath) {
-            return sprintf('the confirmation links open %s, but this site confirms at %s', $path === '' ? '/' : $path, $confirmPath);
+            return ['other-path', ['opened' => $path === '' ? '/' : $path, 'confirms' => $confirmPath]];
         }
         // In the query, where the page reads it, after the mailer's substitution: a browser never
         // sends a #fragment, and an encoded %7Btoken%7D is no placeholder the mailer fills (review, os#58).
@@ -143,7 +153,7 @@ class OsRegistration
         foreach (['probe-token-1', 'probe-token-2'] as $probe) {
             parse_str((string) parse_url(str_replace('{token}', $probe, $verifyUrl), PHP_URL_QUERY), $query);
             if (($query['token'] ?? null) !== $probe) {
-                return 'the confirmation links do not carry the token as ?token={token}, where the confirmation page reads it';
+                return ['no-token', []];
             }
         }
 
@@ -159,7 +169,7 @@ class OsRegistration
     public function setOpen(bool $open): void
     {
         if ($open && ($why = $this->whyClosed()) !== null) {
-            throw new \RuntimeException('Registration cannot be opened: ' . $why . '.');
+            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.registration.refused', ['why' => $why]));
         }
         $this->settings->set(self::MODULE, self::KEY, $open ? '1' : '0');
     }

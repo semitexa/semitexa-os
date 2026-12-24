@@ -14,6 +14,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\SettingsAppHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SiteSkinUpdateHandler;
 use Semitexa\Os\Application\Payload\Request\SiteSkinUpdatePayload;
 use Semitexa\Os\Application\Payload\Request\SkinPayload;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -203,15 +204,14 @@ final class OsSiteSkinTest extends TestCase
         $settings = new SettingsAppHandler();
         (new \ReflectionProperty(SettingsAppHandler::class, 'skin'))->setValue($settings, $this->skin());
         $field = new \ReflectionMethod(SettingsAppHandler::class, 'siteSkinField');
-        $enc = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES);
 
-        $none = $field->invoke($settings, $enc);
+        $none = $field->invoke($settings, new OsWords());
         self::assertIsString($none);
         self::assertStringContainsString('<span id="site-skin-now">The default look</span>', $none);
         self::assertStringContainsString('id="site-skin-clear" hidden>', $none, 'nothing to clear');
 
         $this->data['os/site_skin'] = (string) json_encode(['dark' => self::SEA, 'light' => [], 'label' => '<b>Sea</b>']);
-        $shared = $field->invoke($settings, $enc);
+        $shared = $field->invoke($settings, new OsWords());
         self::assertIsString($shared);
         self::assertStringContainsString('<span id="site-skin-now">&lt;b&gt;Sea&lt;/b&gt;</span>', $shared);
         self::assertStringContainsString('id="site-skin-clear">', $shared);

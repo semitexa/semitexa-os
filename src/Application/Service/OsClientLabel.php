@@ -11,6 +11,9 @@ namespace Semitexa\Os\Application\Service;
  */
 final class OsClientLabel
 {
+    /** What a browser of no family known here is stored as. */
+    private const string ANY = 'A browser';
+
     public static function of(?string $userAgent): string
     {
         $ua = (string) $userAgent;
@@ -25,7 +28,7 @@ final class OsClientLabel
             str_contains($ua, 'Firefox/') || str_contains($ua, 'FxiOS/') => 'Firefox',
             str_contains($ua, 'Chrome/') || str_contains($ua, 'CriOS/') || str_contains($ua, 'Chromium/') => 'Chrome',
             str_contains($ua, 'Safari/') => 'Safari',
-            default => 'A browser',
+            default => self::ANY,
         };
         $system = match (true) {
             str_contains($ua, 'iPhone') || str_contains($ua, 'iPad') || str_contains($ua, 'iPod') => 'iOS',
@@ -38,5 +41,16 @@ final class OsClientLabel
         };
 
         return $system === '' ? $browser : $browser . ' on ' . $system;
+    }
+
+    /** A stored name as the console says it: it is kept as {@see of()} wrote it at the sign-in, in English. */
+    public static function said(string $label, OsWords $words): string
+    {
+        [$browser, $system] = explode(' on ', $label, 2) + [1 => ''];
+        if ($browser === '' || $browser === self::ANY) {
+            $browser = $words->say('os.settings.client.any');
+        }
+
+        return $system === '' ? $browser : $words->say('os.settings.client.on', ['browser' => $browser, 'system' => $system]);
     }
 }

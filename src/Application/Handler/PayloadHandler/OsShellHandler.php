@@ -21,6 +21,7 @@ use Semitexa\Assistant\Domain\Model\SkillManifest;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Os\Application\Service\OsSkillText;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
@@ -188,7 +189,10 @@ final class OsShellHandler implements TypedHandlerInterface
         // a status dot. The answer is shared per worker for a short window.
         $healthy = $provider !== null && $this->providerHealth->isHealthy($provider);
 
-        [$locale, $strings] = $this->localeBundle();
+        // The console's one language ({@see OsPreferences::language()}, the answer the assistant's
+        // name is spelled in too) and every text of the shell in it, by the keys its t() uses.
+        $language = $this->prefs->language();
+        $words = new OsWords($language);
 
         return $resource
             ->withSkills($skills)
@@ -197,7 +201,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())
             ->withUserName($staff ? $this->prefs->userName() : '')
-            ->withLocale($locale, $strings)
+            ->withLocale($language, $words->under('os.shell.'), $words->lang())
             ->withInputLayouts($this->inputLayouts->state())
             ->withHomeApp(isset($this->homeApp) ? $this->homeApp->for(array_values(array_map(
                 static fn (array $s): string => $s['name'],
@@ -206,17 +210,6 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withWindowMode($this->windowMode->value, $this->bridgeUrl);
     }
 
-    /**
-     * The OS locale + its resolved shell string bundle for the boot payload.
-     *
-     * Locale: whatever {@see OsPreferences::language()} decides — the same
-     * answer the assistant's default name is spelled in. Strings: every
-     * `os.shell.*` catalog key resolved through TranslationService — so
-     * per-tenant translation overrides apply — keyed WITHOUT the prefix (the
-     * shell's t() keys). English key set is the canonical enumeration.
-     *
-     * @return array{string, array<string, string>}
-     */
     /**
      * Optional packages this install actually has.
      *
@@ -269,35 +262,5 @@ final class OsShellHandler implements TypedHandlerInterface
             // A member runs no skills (OsSkillScope), so the chat is off for them.
             'assistant' => OsAssistant::isOn() && ($role?->isStaff() ?? true),
         ];
-    }
-
-    private function localeBundle(): array
-    {
-        $locale = $this->prefs->language();
-
-        $strings = [];
-        try {
-            $service = \Semitexa\Ssr\Application\Service\I18n\Translator::getService();
-            $catalog = \Semitexa\Ssr\Application\Service\I18n\Translator::getCatalog();
-            foreach ($catalog->keys('en', 'os.shell.') as $key) {
-                $short = substr($key, \strlen('os.shell.'));
-                $translated = $service->trans($key, [], $locale);
-
-                // trans() hands back the key itself when the active locale has
-                // no catalog for it — the OS ships en and uk, and a site whose
-                // LOCALE_DEFAULT is neither would otherwise render literal
-                // 'os.shell.hi' across the whole console. English is a poor
-                // answer for such a visitor; a raw key is not an answer at all.
-                if ($translated === $key && $locale !== 'en') {
-                    $translated = $service->trans($key, [], 'en');
-                }
-
-                $strings[$short] = $translated;
-            }
-        } catch (\Throwable) {
-            // Best-effort: the shell's inline English fallbacks render the UI.
-        }
-
-        return [$locale, $strings];
     }
 }

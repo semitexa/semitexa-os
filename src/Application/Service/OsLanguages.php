@@ -53,6 +53,16 @@ final class OsLanguages
         return $spoken === [] && !$loaded ? $supported : $spoken;
     }
 
+    /** Whether the console has words of its own in this bare language: 'uk', not 'uk-ua'. */
+    public static function hasWords(string $language): bool
+    {
+        try {
+            return Translator::getCatalog()->has(self::PROBE, $language);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** What the language calls itself. */
     public static function name(string $locale): string
     {

@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\RateLimit\RateLimitKey;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
@@ -50,16 +51,16 @@ final class PasswordChangePayload implements ValidatablePayloadInterface, OsCont
         $errors = [];
 
         if ($this->currentPassword === '') {
-            $errors['currentPassword'] = ['Enter your current password.'];
+            $errors['currentPassword'] = [OsWords::ofConsole()->say('os.settings.refused.enter-current-password')];
         }
         if ($this->newPassword === '') {
-            $errors['newPassword'] = ['Enter a new password.'];
+            $errors['newPassword'] = [OsWords::ofConsole()->say('os.settings.refused.enter-new-password')];
         }
         // Checked here rather than after hashing: a typo in the repeat should
         // not cost a password hash, and the message is about the form, not the
         // policy.
         if ($this->newPassword !== '' && $this->newPassword !== $this->repeatPassword) {
-            $errors['repeatPassword'] = ['The two new passwords do not match.'];
+            $errors['repeatPassword'] = [OsWords::ofConsole()->say('os.settings.refused.passwords-differ')];
         }
 
         return $errors;

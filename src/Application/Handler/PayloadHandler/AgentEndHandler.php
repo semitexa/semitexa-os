@@ -13,6 +13,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\AgentEndPayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsConnectedApps;
+use Semitexa\Os\Application\Service\OsWords;
 
 /** Ends one of the signed-in account's connected applications; what it holds stops working at once. */
 #[AsPayloadHandler(payload: AgentEndPayload::class, resource: ResourceResponse::class)]
@@ -31,17 +32,17 @@ final class AgentEndHandler implements TypedHandlerInterface
     {
         $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
         if ($principal === null) {
-            return OsJsonAnswer::of($resource, 401, ['error' => 'Sign in to the console first.']);
+            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => 'Only the user can end their own connections.']);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.connections-are-theirs')]);
         }
         if ($principal->user->isPasswordIssuedByOperator()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => 'Choose your own password first.']);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
         }
 
         return $this->apps->end($principal->user, $payload->getId(), new \DateTimeImmutable())
             ? OsJsonAnswer::of($resource, 200, ['ok' => true])
-            : OsJsonAnswer::of($resource, 404, ['error' => 'No such connection of yours.']);
+            : OsJsonAnswer::of($resource, 404, ['error' => OsWords::ofConsole()->say('os.settings.refused.no-such-connection')]);
     }
 }

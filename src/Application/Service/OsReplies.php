@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Ssr\Application\Service\I18n\Translator;
-
 /**
  * What the OS says back, in the language the operator chose.
  *
@@ -19,17 +17,17 @@ use Semitexa\Ssr\Application\Service\I18n\Translator;
  *
  * The fallback is not defensive clutter, it is the contract. Skills run in
  * places the shell does not — a queue consumer, a CLI tick, a worker that never
- * booted the translator — and {@see Translator::trans()} answers a missing
- * catalog by handing back THE KEY. A chat reply of `os.replies.theme.dark` is
- * worse than an untranslated sentence: the shell can fall back to inline
- * English for a label, but a reply is the whole answer.
+ * booted the translator — and the translator answers a missing catalog by
+ * handing back THE KEY. A chat reply of `os.replies.theme.dark` is worse than an
+ * untranslated sentence: the shell can fall back to inline English for a
+ * label, but a reply is the whole answer.
  *
  * So the English lives here as the last resort and the catalogs improve on it.
  * With no i18n at all, behaviour is byte-identical to before this existed.
  *
- * Mirrors the resolution {@see \Semitexa\Os\Application\Handler\PayloadHandler\OsShellHandler}
- * already does for `os.shell.*`, including the step that matters: a locale with
- * no catalog falls through to English rather than to the raw key.
+ * The lookup itself is {@see OsWords}'s, the same one a page's texts and the
+ * shell's own go through: a language with no catalog falls through to English
+ * rather than to the raw key.
  */
 final class OsReplies
 {
@@ -47,48 +45,14 @@ final class OsReplies
     }
 
     /**
-     * The same bargain for a key that is not a chat reply.
-     *
-     * Kept here rather than copied because the fallback semantics ARE the
-     * contract — catalog(locale), then catalog(en), then the caller's English,
-     * and never the raw key — and a second implementation of that is a second
-     * chance to get it wrong. {@see OsSkillText} uses it for the launcher.
+     * The same bargain for a key that is not a chat reply: catalog(language),
+     * then catalog(en), then the caller's English, and never the raw key.
+     * {@see OsSkillText} uses it for the launcher.
      *
      * @param array<string, string|int|float> $params
      */
     public static function resolve(string $full, array $params, string $fallback): string
     {
-        try {
-            $locale = new OsPreferences()->language();
-            $service = Translator::getService();
-
-            $text = $service->trans($full, $params, $locale);
-            if ($text === $full && $locale !== 'en') {
-                $text = $service->trans($full, $params, 'en');
-            }
-
-            // Still the key: no catalog anywhere ships it. The caller's English
-            // is a real sentence; the key is not.
-            return $text === $full ? self::interpolate($fallback, $params) : $text;
-        } catch (\Throwable) {
-            // No translator in this context at all (CLI tick, queue worker).
-            return self::interpolate($fallback, $params);
-        }
-    }
-
-    /**
-     * The same `{{name}}` substitution TranslationService performs, so a
-     * fallback sentence and a catalog entry are written identically and one
-     * cannot drift into a different placeholder style than the other.
-     *
-     * @param array<string, string|int|float> $params
-     */
-    private static function interpolate(string $message, array $params): string
-    {
-        foreach ($params as $name => $value) {
-            $message = str_replace('{{' . $name . '}}', (string) $value, $message);
-        }
-
-        return $message;
+        return OsWords::ofConsole()->say($full, $params, $fallback);
     }
 }

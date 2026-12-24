@@ -11,7 +11,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 
 /**
- * Update OS preferences from the Settings dialog (v0: the assistant's name).
+ * Update OS preferences: from the Settings dialog (names, language) and the shell itself.
  *
  * A member saves their own settings here; the assistant's name, the site's, is refused to them
  * in the handler (review, os#69: without it the shell's refresh put back what they chose).
@@ -32,6 +32,9 @@ final class PreferencesUpdatePayload implements ValidatablePayloadInterface, OsC
     private string $themeMode = '';
 
     private string $timezone = '';
+
+    /** The console's language, one the site offers ('' = not in this update). */
+    private string $locale = '';
 
     /** Active input-layout code the shell switched to ('' = not in this update). */
     private string $inputLayout = '';
@@ -82,6 +85,16 @@ final class PreferencesUpdatePayload implements ValidatablePayloadInterface, OsC
     public function setTimezone(string $timezone): void
     {
         $this->timezone = $timezone;
+    }
+
+    public function getLocale(): string
+    {
+        return $this->locale;
+    }
+
+    public function setLocale(string $locale): void
+    {
+        $this->locale = $locale;
     }
 
     public function getThemeMode(): string

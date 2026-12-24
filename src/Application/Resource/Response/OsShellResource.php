@@ -75,12 +75,15 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
      * literals as the fallback.
      *
      * @param array<string, string> $strings
+     * @param string $lang the language those strings really are in, for the page's own `lang`:
+     *        English where the console has none in $locale
      */
-    public function withLocale(string $locale, array $strings): static
+    public function withLocale(string $locale, array $strings, string $lang = 'en'): static
     {
         return $this
             ->with('locale', $locale)
-            ->with('strings', $strings);
+            ->with('strings', $strings)
+            ->with('lang', $lang);
     }
 
     /**

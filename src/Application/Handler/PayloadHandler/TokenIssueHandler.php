@@ -13,6 +13,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsWords;
 
 /**
  * Creates a personal access token for the signed-in account and answers it once: only its hash
@@ -36,13 +37,13 @@ final class TokenIssueHandler implements TypedHandlerInterface
         $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
         $user = $principal?->user;
         if ($user === null) {
-            return OsJsonAnswer::of($resource, 401, ['error' => 'Sign in to the console first.']);
+            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
         }
         if (!OsPersonalTokens::areMadeInSettings()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => 'Access tokens are not made here.']);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.no-tokens-here')]);
         }
         if (!$principal->isActedAs() && $user->isPasswordIssuedByOperator()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => 'Choose your own password first.']);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
         }
 
         try {

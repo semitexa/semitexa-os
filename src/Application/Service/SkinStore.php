@@ -171,7 +171,7 @@ final class SkinStore
         }
         $label = is_string($site['label'] ?? null) ? $site['label'] : '';
 
-        return $label !== '' ? $label : 'Shared';
+        return $label !== '' ? $label : OsWords::ofConsole()->say('os.settings.look.unnamed');
     }
 
     /**

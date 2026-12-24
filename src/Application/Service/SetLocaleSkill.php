@@ -58,6 +58,10 @@ final class SetLocaleSkill implements ToolInterface
         if ($locale === null) {
             return OsReplies::say('locale.unavailable', ['languages' => OsLanguages::names()], 'That language is not available here. I can speak: {{languages}}.');
         }
+        $refused = $this->prefs()->refusalOf(locale: $locale);
+        if ($refused !== null) {
+            return $refused;
+        }
         $this->prefs()->setLocale($locale);
 
         // Read after the switch, so it is already said in the new language.

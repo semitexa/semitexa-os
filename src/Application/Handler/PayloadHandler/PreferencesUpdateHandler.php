@@ -12,6 +12,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\PreferencesUpdatePayload;
 use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 
@@ -33,22 +34,23 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
         $assistant = trim($payload->getAssistantName());
         $user = trim($payload->getUserName());
         $themeMode = trim($payload->getThemeMode());
+        $locale = trim($payload->getLocale());
         $applied = false;
         $error = null;
 
-        // A member saves what is theirs (name, theme, time zone, layout, leisure apps); the
+        // A member saves what is theirs (name, language, theme, time zone, layout, leisure apps); the
         // assistant's name is the site's, and a member does not rename it for everyone
         // (review, os#69). Nothing in the request is applied when it asks for that.
         if ($assistant !== '' && self::isMember()) {
             return $resource
-                ->setContent((string) json_encode(['ok' => false, 'error' => "The assistant's name is the site's: a member does not change it."], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setContent((string) json_encode(['ok' => false, 'error' => OsWords::ofConsole()->say('os.preferences.refused.site-name')], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
                 ->setHeader('Content-Type', 'application/json');
         }
 
         // Every value is checked before the first write: a request is applied whole or not at all (review, os#69).
         $layout = trim($payload->getInputLayout());
-        $refused = $this->prefs->refusalOf($assistant, $user, $themeMode, $payload->getTimezone(), $payload->getChillActivity())
-            ?? ($layout !== '' && !in_array($layout, $this->inputLayouts->enabledCodes(), true) ? 'Layout not enabled: ' . $layout . '.' : null);
+        $refused = $this->prefs->refusalOf($assistant, $user, $themeMode, $payload->getTimezone(), $payload->getChillActivity(), $locale)
+            ?? ($layout !== '' && !in_array($layout, $this->inputLayouts->enabledCodes(), true) ? OsWords::ofConsole()->say('os.preferences.refused.layout', ['layout' => $layout]) : null);
         if ($refused !== null) {
             return $resource
                 ->setContent((string) json_encode(['ok' => false, 'error' => $refused], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
@@ -74,6 +76,10 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
                 $this->prefs->setThemeMode($themeMode);
                 $applied = true;
             }
+            if ($locale !== '') {
+                $this->prefs->setLocale($locale);
+                $applied = true;
+            }
             if (trim($payload->getTimezone()) !== '') {
                 $this->prefs->setTimezone($payload->getTimezone());
                 $applied = true;
@@ -91,7 +97,7 @@ final class PreferencesUpdateHandler implements TypedHandlerInterface
             // A refusal is never an ok: what was saved before it comes back with it, to reconcile (review, os#69).
             $body = ['ok' => false, 'error' => $error] + ($applied ? $this->prefs->all() : []);
         } elseif (!$applied) {
-            $body = ['ok' => false, 'error' => 'Nothing to update.'];
+            $body = ['ok' => false, 'error' => OsWords::ofConsole()->say('os.preferences.refused.nothing')];
         } else {
             $body = ['ok' => true] + $this->prefs->all();
         }

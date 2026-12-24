@@ -133,14 +133,14 @@ class OsPersonalTokens
     public function issue(PlatformUser $user, string $name, ?UserAct $act = null, ?int $days = null): IssuedMachineCredential
     {
         if (!$this->offered($user)) {
-            throw new \RuntimeException('Access tokens are not available on this site.');
+            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.no-tokens-on-site'));
         }
         if ($days !== null && !in_array($days, ActingAsUser::AGENT_DAYS, true)) {
-            throw new \RuntimeException('Choose ' . implode(', ', ActingAsUser::AGENT_DAYS) . ' days.');
+            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.token-days', ['days' => implode(', ', ActingAsUser::AGENT_DAYS)]));
         }
         $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => $c->isActive()));
         if ($live >= self::LIVE_MAX) {
-            throw new \RuntimeException('You have ' . self::LIVE_MAX . ' live tokens. Revoke one you no longer use first.');
+            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.too-many-tokens', ['max' => self::LIVE_MAX]));
         }
         try {
             if ($act !== null) {

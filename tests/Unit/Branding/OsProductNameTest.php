@@ -15,6 +15,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\ProductNameUpdateHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SettingsAppHandler;
 use Semitexa\Os\Application\Payload\Request\ProductNameUpdatePayload;
 use Semitexa\Os\Application\Service\OsProductName;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\ProductName;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Twig\Environment;
@@ -121,7 +122,7 @@ final class OsProductNameTest extends TestCase
         $settings = new SettingsAppHandler();
         (new \ReflectionProperty(SettingsAppHandler::class, 'productName'))->setValue($settings, $names);
         $names->setSiteName('Museum "Pass"');
-        $field = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($settings, static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8'));
+        $field = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($settings, new OsWords());
         self::assertIsString($field);
         self::assertStringContainsString('id="product-name-form"', $field);
         self::assertStringContainsString('value="Museum &quot;Pass&quot;"', $field);
@@ -160,7 +161,7 @@ final class OsProductNameTest extends TestCase
 
         $settings = new SettingsAppHandler();
         (new \ReflectionProperty(SettingsAppHandler::class, 'productName'))->setValue($settings, $names);
-        $field = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($settings, static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8'));
+        $field = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($settings, new OsWords());
         self::assertIsString($field);
         self::assertMatchesRegularExpression('#<input id="product-name"[^>]* disabled>#', $field, 'the editor is closed');
         self::assertMatchesRegularExpression('#<button id="product-name-save" type="submit" disabled>#', $field, 'no save that would write a blank over the stored name');
@@ -168,7 +169,7 @@ final class OsProductNameTest extends TestCase
 
         $readable = new SettingsAppHandler();
         (new \ReflectionProperty(SettingsAppHandler::class, 'productName'))->setValue($readable, $this->names('museum', 'Install Default'));
-        $open = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($readable, static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8'));
+        $open = (new \ReflectionMethod(SettingsAppHandler::class, 'productNameField'))->invoke($readable, new OsWords());
         self::assertIsString($open);
         self::assertStringContainsString('<button id="product-name-save" type="submit">Save</button>', $open, 'the field is there');
         self::assertStringNotContainsString('disabled', $open, 'a readable name keeps its editor open');
