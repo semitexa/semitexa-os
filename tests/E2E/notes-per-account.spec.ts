@@ -15,16 +15,18 @@ test('the owner takes the device note once, and the note then lives with the acc
 
     // First visit with no note of their own: the device's text is taken and saved, and its copy
     // goes with the save, not with the word about it: here the window's words do not arrive.
-    await page.route('**/js/app-words.js*', (route) => route.abort(), { times: 1 });
+    let withoutWords = 0;
+    await page.route('**/js/app-words.js*', (route) => { withoutWords++; return route.abort(); }, { times: 1 });
     const saved = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
     await page.reload({ waitUntil: 'domcontentloaded' });
     expect((await saved).status()).toBe(200);
     await expect(page.locator('#n')).toHaveValue('left by an older version');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('semitexa-os-notes'))).toBeNull();
+    expect(withoutWords).toBe(1);
 
     // What they type is kept on the server: a reload with an empty browser shows it.
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const typed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
+    const typed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().postDataJSON()?.text === 'kept with the account');
     await page.locator('#n').fill('kept with the account');
     expect((await typed).status()).toBe(200);
     await page.evaluate(() => localStorage.clear());
