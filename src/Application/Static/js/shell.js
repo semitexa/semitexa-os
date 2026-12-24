@@ -1352,9 +1352,10 @@
             const answered = fetch(BRIDGE + '/', { mode: 'no-cors' }).then(() => { S.windowMode = 'os'; }, () => {});
             await Promise.race([answered, new Promise(done => setTimeout(done, 3000))]);
         }
+        const OPEN_WAIT = 10000; // a bridge that took the request and says nothing: the window opens in the page
         async function nativeOpen(url) {
             try {
-                const r = await bridgeFetch('/open?url=' + encodeURIComponent(url) + '&w=1100&h=700');
+                const r = await bridgeFetch('/open?url=' + encodeURIComponent(url) + '&w=1100&h=700', { signal: AbortSignal.timeout(OPEN_WAIT) });
                 return r.ok;
             } catch (e) { return false; }
         }
@@ -1363,7 +1364,7 @@
         // offer: no sandbox, a real tty on the real machine.
         async function nativeOpenApp(app) {
             try {
-                const r = await bridgeFetch('/open?app=' + encodeURIComponent(app));
+                const r = await bridgeFetch('/open?app=' + encodeURIComponent(app), { signal: AbortSignal.timeout(OPEN_WAIT) });
                 return r.ok;
             } catch (e) { return false; }
         }
