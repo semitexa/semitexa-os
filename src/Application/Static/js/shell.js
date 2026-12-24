@@ -1643,7 +1643,8 @@
                     if (S.mode === 'chill') render();
                 },
                 onError: () => {},
-                onPull: () => { procFeedLive = false; procChannel = null; },
+                // Paused, the channel stays: it goes live again by itself, and a second one would only add to it.
+                onPull: (paused) => { procFeedLive = false; if (!paused) procChannel = null; },
             });
         }
         // Live skinning: the LLM skin generator writes a small `:root{}` override
