@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
 
 /**
@@ -12,10 +13,10 @@ use Semitexa\Ssr\Application\Service\I18n\Translator;
  * shows, in an endpoint's answer. Made once for a page or an answer: the language is read then, not
  * again for each of a page's dozens of texts.
  *
- * A key is the whole one (`os.settings.title`). Its text is the language's, then the English one, and
- * where no catalog was loaded (a command, a test) the English this package ships, read from its own
- * en.json: the one place for a page's English, the code names keys only. A bare key is said only
- * where nobody has a text for it.
+ * A key is the whole one (`os.settings.title`). Its text is the language's, then that of the site's own
+ * fallback (LOCALE_FALLBACK), then the English one, and where no catalog was loaded (a command, a test)
+ * the English this package ships, read from its own en.json: the one place for a page's English, the
+ * code names keys only. A bare key is said only where nobody has a text for it.
  */
 final class OsWords
 {
@@ -98,10 +99,10 @@ final class OsWords
         return $texts;
     }
 
-    /** For `<html lang>`: the language these texts are in, which is English where the console has none in its own. */
+    /** For `<html lang>`: the language these texts are in, which is not the person's where the console has none in it. */
     public function lang(): string
     {
-        return OsLanguages::hasWords($this->language) ? $this->language : self::ENGLISH;
+        return array_find([$this->language, LocaleContextStore::getFallbackLocale()], OsLanguages::hasWords(...)) ?? self::ENGLISH;
     }
 
     /** A moment, in UTC, as the language writes it: "24 Dec 2026, 15:04 UTC". */

@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Api\Domain\Model\OAuthGrant;
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Locale\Context\LocaleContextStore;
@@ -26,10 +27,12 @@ use Semitexa\Os\Application\Service\OsProductName;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsUiApps;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Application\Service\SetLocaleSkill;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -162,6 +165,25 @@ final class SettingsLanguageTest extends TestCase
         self::assertSame(['ok' => false, 'error' => 'Консоль тут говорить мовами: English, українська.'], $this->save('de'), 'and from then on it is told so in the new one');
     }
 
+    /** On the page they are offered none; asked for past it, or in the chat, it is refused too. */
+    #[Test]
+    public function an_owner_acting_as_a_user_leaves_them_their_language(): void
+    {
+        $this->settings->set('os', 'locale', 'uk');
+        $act = new UserAct('a', 'boss', 'ada', 'museum', 'x', new \DateTimeImmutable(), new \DateTimeImmutable('+1 hour'));
+        $refusal = 'Мова належить користувачеві: спершу вийдіть з його акаунта.';
+        $before = AuthContextStore::getUser();
+        AuthContextStore::setUser(new UserPrincipal(self::account(UserRole::Admin), $act));
+        try {
+            self::assertSame(['ok' => false, 'error' => $refusal], $this->save('en', 'light'));
+            self::assertSame($refusal, $this->createWithDependencies(SetLocaleSkill::class, ['prefs' => $this->preferences()])->invoke(['locale' => 'English']));
+        } finally {
+            AuthContextStore::setUser($before);
+        }
+
+        self::assertSame(['locale' => 'uk'], $this->settings->getAll('os'), 'nothing of either was written');
+    }
+
     /** @return array<string, mixed> */
     private function save(string $locale, string $theme = ''): array
     {
@@ -193,10 +215,12 @@ final class SettingsLanguageTest extends TestCase
     private static function untranslated(string $html): array
     {
         $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        // Without ext-intl, which this package does not ask for, a date is an English one.
+        $known = \extension_loaded('intl') ? [self::NOT_WORDS] : [self::NOT_WORDS, '/\b\d{1,2} [A-Z][a-z]{2} \d{4}\b/'];
         $seen = [];
         foreach (new \Dom\XPath($document)->query('//text()[not(ancestor::*[local-name()="script" or local-name()="style"])] | //@placeholder | //@title | //@aria-label') as $node) {
             $text = trim((string) $node->nodeValue);
-            if (preg_match('/[A-Za-z]/', (string) preg_replace(self::NOT_WORDS, '', $text)) === 1) {
+            if (preg_match('/[A-Za-z]/', (string) preg_replace($known, '', $text)) === 1) {
                 $seen[] = $text;
             }
         }

@@ -365,6 +365,7 @@
   "preferences.refused.timezone": "Unknown timezone identifier: {{zone}}",
   "preferences.refused.activity": "Activity must be one of: {{activities}}.",
   "preferences.refused.language": "The console speaks here: {{languages}}.",
+  "preferences.refused.language-is-theirs": "The language is the user's own: leave their account first.",
   "preferences.refused.layout": "Layout not enabled: {{layout}}.",
   "preferences.refused.nothing": "Nothing to update."
 }

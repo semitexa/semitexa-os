@@ -1188,7 +1188,18 @@
         // A session can lapse while the shell is open. 401 means the answer is
         // the sign-in page, and only a navigation can render it.
         function signInAgain() {
-            window.location.reload();
+            loadAgain();
+        }
+        // The desktop loads itself again, and its windows with it. One of them may hold what is shown
+        // once and never again (<html data-keep>: a new token in Settings): then not until it is closed.
+        let loadsLater = null;
+        function loadAgain() {
+            const kept = Array.from(wmLayer.querySelectorAll('iframe')).some((f) => {
+                try { return f.contentDocument.documentElement.hasAttribute('data-keep'); } catch (e) { return false; } // a page of another origin
+            });
+            if (!kept) { window.location.reload(); return; }
+            clearTimeout(loadsLater);
+            loadsLater = setTimeout(loadAgain, 2000);
         }
         async function post(url, body) {
             try {
@@ -1552,7 +1563,7 @@
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
                 if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale) { // boot names the bare language
-                    location.reload();
+                    loadAgain();
                     return;
                 }
                 // Chill chips: a chat skill may have changed/reset a remembered

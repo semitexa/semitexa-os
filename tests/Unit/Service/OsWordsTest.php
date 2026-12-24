@@ -6,6 +6,7 @@ namespace Semitexa\Os\Tests\Unit\Service;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
 
@@ -17,11 +18,16 @@ final class OsWordsTest extends TestCase
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
 
+    /** @var array{string, string} the request's language and the site's fallback: Translator::reset() sets the first */
+    private array $localesBefore = ['', ''];
+
     protected function setUp(): void
     {
         $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
+        $this->localesBefore = [LocaleContextStore::getLocale(), LocaleContextStore::getFallbackLocale()];
         Translator::setPackageLocaleDirs([]);
         Translator::reset();
+        LocaleContextStore::setFallbackLocale('en');
     }
 
     protected function tearDown(): void
@@ -30,6 +36,8 @@ final class OsWordsTest extends TestCase
         foreach ($this->translatorBefore as $property => $value) {
             (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
         }
+        LocaleContextStore::setLocale($this->localesBefore[0]);
+        LocaleContextStore::setFallbackLocale($this->localesBefore[1]);
     }
 
     #[Test]
@@ -85,6 +93,7 @@ final class OsWordsTest extends TestCase
         self::assertEqualsCanonicalizing([...array_keys($shipped), 'added'], array_keys($said));
     }
 
+    /** Without ext-intl, which this package does not ask for, every date is an English one. */
     #[Test]
     public function a_moment_is_written_as_the_language_writes_it_and_in_utc(): void
     {
@@ -92,15 +101,19 @@ final class OsWordsTest extends TestCase
         $at = new \DateTimeImmutable('2026-12-02 01:04:00', new \DateTimeZone('Europe/Kyiv'));
 
         self::assertSame('1 Dec 2026, 23:04 UTC', new OsWords()->when($at));
-        self::assertMatchesRegularExpression('/^1 груд\.? 2026, 23:04 UTC$/u', new OsWords('uk')->when($at));
+        self::assertMatchesRegularExpression(\extension_loaded('intl') ? '/^1 груд\.? 2026, 23:04 UTC$/u' : '/^1 Dec 2026, 23:04 UTC$/', new OsWords('uk')->when($at));
         self::assertSame('1 Dec 2026, 23:04 UTC', new OsWords('pl')->when($at), 'beside English words, an English date');
     }
 
+    /** Without ext-intl they go by their bytes: Latin, then most of Cyrillic, "Ґ" last and "І" first. */
     #[Test]
     public function titles_go_by_the_alphabet(): void
     {
+        $alphabet = ['e' => 'Notes', 'c' => 'Архів', 'b' => 'Ґанок', 'd' => 'Дошка', 'a' => 'Історія', 'f' => 'Файли'];
+        $bytes = ['e' => 'Notes', 'a' => 'Історія', 'c' => 'Архів', 'd' => 'Дошка', 'f' => 'Файли', 'b' => 'Ґанок'];
+
         self::assertSame(
-            ['e' => 'Notes', 'c' => 'Архів', 'b' => 'Ґанок', 'd' => 'Дошка', 'a' => 'Історія', 'f' => 'Файли'],
+            \extension_loaded('intl') ? $alphabet : $bytes,
             OsWords::sorted(['a' => 'Історія', 'b' => 'Ґанок', 'c' => 'Архів', 'd' => 'Дошка', 'e' => 'Notes', 'f' => 'Файли']),
         );
     }
@@ -112,6 +125,11 @@ final class OsWordsTest extends TestCase
 
         self::assertSame('uk', new OsWords('uk')->lang());
         self::assertSame('en', new OsWords('pl')->lang());
+
+        // LOCALE_FALLBACK=uk: a Polish visitor reads Ukrainian here as on the site's own pages, and the page says so.
+        LocaleContextStore::setFallbackLocale('uk');
+        self::assertSame(['Налаштування', 'uk'], [new OsWords('pl')->say('os.settings.title'), new OsWords('pl')->lang()]);
+        self::assertSame(['Settings', 'en'], [new OsWords('en')->say('os.settings.title'), new OsWords('en')->lang()]);
     }
 
     /** A text in one pack only, one that lost a value on the way, or one left in English. */
@@ -124,6 +142,7 @@ final class OsWordsTest extends TestCase
         self::assertSame(array_keys($en), array_keys($uk));
 
         foreach ($en as $key => $english) {
+            self::assertNotContains('', [trim($english), trim($uk[$key])], "{$key} has no words in one of the two");
             self::assertSame(self::placeholders($english), self::placeholders($uk[$key]), "{$key}: the two languages fill different values");
             self::assertSame('', self::latin($uk[$key]), "{$key} has English words in Ukrainian");
         }
@@ -137,7 +156,9 @@ final class OsWordsTest extends TestCase
         $asked = [];
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(self::SRC, \FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
-                preg_match_all('/\'os\.((?:settings|preferences)\.[a-z0-9._-]*[a-z0-9])\'/', (string) file_get_contents($file->getPathname()), $m);
+                $code = file_get_contents($file->getPathname());
+                self::assertIsString($code, "{$file->getPathname()} cannot be read");
+                preg_match_all('/\'os\.((?:settings|preferences)\.[a-z0-9._-]*[a-z0-9])\'/', $code, $m);
                 $asked = [...$asked, ...$m[1]];
             }
         }

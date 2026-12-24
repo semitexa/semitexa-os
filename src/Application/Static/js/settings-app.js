@@ -10,6 +10,9 @@ function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, functi
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
+// A new token is shown once: from the moment one is asked for, this page must not be loaded again, nor
+// the desktop around it. <html data-keep> says so, to this script and to the desktop (loadAgain, shell.js).
+var page=document.documentElement;
 var an=document.getElementById('assistant'), un=document.getElementById('user'), save=document.getElementById('save'), hint=document.getElementById('hint');
 // A member's Settings has no names section: only the password form below.
 if(save){
@@ -46,10 +49,10 @@ var lang=document.getElementById('language');
 if(lang){
   var lhint=document.getElementById('language-hint'), spoken=lang.value;
   lang.addEventListener('change', async function(){
-    // A token made just now is shown until the page loads again, and never after.
-    var once=document.getElementById('token-once');
-    if(once&&!once.hidden){ lang.value=spoken; lhint.textContent=say('language-after-the-token'); lhint.className='hint err'; return; }
-    lang.disabled=true; lhint.textContent=say('saving'); lhint.className='hint';
+    if(page.hasAttribute('data-keep')){ lang.value=spoken; lhint.textContent=say('language-after-the-token'); lhint.className='hint err'; return; }
+    // Nor is a token asked for on a page about to go.
+    var make=document.getElementById('create-token');
+    lang.disabled=true; if(make){ make.disabled=true; } lhint.textContent=say('saving'); lhint.className='hint';
     try{
       var r=await fetch('/os/preferences',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({locale:lang.value})});
       var d=await r.json().catch(function(){return {};});
@@ -60,7 +63,7 @@ if(lang){
       }
       lhint.textContent=d.error||say('language-not-saved');
     }catch(err){ lhint.textContent=say('language-not-saved'); }
-    lang.value=spoken; lhint.className='hint err'; lang.disabled=false;
+    lang.value=spoken; lhint.className='hint err'; lang.disabled=false; if(make){ make.disabled=false; }
   });
 }
 
@@ -201,6 +204,7 @@ if(tform){
   var thint=document.getElementById('token-hint'), tname=document.getElementById('token-name'), tbtn=document.getElementById('create-token'), tdays=document.getElementById('token-days');
   tform.addEventListener('submit', async function(e){
     e.preventDefault(); tbtn.disabled=true; thint.textContent=''; thint.className='hint';
+    page.setAttribute('data-keep','');
     try{
       var r=await fetch('/os/tokens',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(tdays?{name:(tname.value||'').trim(),days:Number(tdays.value)}:{name:(tname.value||'').trim()})});
       var d=await r.json().catch(function(){return {};});
@@ -219,6 +223,7 @@ if(tform){
         thint.textContent=first; thint.className='hint err';
       }
     }catch(err){ thint.textContent=say('token-not-created'); thint.className='hint err'; }
+    if(document.getElementById('token-once').hidden){ page.removeAttribute('data-keep'); }
     tbtn.disabled=false;
   });
 }
@@ -232,9 +237,8 @@ function takesBack(list, button, attribute, url, words){
       var said=words.unknown;
       try{
         var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({id:btn.getAttribute(attribute)})});
-        var once=document.getElementById('token-once');
         // Signed out. A new token still on the page is kept: a reload would lose its secret for good.
-        if(r.status===401&&!(once&&!once.hidden)){ window.top.location.reload(); return; }
+        if(r.status===401&&!page.hasAttribute('data-keep')){ window.top.location.reload(); return; }
         if(r.ok){
           // Marked in place, no reload: a token created just now keeps its secret on the page.
           var tag=document.createElement('span'); tag.className='tag off'; tag.textContent=words.done;

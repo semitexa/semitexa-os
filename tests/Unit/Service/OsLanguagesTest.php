@@ -132,7 +132,7 @@ final class OsLanguagesTest extends TestCase
         self::assertSame($answer, self::skill($settings)->invoke(['locale' => $asked]));
     }
 
-    /** @return iterable<string, array{list<string>, string, string}> what the site lists, what is said, what is stored */
+    /** @return iterable<string, array{0: list<string>, 1: string, 2: string, 3?: bool}> what the site lists, what is said, what is stored, whether only ext-intl knows the name */
     public static function saidSo(): iterable
     {
         yield 'a code in capitals' => [['EN', 'UK'], 'uk', 'UK'];
@@ -141,18 +141,21 @@ final class OsLanguagesTest extends TestCase
         yield 'or by its bare code' => [['en-gb', 'uk'], 'en', 'en-gb'];
         yield 'a region the site does not write' => [['en', 'uk'], 'uk_UA', 'uk'];
         yield 'in a phrase' => [['en', 'uk'], 'перейди на українську', 'uk'];
-        yield 'a language of the project by its own name' => [['en', 'fr'], 'Français', 'fr'];
-        yield 'and by its English one' => [['en', 'fr'], 'French', 'fr'];
+        yield 'a language of the project by its own name' => [['en', 'fr'], 'Français', 'fr', true];
+        yield 'and by its English one' => [['en', 'fr'], 'French', 'fr', true];
         yield 'a name that holds the name of another' => [['no', 'nn'], 'nynorsk', 'nn'];
         yield 'the same in a phrase' => [['no', 'nn'], 'bytt til nynorsk', 'nn'];
-        yield 'and the shorter one' => [['nn', 'no'], 'norsk', 'no'];
+        yield 'and the shorter one' => [['nn', 'no'], 'norsk', 'no', true];
     }
 
     /** @param list<string> $supported */
     #[Test]
     #[DataProvider('saidSo')]
-    public function a_language_it_lists_is_one_it_switches_to(array $supported, string $asked, string $stored): void
+    public function a_language_it_lists_is_one_it_switches_to(array $supported, string $asked, string $stored, bool $namedByIntl = false): void
     {
+        if ($namedByIntl && !\extension_loaded('intl')) {
+            $asked = $stored; // without it, a project's own language is asked for by its code
+        }
         foreach (['fr', 'no', 'nn'] as $locale) {
             Translator::getCatalog()->addMessages($locale, 'os', ['replies.locale.ask' => '{{languages}}?']);
         }

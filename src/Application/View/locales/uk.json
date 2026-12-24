@@ -365,6 +365,7 @@
   "preferences.refused.timezone": "Невідомий часовий пояс: {{zone}}",
   "preferences.refused.activity": "Заняття має бути одним із: {{activities}}.",
   "preferences.refused.language": "Консоль тут говорить мовами: {{languages}}.",
+  "preferences.refused.language-is-theirs": "Мова належить користувачеві: спершу вийдіть з його акаунта.",
   "preferences.refused.layout": "Розкладку не ввімкнено: {{layout}}.",
   "preferences.refused.nothing": "Немає що змінювати."
 }

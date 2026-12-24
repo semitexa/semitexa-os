@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 
 /**
  * OS personalisation preferences — the assistant's name (defaults to Solomiia,
@@ -143,8 +145,15 @@ final class OsPreferences
         if (trim($chillActivity) !== '' && !in_array(strtolower(trim($chillActivity)), self::CHILL_ACTIVITIES, true)) {
             return $this->say('activity', ['activities' => implode(', ', self::CHILL_ACTIVITIES)]);
         }
-        if (trim($locale) !== '' && OsLanguages::listed($locale) === null) {
-            return $this->say('language', ['languages' => OsLanguages::names()]);
+        if (trim($locale) !== '') {
+            // An owner acting as the user leaves, and the user would go on in the owner's language.
+            $person = AuthContextStore::getUser();
+            if ($person instanceof UserPrincipal && $person->isActedAs()) {
+                return $this->say('language-is-theirs');
+            }
+            if (OsLanguages::listed($locale) === null) {
+                return $this->say('language', ['languages' => OsLanguages::names()]);
+            }
         }
 
         return null;
@@ -155,7 +164,7 @@ final class OsPreferences
      *
      * @param array<string, string|int> $params
      */
-    private function say(string $why, array $params): string
+    private function say(string $why, array $params = []): string
     {
         return new OsWords($this->language())->say('os.preferences.refused.' . $why, $params);
     }
