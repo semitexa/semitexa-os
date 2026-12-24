@@ -183,12 +183,6 @@ final class SettingsTokensTest extends TestCase
     #[Test]
     public function a_site_without_the_endpoint_offers_no_token(): void
     {
-        $endpoint = (new \ReflectionClassConstant(OsPersonalTokens::class, 'MCP_ENDPOINT'))->getValue();
-        if (!is_string($endpoint) || !class_exists($endpoint)) {
-            self::assertSame(false, (new OsPersonalTokens())->offered(), 'not installed');
-
-            return;
-        }
         (new \ReflectionProperty($this->tokens, 'endpointInstalled'))->setValue($this->tokens, null);
         $alice = self::account('alice');
         $before = getenv('MCP_ENDPOINT');
@@ -201,8 +195,16 @@ final class SettingsTokensTest extends TestCase
         } finally {
             putenv($before === false ? 'MCP_ENDPOINT' : 'MCP_ENDPOINT=' . $before);
         }
-        // A semitexa/mcp from before it could be asked: where it is installed, the token is offered.
-        self::assertSame(method_exists($endpoint, 'isServedOn') ? [true, false, false, true] : [true, true, true, true], $offered);
+
+        $endpoint = (new \ReflectionClassConstant(OsPersonalTokens::class, 'MCP_ENDPOINT'))->getValue();
+        self::assertIsString($endpoint);
+        self::assertSame(match (true) {
+            // verify:accept-test-change the check taken out asked a service with no store, which offers nothing whatever the endpoint is (review, os#84)
+            !class_exists($endpoint) => [false, false, false, false],
+            // A semitexa/mcp from before it could be asked: installed is all there is to know.
+            !method_exists($endpoint, 'isServedOn') => [true, true, true, true],
+            default => [true, false, false, true],
+        }, $offered);
     }
 
     /** Cloud, 23.12: its cabinet gives tokens out in an app of its own (Connector). */
