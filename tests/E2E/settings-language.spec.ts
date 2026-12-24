@@ -131,15 +131,20 @@ test('the desktop does not load itself again over a chat message that waits for 
             await input.press('Enter');
         }
     };
-    const preferences = () => page.waitForResponse((answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET');
+    /** The desktop asks for the preferences, and is told this language. (A page that has left takes its answer along.) */
+    const told = (locale: string) => page.waitForResponse(async (answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET'
+        && (await answer.json().catch(() => null))?.locale === locale);
 
     await say('one', 'two');
     await expect.poll(() => sent).toEqual(['one']);
-    const seen = preferences();
+    const over = told(other);
     expect(await speak(other)).toBe(200);
-    await seen;
+    await over;
+    const between = told(other);
     await waiting[0]();
     await expect.poll(() => sent, 'the second message was not lost').toEqual(['one', 'two']);
+    await between;
+    await page.waitForRequest('**/os/skin'); // the next poll: a desktop that had begun to load itself again has done it
     await expect(desktop).toHaveAttribute('lang', found);
     await waiting[1]();
     await expect(desktop).toHaveAttribute('lang', other, { timeout: 15_000 });
@@ -151,9 +156,9 @@ test('the desktop does not load itself again over a chat message that waits for 
         await expect.poll(() => sent.length).toBe(3 + nth);
         await waiting[2 + nth]({ decision: 'dialog_exists', skill: 'Calendar', message: 'It is open.' });
         await expect(page.locator(`[data-act="${button}"]`)).toBeVisible({ timeout: 10_000 });
-        const asked = preferences();
+        const waits = told(picked);
         expect(await speak(picked)).toBe(200);
-        await asked;
+        await waits;
         await expect(desktop).toHaveAttribute('lang', spoken);
         await page.locator(`[data-act="${button}"]`).click();
         await expect(desktop, button).toHaveAttribute('lang', picked, { timeout: 15_000 });
