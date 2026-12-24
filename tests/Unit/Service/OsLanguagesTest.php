@@ -97,6 +97,10 @@ final class OsLanguagesTest extends TestCase
         LocaleContextStore::setSupportedLocales(['en-gb', 'uk', 'pl']);
         self::assertSame(['en-gb', 'uk'], OsLanguages::available(), 'a regional code is spoken by its language');
 
+        LocaleContextStore::setSupportedLocales(['en', 'pt-br']);
+        Translator::getCatalog()->addMessages('pt-br', 'os', ['replies.locale.ask' => 'Qual idioma: {{languages}}?']);
+        self::assertSame(['en'], OsLanguages::available(), 'its words are looked up as pt, and there are none');
+
         LocaleContextStore::setSupportedLocales(['pl', 'fr']);
         self::assertSame([], OsLanguages::available(), 'the packs are there, and none is for this site');
         self::assertSame('English', OsLanguages::names(), 'what it falls back to');
@@ -124,6 +128,32 @@ final class OsLanguagesTest extends TestCase
         $settings->expects(self::never())->method('set');
 
         self::assertSame($answer, self::skill($settings)->invoke(['locale' => $asked]));
+    }
+
+    /** @return iterable<string, array{list<string>, string, string}> what the site lists, what is said, what is stored */
+    public static function saidSo(): iterable
+    {
+        yield 'a code in capitals' => [['EN', 'UK'], 'uk', 'UK'];
+        yield 'the site writes the region' => [['en-GB', 'uk'], 'en-gb', 'en-GB'];
+        yield 'and is asked for the language' => [['en-GB', 'uk'], 'English', 'en-GB'];
+        yield 'or by its bare code' => [['en-gb', 'uk'], 'en', 'en-gb'];
+        yield 'a region the site does not write' => [['en', 'uk'], 'uk_UA', 'uk'];
+        yield 'in a phrase' => [['en', 'uk'], 'перейди на українську', 'uk'];
+        yield 'a language of the project by its own name' => [['en', 'fr'], 'Français', 'fr'];
+        yield 'and by its English one' => [['en', 'fr'], 'French', 'fr'];
+    }
+
+    /** @param list<string> $supported */
+    #[Test]
+    #[DataProvider('saidSo')]
+    public function a_language_it_lists_is_one_it_switches_to(array $supported, string $asked, string $stored): void
+    {
+        Translator::getCatalog()->addMessages('fr', 'os', ['replies.locale.ask' => 'Quelle langue : {{languages}} ?']);
+        LocaleContextStore::setSupportedLocales($supported);
+        $settings = $this->createMock(SettingsStoreInterface::class);
+        $settings->expects(self::once())->method('set')->with(self::anything(), self::anything(), $stored);
+
+        self::skill($settings)->invoke(['locale' => $asked]);
     }
 
     #[Test]

@@ -24,8 +24,12 @@ final class OsLanguages
 
     private const array NAMES = ['uk' => 'українська', 'en' => 'English', 'de' => 'Deutsch', 'pl' => 'polski'];
 
+    /** How people name a language in a phrase of the console's own languages. */
+    private const array STEMS = ['uk' => ['укра', 'ukrain'], 'en' => ['англ', 'engl'], 'de' => ['нім', 'german'], 'pl' => ['поль', 'polsk', 'polish']];
+
     /**
-     * As the site writes them: a regional one ('en-gb') is spoken by its language's pack.
+     * As the site writes them: a regional one ('en-gb') is spoken by its language's
+     * pack, since the console looks its words up by the bare language.
      *
      * @return list<string>
      */
@@ -39,8 +43,7 @@ final class OsLanguages
 
         try {
             $catalog = Translator::getCatalog();
-            $spoken = array_values(array_filter($supported, static fn (string $locale): bool => $catalog->has(self::PROBE, $locale)
-                || $catalog->has(self::PROBE, OsPreferences::canonicalLanguage($locale))));
+            $spoken = array_values(array_filter($supported, static fn (string $locale): bool => $catalog->has(self::PROBE, OsPreferences::canonicalLanguage($locale))));
             $loaded = $catalog->has(self::PROBE, self::FALLBACK);
         } catch (\Throwable) {
             return $supported;
@@ -56,6 +59,49 @@ final class OsLanguages
         $name = self::NAMES[$locale] ?? (class_exists(\Locale::class) ? \Locale::getDisplayLanguage($locale, $locale) : '');
 
         return is_string($name) && $name !== '' ? $name : $locale;
+    }
+
+    /** The available language of exactly this code, in any letter case, as the site writes it. */
+    public static function listed(string $code): ?string
+    {
+        $plain = static fn (string $locale): string => strtolower(str_replace('_', '-', trim($locale)));
+        foreach (self::available() as $locale) {
+            if ($plain($locale) === $plain($code)) {
+                return $locale;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The available language $said means, as the site writes it: a code in any letter case, a region
+     * the site does not name apart ('uk-UA' where it has 'uk', 'en' where it has 'en-GB'), or a name,
+     * its own or the English one, also inside a phrase. Null when it is none of them.
+     */
+    public static function match(string $said): ?string
+    {
+        $said = mb_strtolower(trim(str_replace('_', '-', $said)));
+        if ($said === '') {
+            return null;
+        }
+        $listed = self::listed($said);
+        if ($listed !== null) {
+            return $listed;
+        }
+        foreach (self::available() as $locale) {
+            $code = OsPreferences::canonicalLanguage($locale);
+            $names = [self::name($code), ...self::STEMS[$code] ?? []];
+            if (class_exists(\Locale::class)) {
+                $names[] = (string) \Locale::getDisplayLanguage($code, 'en');
+            }
+            if ((preg_match('/^[a-z]{2,3}(-[a-z0-9]+)*$/', $said) === 1 && OsPreferences::canonicalLanguage($said) === $code)
+                || array_filter($names, static fn (string $name): bool => mb_strlen($name) > 2 && str_contains($said, mb_strtolower($name))) !== []) {
+                return $locale;
+            }
+        }
+
+        return null;
     }
 
     /** The available ones by their own names: "English, українська". */

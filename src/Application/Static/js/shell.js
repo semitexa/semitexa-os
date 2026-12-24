@@ -1398,6 +1398,9 @@
         // Which answer about the windows is the newest: an older list that arrives late would take
         // away a window opened since, with what was typed in it.
         let dialogsAsked = 0, dialogsKnown = 0;
+        // Windows that stand in the page because the bridge had not answered yet: they stay there when
+        // it does, with what is typed in them. Only a window opened after that is a native one.
+        const inPage = new Set();
         async function fetchDialogs() {
             await bridgeProbed; // the launcher is there before the bridge answered; where windows open is settled first
             const asked = ++dialogsAsked;
@@ -1416,10 +1419,10 @@
                     // In OS mode every dialog is a real native window (bridge),
                     // never an in-page iframe: divert them all and clear the
                     // in-page window set so syncDialogs() renders nothing here.
-                    const divert = S.dialogs.slice();
-                    S.dialogs = [];
+                    const divert = S.dialogs.filter(d => !inPage.has(d.id));
+                    S.dialogs = S.dialogs.filter(d => inPage.has(d.id));
                     divert.forEach(divertDialog);
-                }
+                } else S.dialogs.forEach(d => inPage.add(d.id));
             } catch (e) {}
         }
         // The user's registered external apps (for the "Your apps" launcher).

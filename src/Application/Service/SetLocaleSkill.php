@@ -54,43 +54,14 @@ final class SetLocaleSkill implements ToolInterface
         if ($asked === '') {
             return OsReplies::say('locale.ask', ['languages' => OsLanguages::names()], 'Which language would you like: {{languages}}?');
         }
-        $locale = $this->normalise($asked);
-        if ($locale === null || !in_array($locale, $here, true)) {
+        $locale = OsLanguages::match($asked);
+        if ($locale === null) {
             return OsReplies::say('locale.unavailable', ['languages' => OsLanguages::names()], 'That language is not available here. I can speak: {{languages}}.');
         }
         $this->prefs()->setLocale($locale);
 
         // Read after the switch, so it is already said in the new language.
         return OsReplies::say('locale.done', ['language' => OsLanguages::name($locale)], 'Done — switched to {{language}}.');
-    }
-
-    /** Map loose phrasing (codes, language names, native phrases) to a code. */
-    private function normalise(string $raw): ?string
-    {
-        $v = mb_strtolower(trim($raw));
-        if ($v === '') {
-            return null;
-        }
-        if (preg_match('/^[a-z]{2,3}([-_][a-z0-9]+)*$/', $v) === 1) {
-            return $v;
-        }
-        if (str_contains($v, 'укра') || str_contains($v, 'ukrain')) {
-            return 'uk';
-        }
-        if (str_contains($v, 'англ') || str_contains($v, 'english') || str_contains($v, 'engl')) {
-            return 'en';
-        }
-        if (str_contains($v, 'нім') || str_contains($v, 'deutsch') || str_contains($v, 'german')) {
-            return 'de';
-        }
-        if (str_contains($v, 'поль') || str_contains($v, 'polsk') || str_contains($v, 'polish')) {
-            return 'pl';
-        }
-        if (str_contains($v, 'рос') || str_contains($v, 'russ')) {
-            return 'ru';
-        }
-
-        return null;
     }
 
     private function prefs(): OsPreferences

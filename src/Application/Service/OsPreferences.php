@@ -182,7 +182,7 @@ final class OsPreferences
             return '';
         }
 
-        return in_array($raw, OsLanguages::available(), true) ? $raw : '';
+        return OsLanguages::listed($raw) ?? '';
     }
 
     /**
@@ -239,8 +239,9 @@ final class OsPreferences
      */
     public function setLocale(string $locale): array
     {
-        $locale = strtolower(trim($locale));
-        if ($locale !== '' && !in_array($locale, OsLanguages::available(), true)) {
+        $asked = trim($locale);
+        $locale = $asked === '' ? '' : OsLanguages::listed($asked);
+        if ($locale === null) {
             throw new \InvalidArgumentException(
                 'Locale must be one of: ' . implode(', ', OsLanguages::available()) . ' (or empty to follow the request).',
             );
