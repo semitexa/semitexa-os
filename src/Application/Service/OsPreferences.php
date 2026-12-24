@@ -182,7 +182,7 @@ final class OsPreferences
             return '';
         }
 
-        return in_array($raw, $this->supportedLocales(), true) ? $raw : '';
+        return OsLanguages::listed($raw) ?? '';
     }
 
     /**
@@ -218,7 +218,7 @@ final class OsPreferences
      * naming a language the install does not ship is still honoured, because
      * pinning a console to one language is what the override is for.
      */
-    private static function canonicalLanguage(string $locale): string
+    public static function canonicalLanguage(string $locale): string
     {
         $locale = strtolower(trim($locale));
         if ($locale === '') {
@@ -239,25 +239,16 @@ final class OsPreferences
      */
     public function setLocale(string $locale): array
     {
-        $locale = strtolower(trim($locale));
-        if ($locale !== '' && !in_array($locale, $this->supportedLocales(), true)) {
+        $asked = trim($locale);
+        $locale = $asked === '' ? '' : OsLanguages::listed($asked);
+        if ($locale === null) {
             throw new \InvalidArgumentException(
-                'Locale must be one of: ' . implode(', ', $this->supportedLocales()) . ' (or empty to follow the request).',
+                'Locale must be one of: ' . implode(', ', OsLanguages::available()) . ' (or empty to follow the request).',
             );
         }
         $this->write(self::KEY_LOCALE, $locale);
 
         return $this->all();
-    }
-
-    /** @return string[] the effective (tenant) supported set, else the global pack. */
-    private function supportedLocales(): array
-    {
-        $supported = \Semitexa\Locale\Context\LocaleContextStore::getSupportedLocales();
-
-        return $supported !== []
-            ? $supported
-            : \Semitexa\Locale\Configuration\LocaleConfig::fromEnvironment()->supportedLocales;
     }
 
     /** The light/dark preference — one of auto|dark|light (default auto). */

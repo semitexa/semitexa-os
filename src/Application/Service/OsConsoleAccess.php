@@ -111,11 +111,13 @@ final class OsConsoleAccess
      * $manifest as what may run in $scope: {@see narrow()}ed, except that an unrestricted one
      * with nobody signed in is the machine's owner's (or the planner's warm-up) and stays whole.
      * Whoever did sign in there is themselves, as at the gate: the assistant ran for them the
-     * skills of an app the site refuses them (review, os#72).
+     * skills of an app the site refuses them (review, os#72). A language the console does not have
+     * is no question of who asks.
      */
     public function narrowFor(SkillScope $scope, ScopedSkillManifest $manifest): ScopedSkillManifest
     {
-        return !$scope->unrestricted || AuthContextStore::getUser() !== null ? $this->narrow($manifest) : $manifest;
+        return !$scope->unrestricted || AuthContextStore::getUser() !== null ? $this->narrow($manifest)
+            : $manifest->without(static fn (SkillEntry $skill): bool => self::hasNoChoice(self::classOf($skill)));
     }
 
     /**
@@ -128,11 +130,20 @@ final class OsConsoleAccess
         if ($class !== null && !$this->siteLets($class, null)) {
             return false;
         }
+        if (self::hasNoChoice($class)) {
+            return false;
+        }
         if (!isset($this->policy) || !$this->policy->isRequired()) {
             return true;
         }
 
         return !$this->refusesAudience($skill) && !$this->refusesWindow($skill) && !$this->refusesSurface($skill);
+    }
+
+    /** The language switch with nothing to switch to: the assistant would offer a language the site does not have. */
+    private static function hasNoChoice(?string $skillClass): bool
+    {
+        return $skillClass === SetLocaleSkill::class && count(OsLanguages::available()) < 2;
     }
 
     /**

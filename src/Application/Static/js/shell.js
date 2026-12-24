@@ -1347,10 +1347,10 @@
         // source of truth S.windowMode to 'os'; failure leaves us on iframes.
         async function probeBridge() {
             if (!OS_PERMITTED) return;
-            try {
-                await fetch(BRIDGE + '/', { mode: 'no-cors' });
-                S.windowMode = 'os';
-            } catch (e) { /* bridge down → stay in web (iframe) mode */ }
+            // Down → stay in web (iframe) mode. The desktop waits three seconds at most; a bridge that
+            // was only busy (it opens one window at a time) still turns os mode on when it answers.
+            const answered = fetch(BRIDGE + '/', { mode: 'no-cors' }).then(() => { S.windowMode = 'os'; }, () => {});
+            await Promise.race([answered, new Promise(done => setTimeout(done, 3000))]);
         }
         async function nativeOpen(url) {
             try {
@@ -1376,11 +1376,12 @@
         async function divertDialog(d) {
             if (nativeDiverted.has(d.id)) return;
             nativeDiverted.add(d.id);
+            let opened = false;
             if (d.skill === 'Terminal') {
                 // A real program, not a web surface: the bridge spawns an actual
                 // Alpine shell (xterm) rather than a chromium window of the web
                 // console route. Web mode keeps the sandboxed console surface.
-                await nativeOpenApp('terminal');
+                opened = await nativeOpenApp('terminal');
             } else {
                 let url = null;
                 if ((d.skill || '').indexOf('webapp:') === 0) {
@@ -1390,7 +1391,14 @@
                 } else if (d.entry) {
                     url = location.origin + d.entry;
                 }
-                if (url) await nativeOpen(url);
+                if (url) opened = await nativeOpen(url);
+            }
+            if (!opened) {
+                // No native window came: the dialog is shown in the page, where it would have been without a bridge.
+                inPage.add(d.id);
+                if (!S.dialogs.some(x => x.id === d.id)) S.dialogs = [...S.dialogs, d];
+                render();
+                return;
             }
             try { await post('/os/dialog/close', { id: d.id }); } catch (e) {}
         }
@@ -1398,6 +1406,9 @@
         // Which answer about the windows is the newest: an older list that arrives late would take
         // away a window opened since, with what was typed in it.
         let dialogsAsked = 0, dialogsKnown = 0;
+        // Windows that stand in the page because the bridge had not answered yet: they stay there when
+        // it does, with what is typed in them. Only a window opened after that is a native one.
+        const inPage = new Set();
         async function fetchDialogs() {
             await bridgeProbed; // the launcher is there before the bridge answered; where windows open is settled first
             const asked = ++dialogsAsked;
@@ -1416,10 +1427,10 @@
                     // In OS mode every dialog is a real native window (bridge),
                     // never an in-page iframe: divert them all and clear the
                     // in-page window set so syncDialogs() renders nothing here.
-                    const divert = S.dialogs.slice();
-                    S.dialogs = [];
+                    const divert = S.dialogs.filter(d => !inPage.has(d.id));
+                    S.dialogs = S.dialogs.filter(d => inPage.has(d.id));
                     divert.forEach(divertDialog);
-                }
+                } else S.dialogs.forEach(d => inPage.add(d.id));
             } catch (e) {}
         }
         // The user's registered external apps (for the "Your apps" launcher).
@@ -1534,7 +1545,7 @@
                 // language server-side: the string bundle rides on the BOOT
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
-                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale !== boot.locale) {
+                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale) { // boot names the bare language
                     location.reload();
                     return;
                 }
@@ -2148,6 +2159,7 @@
                     // the window that asked is closed: the server closed this one with it.
                     if (opened && S.dialogs.some((d) => d.id === parentId)) {
                         dialogsKnown = ++dialogsAsked;
+                        inPage.add(r.dialog.id); // beside the window that opened it, whatever the bridge says later
                         if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
                         S.mode = 'focus'; render();
                     }

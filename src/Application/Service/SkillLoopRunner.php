@@ -1082,11 +1082,11 @@ final class SkillLoopRunner
     {
         $persona = (new PersonaRegistry())->framing('os');
         // The same answer the shell's strings and her name are built from —
-        // this used to be a third copy of the chain that skipped the
-        // SEMITEXA_OS_LOCALE override, so a console pinned to one language
-        // could be answered in another.
-        $language = self::LANGUAGE_NAMES[$this->prefs->language()] ?? null;
-        if ($language !== null && $persona !== '') {
+        // SEMITEXA_OS_LOCALE included. A language a project added with its own
+        // pack is named as it names itself.
+        $code = $this->prefs->language();
+        $language = self::LANGUAGE_NAMES[$code] ?? OsLanguages::name($code);
+        if ($language !== '' && $persona !== '') {
             $persona .= "\n" . $this->replyLanguageLine($language);
         }
 
