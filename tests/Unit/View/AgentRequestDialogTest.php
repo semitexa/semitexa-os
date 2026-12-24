@@ -7,6 +7,7 @@ namespace Semitexa\Os\Tests\Unit\View;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Os\Application\Payload\Request\AgentAnswerPayload;
+use Semitexa\Os\Application\Resource\Response\OsShellResource;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\TwigFunction;
@@ -65,7 +66,7 @@ final class AgentRequestDialogTest extends TestCase
         $twig = new Environment(new FilesystemLoader(__DIR__ . '/../../../src/Application/View/templates'), ['strict_variables' => true, 'cache' => false]);
         $twig->addFunction(new TwigFunction('csrf_field', static fn (): string => '<input type="hidden" name="_csrf" value="t">', ['is_safe' => ['html']]));
 
-        return $twig->render('agent-request.html.twig', ['asked' => $asked]);
+        return $twig->render('agent-request.html.twig', ['asked' => new OsShellResource()->withAgentRequest($asked)->getRenderContext()['agentRequest']]);
     }
 
     /** @return list<string> */

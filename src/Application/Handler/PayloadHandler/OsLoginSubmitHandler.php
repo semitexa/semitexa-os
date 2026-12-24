@@ -19,6 +19,7 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsClientLabel;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
 use Semitexa\Platform\User\Domain\Service\SiteAccess;
 
@@ -38,7 +39,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
      * One sentence for every way a sign-in can fail. Telling the visitor which
      * half was wrong would let anyone test addresses against the site.
      */
-    private const REJECTED = 'Wrong email or password.';
+    private const string REJECTED = 'os.login.refused.wrong';
 
     #[InjectAsMutable]
     protected SessionInterface $session;
@@ -90,7 +91,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
         if (!$this->csrfHolds($payload->getCsrfToken())) {
             // Most often a form left open until the session rolled over, so say
             // what to do rather than accusing anyone of anything.
-            return $this->form($resource, $email, $next, 'This form expired. Please try again.');
+            return $this->form($resource, $email, $next, 'os.login.refused.expired');
         }
 
         // Counted after the CSRF check, so a page elsewhere cannot burn an
@@ -104,11 +105,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
                     $this->limiter->release($earlier);
                 }
 
-                return $this->form($resource, $email, $next, sprintf(
-                    'Too many failed sign-ins from your network. Try again in %d minute%s.',
-                    $minutes = max(1, (int) ceil($decision->retryAfter / 60)),
-                    $minutes === 1 ? '' : 's',
-                ));
+                return $this->form($resource, $email, $next, 'os.login.refused.network', ['minutes' => max(1, (int) ceil($decision->retryAfter / 60))]);
             }
             $taken[] = $decision;
         }
@@ -117,11 +114,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
         $attempt = $this->authenticator->attemptAt($email, $payload->getPassword(), $site);
 
         if (!$attempt->success || $attempt->user === null) {
-            $message = $attempt->failure?->isSafeToDisclose() === true && $attempt->lockedUntil !== null
-                ? 'Too many attempts. Try again after ' . $attempt->lockedUntil->format('H:i') . '.'
-                : self::REJECTED;
-
-            return $this->form($resource, $email, $next, $message);
+            return $this->form($resource, $email, $next, self::REJECTED);
         }
 
         // attemptAt() only checks accounts this site accepts; kept as the
@@ -151,17 +144,21 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
         );
     }
 
-    private function form(OsLoginResource $resource, string $email, string $next, string $error): OsLoginResource
+    /** @param array<string, string|int> $params */
+    private function form(OsLoginResource $resource, string $email, string $next, string $error, array $params = []): OsLoginResource
     {
+        $words = OsWords::ofVisitor();
+
         return $resource
             ->withForm(
                 action: $this->policy->loginPath(),
                 logoutAction: $this->policy->logoutPath(),
                 csrfToken: $this->csrfToken(),
                 next: $next,
+                words: $words,
             )
             ->withEmail($email)
-            ->withError($error)
+            ->withError($words->say($error, $params))
             ->withNotice(null)
             ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }

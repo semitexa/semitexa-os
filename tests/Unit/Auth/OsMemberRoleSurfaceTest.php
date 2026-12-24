@@ -6,11 +6,17 @@ namespace Semitexa\Os\Tests\Unit\Auth;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Pipeline\Exception\AccessDeniedException;
+use Semitexa\Core\Pipeline\Exception\AuthenticationRequiredException;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Tenant\DefaultTenantContext;
+use Semitexa\Core\Tenant\DefaultTenantContextStore;
+use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\PreferencesPayload;
 use Semitexa\Os\Application\Payload\Request\SnapshotPayload;
@@ -28,10 +34,14 @@ use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Platform\Settings\Application\Service\SettingsReadCache;
+use Semitexa\Platform\Settings\Domain\Model\Setting;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Ssr\Application\Service\I18n\Translator;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
@@ -137,6 +147,66 @@ final class OsMemberRoleSurfaceTest extends TestCase
             self::fail('A member owing a password opened Notes.');
         } catch (AccessDeniedException $e) {
             self::assertStringContainsString('Replace the password your operator issued', $e->getMessage());
+        }
+    }
+
+    /** A window of the desktop shows it as it is; the settings of a member are their own, whatever this install's database holds. */
+    #[Test]
+    public function every_refusal_is_in_the_language_of_the_console(): void
+    {
+        $translator = (new \ReflectionClass(Translator::class))->getStaticProperties();
+        [$override, $user, $supported, $locale] = [getenv('SEMITEXA_OS_LOCALE'), AuthContextStore::getUser(), LocaleContextStore::getSupportedLocales(), LocaleContextStore::getLocale()];
+        $read = new SettingsReadCache();
+        $site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
+        $context = $this->contextFor(UserRole::Member, new NotesAppPayload());
+        try {
+            Translator::setPackageLocaleDirs([]);
+            Translator::reset();
+            LocaleContextStore::setSupportedLocales(['en', 'uk']);
+            foreach (['en', 'uk'] as $language) {
+                /** @var array<string, string> $pack */
+                $pack = json_decode((string) file_get_contents(\dirname(__DIR__, 3) . "/src/Application/View/locales/{$language}.json"), true);
+                Translator::getCatalog()->addMessages($language, 'os', $pack);
+            }
+            putenv('SEMITEXA_OS_LOCALE=uk');
+            AuthContextStore::setUser($context->authResult?->user);
+
+            $this->assertRefused(UserRole::Member, new NotesAppPayload(), 'Учасникам це недоступно.');
+            $this->assertRefused(UserRole::Member, new TerminalAppPayload(), 'Це може відкрити лише власник усієї системи.');
+            $this->assertRefused(UserRole::Editor, new PromptsAppPayload(), 'Цей акаунт не має доступу до цієї консолі.');
+            $here = self::createStub(TenantContextStoreInterface::class);
+            $here->method('tryGet')->willReturn(new DefaultTenantContext());
+            $this->assertRefused(UserRole::Member, new SettingsAppPayload(), 'Цей акаунт належить іншому сайту.', $here);
+
+            $refused = function (RequestPipelineContext $context): string {
+                try {
+                    $this->gate()->handle($context);
+                } catch (AccessDeniedException|AuthenticationRequiredException $e) {
+                    return $e->getMessage();
+                }
+                self::fail('The gate let it through.');
+            };
+            self::assertSame('Спершу замініть пароль, який вам призначив адміністратор.', $refused($this->contextFor(UserRole::Member, new NotesAppPayload(), issuedPassword: true)));
+
+            // Nobody this console knows: the language its site was once given is the owner's, and is not read for them.
+            AuthContextStore::setUser(null);
+            $read->rememberModule($site, 'os', null, [new Setting('1', null, null, 'os', 'locale', '"en"')]);
+            self::assertSame('en', OsWords::ofConsole()->lang(), 'it is there');
+            $result = new \ReflectionProperty(RequestPipelineContext::class, 'authResult');
+            $result->setValue($context, null);
+            self::assertSame('Спершу увійдіть у консоль.', $refused($context));
+            $result->setValue($context, new AuthResult(true, self::createStub(AuthenticatableInterface::class)));
+            self::assertSame('Цей акаунт не має доступу до цієї консолі.', $refused($context), 'a customer of the site');
+        } finally {
+            $read->forget($site, 'os', 'locale', null);
+            LocaleContextStore::setSupportedLocales($supported);
+            AuthContextStore::setUser($user);
+            putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
+            Translator::reset();
+            foreach ($translator as $property => $value) {
+                (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
+            }
+            LocaleContextStore::setLocale($locale); // Translator::reset() made it English
         }
     }
 

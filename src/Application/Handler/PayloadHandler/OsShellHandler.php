@@ -137,9 +137,14 @@ final class OsShellHandler implements TypedHandlerInterface
             return $resource->setRedirect($this->authPolicy->loginPath());
         }
 
+        // The console's one language ({@see OsPreferences::language()}, the answer the assistant's
+        // name is spelled in too) and every text of the shell in it, by the keys its t() uses.
+        $language = $this->prefs->language();
+        $words = new OsWords($language);
+
         // An application waiting for this person's word (OsAgentConnection): asked in a dialog.
         $asked = $session !== null && isset($this->agents)
-            ? $this->agents->dialog($session, isset($this->request) ? OAuthIssuer::for($this->request) : null, $principal, new \DateTimeImmutable())
+            ? $this->agents->dialog($session, isset($this->request) ? OAuthIssuer::for($this->request) : null, $principal, new \DateTimeImmutable(), $words)
             : null;
         if ($asked !== null) {
             // Nobody else's page may frame the button that says yes.
@@ -189,14 +194,9 @@ final class OsShellHandler implements TypedHandlerInterface
         // a status dot. The answer is shared per worker for a short window.
         $healthy = $provider !== null && $this->providerHealth->isHealthy($provider);
 
-        // The console's one language ({@see OsPreferences::language()}, the answer the assistant's
-        // name is spelled in too) and every text of the shell in it, by the keys its t() uses.
-        $language = $this->prefs->language();
-        $words = new OsWords($language);
-
         return $resource
             ->withSkills($skills)
-            ->withAgentRequest($asked)
+            ->withAgentRequest($asked, $words)
             ->withFeatures($this->features($here))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())

@@ -108,6 +108,21 @@ final class SettingsLanguageTest extends TestCase
         }
     }
 
+    /** The browser spec signs in as the owner, who has them (settings-language.spec.ts). */
+    #[Test]
+    public function the_site_s_own_fields_are_on_the_page_of_its_owner_and_admins_alone(): void
+    {
+        $fields = ['product-name-save', 'home-app', 'site-skin-share', 'registration-open'];
+        $shown = [];
+        foreach (UserRole::cases() as $role) {
+            $page = $this->page(self::account($role));
+            self::assertStringContainsString('id="password-form"', $page, 'the page is there');
+            $shown[$role->value] = array_values(array_filter($fields, static fn (string $id): bool => str_contains($page, 'id="' . $id . '"')));
+        }
+
+        self::assertSame(['owner' => $fields, 'admin' => $fields, 'editor' => [], 'member' => []], $shown);
+    }
+
     /** A site words the texts as it likes: words that read like a place of the page do not become one. */
     #[Test]
     public function a_site_s_wording_puts_nothing_into_the_page_but_itself(): void

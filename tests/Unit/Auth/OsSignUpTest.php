@@ -260,7 +260,7 @@ final class OsSignUpTest extends TestCase
         $refused = $handler->handle($this->signUp('person6@example.test', $token), new OsSignUpResource());
 
         self::assertSame(429, $refused->getStatusCode());
-        self::assertMatchesRegularExpression('/^Too many tries from your network\. Try again in \d+ minutes?\.$/', self::text($refused->getRenderContext()['error'] ?? null));
+        self::assertMatchesRegularExpression('/^Too many tries from your network\. Try again in [1-9]\d* min\.$/', self::text($refused->getRenderContext()['error'] ?? null));
         self::assertCount(5, $this->mails, 'no mail for the refused one');
         self::assertCount(5, $this->rows);
     }

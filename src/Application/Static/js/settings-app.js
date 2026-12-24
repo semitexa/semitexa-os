@@ -7,6 +7,8 @@ var A0=NAMES.assistant, U0=NAMES.user;
 // packs keep under os.settings.script.
 var WORDS=JSON.parse(document.getElementById('settings-words').textContent);
 function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, function(as, name){ return values&&name in values?values[name]:as; }); }
+// Why something was not saved. A session that has ended is refused by the framework, with a code.
+function refusal(r, d, key){ return r.status===401?say('signed-out'):d.error||say(key); }
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
@@ -35,7 +37,7 @@ async function persist(){
       setHint(say('saved'), 'ok');
       try{ window.parent.postMessage({type:'os:prefs-changed', assistantName:d.assistant_name, userName:d.user_name}, '*'); }catch(e){}
     } else {
-      setHint(d.error||say('not-saved'), 'err');
+      setHint(refusal(r, d, 'not-saved'), 'err');
     }
   }catch(e){ setHint(say('not-saved'), 'err'); }
   save.disabled=false;
@@ -62,7 +64,7 @@ if(lang){
         try{ window.parent.postMessage({type:'os:prefs-changed', locale:d.locale}, window.location.origin); }catch(e){}
         window.location.reload(); return;
       }
-      lhint.textContent=r.status===401?say('signed-out'):d.error||say('language-not-saved');
+      lhint.textContent=refusal(r, d, 'language-not-saved');
     }catch(err){ lhint.textContent=say('language-not-saved'); }
     lang.value=spoken; lhint.className='hint err'; lang.disabled=false; if(make){ make.disabled=false; }
   });
@@ -116,7 +118,7 @@ if(nform){
     try{
       var r=await fetch('/os/product-name',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:pname.value})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ var first=d.errors&&d.errors.name&&d.errors.name[0]; pnhint.textContent=first||d.error||say('product-not-saved'); pnhint.className='hint err'; }
+      if(!r.ok||!d.ok){ var first=d.errors&&d.errors.name&&d.errors.name[0]; pnhint.textContent=first||refusal(r, d, 'product-not-saved'); pnhint.className='hint err'; }
       else { pname.value=d.name; pnhint.textContent=d.name?say('product-saved'):say('product-cleared', {name:d.shown||'Semitexa OS'}); pnhint.className='hint ok'; }
     }catch(err){ pnhint.textContent=say('product-not-saved'); pnhint.className='hint err'; }
     pnbtn.disabled=false;
@@ -132,7 +134,7 @@ if(home){
     try{
       var r=await fetch('/os/home-app',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({app:want})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ home.value=was; hhint.textContent=d.error||say('home-not-saved'); hhint.className='hint err'; }
+      if(!r.ok||!d.ok){ home.value=was; hhint.textContent=refusal(r, d, 'home-not-saved'); hhint.className='hint err'; }
       else { was=home.value=d.app; hhint.textContent=d.app?say('home-saved', {app:home.options[home.selectedIndex].text}):say('home-cleared'); hhint.className='hint ok'; }
     }catch(err){ home.value=was; hhint.textContent=say('home-not-saved'); hhint.className='hint err'; }
     home.disabled=false;
@@ -148,7 +150,7 @@ if(sshare){
     try{
       var r=await fetch('/os/site-skin',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({action:action})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ skhint.textContent=d.error||say('look-not-saved'); skhint.className='hint err'; }
+      if(!r.ok||!d.ok){ skhint.textContent=refusal(r, d, 'look-not-saved'); skhint.className='hint err'; }
       else { sknow.textContent=d.label||say('default-look'); skclear.hidden=!d.label; skhint.textContent=say(d.label?'look-shared':'look-cleared'); skhint.className='hint ok'; }
     }catch(err){ skhint.textContent=say('look-not-saved'); skhint.className='hint err'; }
     sshare.disabled=skclear.disabled=false;
@@ -169,7 +171,7 @@ if(reg){
       var d=await r.json().catch(function(){return {};});
       // An answer with no saved state (a proxy's 503) keeps the box as it was, so the click can be retried.
       reg.checked=typeof d.open==='boolean'?d.open:!want;
-      if(!r.ok||!d.ok){ rhint.textContent=d.error||say('registration-not-changed'); rhint.className='hint err'; }
+      if(!r.ok||!d.ok){ rhint.textContent=refusal(r, d, 'registration-not-changed'); rhint.className='hint err'; }
       else if(d.open&&d.why){ rhint.textContent=say('registration-opened-in-vain', {why:d.why}); rhint.className='hint err'; }
       else { rhint.textContent=say(d.open?'registration-open':'registration-closed'); rhint.className='hint ok'; }
     }catch(err){ reg.checked=!want; rhint.textContent=say('registration-not-changed'); rhint.className='hint err'; }

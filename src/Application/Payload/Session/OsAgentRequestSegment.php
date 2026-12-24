@@ -21,8 +21,11 @@ final class OsAgentRequestSegment
 
     private int $askedAt = 0;
 
-    /** Why the last one was refused, to be said once. */
+    /** Why the last one was refused, to be said once: the key of the text, said in the language of whoever reads it. */
     private string $refusal = '';
+
+    /** What the check itself said, in its own English: for the application's developer. */
+    private string $detail = '';
 
     public function getId(): string
     {
@@ -62,5 +65,15 @@ final class OsAgentRequestSegment
     public function setRefusal(string $refusal): void
     {
         $this->refusal = $refusal;
+    }
+
+    public function getDetail(): string
+    {
+        return $this->detail;
+    }
+
+    public function setDetail(string $detail): void
+    {
+        $this->detail = $detail;
     }
 }

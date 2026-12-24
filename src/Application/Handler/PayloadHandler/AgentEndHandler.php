@@ -32,13 +32,13 @@ final class AgentEndHandler implements TypedHandlerInterface
     {
         $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
         if ($principal === null) {
-            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
+            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
             return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.connections-are-theirs')]);
         }
         if ($principal->user->isPasswordIssuedByOperator()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.refused.own-password-first')]);
         }
 
         return $this->apps->end($principal->user, $payload->getId(), new \DateTimeImmutable())

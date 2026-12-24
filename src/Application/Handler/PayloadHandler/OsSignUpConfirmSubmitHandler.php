@@ -27,15 +27,15 @@ final class OsSignUpConfirmSubmitHandler extends OsSignUpPages implements TypedH
         if (!$this->registration->isOpen() || $payload->getToken() === '') {
             return $this->closed($resource);
         }
-        $again = fn (string $error): OsSignUpResource => $this
-            ->page($resource, OsSignUpResource::CONFIRM, $this->registration->confirmPath(), $error)
+        $again = fn (string $error, int $minutes = 0): OsSignUpResource => $this
+            ->page($resource, OsSignUpResource::CONFIRM, $this->registration->confirmPath(), $error, ['minutes' => $minutes])
             ->withToken($payload->getToken());
 
         if (!$this->csrfHolds($payload->getCsrfToken())) {
-            return $again('This form expired. Please try again.');
+            return $again('os.login.refused.expired');
         }
-        if (($tooMany = $this->limit('os-signup-confirm', self::LIMITS)) !== null) {
-            $refused = $again($tooMany);
+        if (($minutes = $this->limit('os-signup-confirm', self::LIMITS)) !== null) {
+            $refused = $again('os.login.signup.refused.network', $minutes);
             $refused->setStatusCode(429);
 
             return $refused;
@@ -43,9 +43,9 @@ final class OsSignUpConfirmSubmitHandler extends OsSignUpPages implements TypedH
 
         return match ($this->signUp->verify($payload->getToken(), $payload->getPassword(), null, $this->registration->site())->outcome) {
             SignUpOutcome::Verified => $this->page($resource, OsSignUpResource::DONE, ''),
-            SignUpOutcome::PasswordMismatch => $again('That is not the password you signed up with.'),
+            SignUpOutcome::PasswordMismatch => $again('os.login.signup.refused.other-password'),
             default => $this
-                ->page($resource, OsSignUpResource::FORM, $this->registration->signUpPath(), 'This link no longer works. Sign up again for a new one.')
+                ->page($resource, OsSignUpResource::FORM, $this->registration->signUpPath(), 'os.login.signup.refused.dead-link')
                 ->withTyped('', ''),
         };
     }

@@ -15,6 +15,9 @@ final class OsWordsTest extends TestCase
 {
     private const string SRC = __DIR__ . '/../../../src/Application';
 
+    /** What the code names by its key; the desktop's own texts and the assistant's are read by their scripts. */
+    private const string GROUPS = 'settings|preferences|refused|login|agent|act';
+
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
 
@@ -141,7 +144,7 @@ final class OsWordsTest extends TestCase
 
     /** A text in one pack only, one that lost a value on the way, or one left in English. */
     #[Test]
-    public function the_settings_window_has_every_text_in_both_languages(): void
+    public function every_text_is_there_in_both_languages(): void
     {
         $en = self::windowTexts('en');
         $uk = self::windowTexts('uk');
@@ -155,22 +158,34 @@ final class OsWordsTest extends TestCase
         }
     }
 
-    /** The code names a key and the packs hold the text: a key misspelt on either side is shown to a person as it is. */
+    /**
+     * The code names a key and the packs hold the text: a key misspelt on either side is shown to a person as it is,
+     * and a text nobody asks for any more is a place where the code says something else, in one language.
+     */
     #[Test]
     public function every_text_the_code_asks_for_is_there(): void
     {
         $en = self::windowTexts('en');
         $asked = [];
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(self::SRC, \FilesystemIterator::SKIP_DOTS)) as $file) {
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(self::SRC), \FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
                 $code = file_get_contents($file->getPathname());
                 self::assertIsString($code, "{$file->getPathname()} cannot be read");
-                preg_match_all('/\'os\.((?:settings|preferences)\.[a-z0-9._-]*[a-z0-9])\'/', $code, $m);
+                preg_match_all('/\'os\.((?:' . self::GROUPS . ')\.[a-z0-9._-]*[a-z0-9])\'/', $code, $m);
                 $asked = [...$asked, ...$m[1]];
             }
         }
-        self::assertContains('settings.refused.sign-in', $asked, 'the scan reads the endpoints');
+        self::assertContains('refused.sign-in-again', $asked, 'the scan reads the endpoints');
+        self::assertContains('refused.owners-only', $asked, 'and the console\'s gate');
+        foreach (['login.html.twig' => 'words', 'signup.html.twig' => 'words', 'agent-request.html.twig' => 'w'] as $page => $words) {
+            $template = file_get_contents(self::SRC . '/View/templates/' . $page);
+            self::assertIsString($template, "{$page} cannot be read");
+            self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z.-]+)'\\])/", $template, $m), "{$page} says something");
+            $asked = [...$asked, ...array_map(static fn (string $key): string => ($words === 'w' ? 'agent.' : 'login.') . $key, array_filter([...$m[1], ...$m[2]]))];
+        }
         self::assertSame([], array_values(array_diff($asked, array_keys($en))));
+        $unasked = array_diff(array_keys($en), $asked);
+        self::assertSame([], array_values(array_filter($unasked, static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) !== 1)));
 
         $script = (string) file_get_contents(self::SRC . '/Static/js/settings-app.js');
         preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
@@ -203,7 +218,7 @@ final class OsWordsTest extends TestCase
     /** @return array<string, string> */
     private static function windowTexts(string $language): array
     {
-        return array_filter(self::pack($language), static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) === 1, ARRAY_FILTER_USE_KEY);
+        return array_filter(self::pack($language), static fn (string $key): bool => preg_match('/^(' . self::GROUPS . ')\./', $key) === 1, ARRAY_FILTER_USE_KEY);
     }
 
     /** @return list<string> */
@@ -218,7 +233,7 @@ final class OsWordsTest extends TestCase
     /** The Latin words of a Ukrainian text that are no name, no setting and no address. */
     private static function latin(string $text): string
     {
-        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|https|Claude Desktop/', '', $text);
+        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|https|Claude Desktop|UTC/', '', $text);
         preg_match_all('/[A-Za-z]+/', $text, $m);
 
         return implode(' ', $m[0]);

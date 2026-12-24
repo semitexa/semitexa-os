@@ -45,7 +45,7 @@ final class OsLoginFailureLimitTest extends TestCase
 
         // The window slides: how long until one more fits depends on where in
         // the minute the failures fell, so one or two minutes, never zero.
-        self::assertMatchesRegularExpression('/^Too many failed sign-ins from your network\. Try again in [12] minutes?\.$/', $refused);
+        self::assertMatchesRegularExpression('/^Too many failed sign-ins from your network\. Try again in [12] min\.$/', $refused);
     }
 
     #[Test]

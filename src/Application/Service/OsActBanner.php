@@ -42,10 +42,12 @@ final class OsActBanner implements PageDocumentContributorInterface
             return '';
         }
 
-        return '<dialog data-act-late aria-labelledby="act-late-title" style="max-width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:20px;border:1px solid rgba(127,127,127,.35);border-radius:14px;background:#111827;color:#f3f4f6;font:400 14px/1.5 system-ui,sans-serif;">'
-            . '<h2 id="act-late-title" style="margin:0 0 8px;font-size:17px;">You are not signed in as this user</h2>'
-            . '<p style="margin:0 0 16px;">The sign-in link works once, within a minute. Open the user in Users and sign in as them again.</p>'
-            . '<form method="dialog" style="margin:0;text-align:right;"><button style="border:0;border-radius:8px;padding:7px 18px;background:#f3f4f6;color:#111827;font:inherit;font-weight:600;cursor:pointer;">OK</button></form>'
+        $words = OsWords::ofConsole();
+
+        return '<dialog data-act-late lang="' . $words->lang() . '" aria-labelledby="act-late-title" style="max-width:min(420px,calc(100vw - 32px));box-sizing:border-box;padding:20px;border:1px solid rgba(127,127,127,.35);border-radius:14px;background:#111827;color:#f3f4f6;font:400 14px/1.5 system-ui,sans-serif;">'
+            . '<h2 id="act-late-title" style="margin:0 0 8px;font-size:17px;">' . $words->html('os.act.late') . '</h2>'
+            . '<p style="margin:0 0 16px;">' . $words->html('os.act.late-note') . '</p>'
+            . '<form method="dialog" style="margin:0;text-align:right;"><button style="border:0;border-radius:8px;padding:7px 18px;background:#f3f4f6;color:#111827;font:inherit;font-weight:600;cursor:pointer;">' . $words->html('os.act.ok') . '</button></form>'
             . '</dialog><script src="' . htmlspecialchars(AssetManager::getUrl('js/act-late.js', 'os'), ENT_QUOTES, 'UTF-8') . '" defer></script>';
     }
 
@@ -55,17 +57,17 @@ final class OsActBanner implements PageDocumentContributorInterface
         if (!$principal instanceof UserPrincipal || $principal->act === null || CurrentRequestStore::get()?->getHeader('Sec-Fetch-Dest') === 'iframe') {
             return '';
         }
-        $enc = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+        $words = OsWords::ofConsole();
         $until = $principal->act->endsAt->setTimezone(new \DateTimeZone('UTC'))->format('H:i');
 
         // In the middle of the shell's top bar, or under it where the mode switch is there
         // (shell.css sets --os-act-top) or the bar has no room to spare.
-        return '<form method="post" action="' . ActLeavePayload::PATH . '" role="status" data-os-acting="' . $enc($principal->act->id) . '" style="position:fixed;left:50%;top:var(--os-act-top,clamp(6px,calc((1200px - 100vw) * 99),66px));width:max-content;transform:translateX(-50%);z-index:2147483000;'
+        return '<form method="post" action="' . ActLeavePayload::PATH . '" role="status" lang="' . $words->lang() . '" data-os-acting="' . OsWords::escaped($principal->act->id) . '" style="position:fixed;left:50%;top:var(--os-act-top,clamp(6px,calc((1200px - 100vw) * 99),66px));width:max-content;transform:translateX(-50%);z-index:2147483000;'
             . 'display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;box-sizing:border-box;max-width:calc(100vw - 16px);margin:0;padding:5px 6px 5px 14px;border-radius:12px;'
             . 'background:#b45309;color:#fff;font:500 13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);">'
-            . '<span style="overflow-wrap:anywhere;">Signed in as ' . $enc($principal->getDisplayName()) . ' until ' . $until . ' UTC</span>'
+            . '<span style="overflow-wrap:anywhere;">' . $words->html('os.act.signed-in-as', ['name' => $principal->getDisplayName(), 'time' => $until]) . '</span>'
             . CsrfField::hiddenInput()
-            . '<button type="submit" style="border:0;border-radius:8px;padding:4px 12px;background:#fff;color:#7c2d12;font:inherit;font-weight:600;cursor:pointer;">Back to my console</button>'
+            . '<button type="submit" style="border:0;border-radius:8px;padding:4px 12px;background:#fff;color:#7c2d12;font:inherit;font-weight:600;cursor:pointer;">' . $words->html('os.act.back') . '</button>'
             . '</form>';
     }
 }

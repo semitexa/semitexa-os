@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Resource\Response;
 
 use Semitexa\Core\Attribute\AsResource;
 use Semitexa\Core\Contract\ResourceInterface;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
 
 /**
@@ -18,9 +19,14 @@ use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
 #[AsResource(handle: 'os-login', template: '@project-layouts-Os/login.html.twig')]
 final class OsLoginResource extends HtmlResponse implements ResourceInterface
 {
-    public function withForm(string $action, string $logoutAction, string $csrfToken, string $next): static
+    /** @param OsWords|null $words what the page says; without them, in the language of its address */
+    public function withForm(string $action, string $logoutAction, string $csrfToken, string $next, ?OsWords $words = null): static
     {
+        $words ??= OsWords::ofVisitor();
+
         return $this
+            ->with('words', $words->under('os.login.'))
+            ->with('lang', $words->lang())
             ->with('action', $action)
             ->with('logoutAction', $logoutAction)
             ->with('csrfToken', $csrfToken)
