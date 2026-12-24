@@ -11,6 +11,7 @@ use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
 use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsThemeCss;
 use Semitexa\Os\Application\Service\OsThemes;
 use Semitexa\Os\Application\Service\OsThemeTwigExtension;
@@ -27,7 +28,7 @@ use Semitexa\Os\Domain\Model\Theme\OsTypefaces;
  */
 final class OsThemeTest extends TestCase
 {
-    private const string OS_FONT_HOST = 'fonts.googleapis.com';
+    private const string OS_FONTS = '/assets/os/css/fonts.css';
 
     private mixed $before = null;
 
@@ -48,7 +49,7 @@ final class OsThemeTest extends TestCase
         $head = $this->head('museum');
 
         self::assertSame(1, substr_count($head, '<link '));
-        self::assertStringContainsString(self::OS_FONT_HOST, $head);
+        self::assertStringContainsString(self::OS_FONTS, $head);
         self::assertSame(0, substr_count($head, '<style'));
     }
 
@@ -60,7 +61,7 @@ final class OsThemeTest extends TestCase
         self::assertStringContainsString('--accent:#ff9169;', $this->head('museum'));
         foreach (['clinic', null, 'default'] as $other) {
             $head = $this->head($other);
-            self::assertStringContainsString(self::OS_FONT_HOST, $head, (string) $other);
+            self::assertStringContainsString(self::OS_FONTS, $head, (string) $other);
             self::assertSame(0, substr_count($head, '<style'), (string) $other);
         }
     }
@@ -134,12 +135,33 @@ final class OsThemeTest extends TestCase
         $this->discover(MuseumTheme::class);
         $head = $this->head('museum');
 
-        self::assertSame(0, substr_count($head, self::OS_FONT_HOST));
+        self::assertSame(0, preg_match_all('#(?:https?:)?//\w#', $head), 'no other host is asked');
         self::assertMatchesRegularExpression('#@font-face\{font-family:\'Museum Display\';src:url\("/assets/museum/fonts/display\.woff2\?v=[^"]*"\) format\(\'woff2\'\);font-weight:400 800;#', $head);
         self::assertStringContainsString("--font-display:'Museum Display', Arial, sans-serif;", $head);
 
-        $this->discover(EverySiteTheme::class);
-        self::assertSame(1, substr_count($this->head('museum'), self::OS_FONT_HOST), 'none replaced: the OS\'s are needed');
+    }
+
+    /** A face is loaded when a letter in it is drawn, so it is named also where a theme replaces it. */
+    #[Test]
+    public function the_typefaces_of_the_os_come_from_the_package(): void
+    {
+        $static = __DIR__ . '/../../../src/Application/Static/';
+        $css = (string) file_get_contents($static . 'css/fonts.css');
+
+        self::assertSame(27, preg_match_all("#url\('\.\./(fonts/[a-z0-9-]+\.woff2)'\)#", $css, $files));
+        foreach ($files[1] as $file) {
+            self::assertSame('wOF2', file_get_contents($static . $file, false, null, 0, 4), $file);
+        }
+        self::assertSame(27, substr_count($css, 'url('));
+        self::assertCount(27, glob($static . 'fonts/*.woff2') ?: [], 'none is left over');
+        foreach (['IBM Plex Sans', 'IBM Plex Mono', 'Syne'] as $family) {
+            self::assertStringContainsString("font-family: '{$family}'", $css);
+        }
+        self::assertStringContainsString('SIL OPEN FONT LICENSE Version 1.1', (string) file_get_contents($static . 'fonts/OFL.txt'));
+
+        $layout = (string) file_get_contents(__DIR__ . '/../../../src/Application/View/templates/layouts/window.html.twig');
+        self::assertStringContainsString("asset('css/fonts.css', 'os')", $layout);
+        self::assertSame(0, substr_count($layout . OsAppHead::html(), 'https://'));
     }
 
     /** @param \Closure(): object $make */
