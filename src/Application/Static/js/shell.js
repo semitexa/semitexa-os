@@ -1192,12 +1192,13 @@
         }
         // The desktop loads itself again, and its windows with it. One that shows a new token has the
         // browser ask first (settings-app.js). Somebody who stays to copy it is not asked again by the
-        // next poll, but a minute later: a session that has ended still brings the sign-in page.
+        // next poll, but a minute later: a session that has ended still brings the sign-in page, and a
+        // language picked meanwhile is still the desktop's.
         let asked = false;
         function loadAgain() {
             if (asked) return;
             asked = true;
-            setTimeout(() => { asked = false; }, 60000);
+            setTimeout(() => { asked = false; refreshPrefs(); }, 60000);
             window.location.reload();
         }
         async function post(url, body) {
