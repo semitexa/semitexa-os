@@ -61,7 +61,7 @@
         // one thing a remote page can't obtain). /token only answers loopback
         // origins like this shell. Fetched once, then attached as a header.
         let bridgeTokenPromise = null;
-        const bridgeToken = () => bridgeTokenPromise ??= fetch(BRIDGE + '/token')
+        const bridgeToken = () => bridgeTokenPromise ??= fetch(BRIDGE + '/token', { signal: AbortSignal.timeout(5000) })
             // A 403 carries a parseable JSON error body — only r.ok separates
             // it from a real grant, so reject it into the catch below.
             .then(r => { if (!r.ok) throw new Error('token refused'); return r.json(); })
@@ -1453,7 +1453,9 @@
                 if (app && await nativeOpen(app.url)) return;
             }
             const before = (S.dialogs || []).length;
-            await post('/os/webapp/open', { id });
+            const r = await post('/os/webapp/open', { id });
+            // Asked of the bridge once already: a second request may wait there and open a second window.
+            if (isOsMode() && r && r.dialog) inPage.add(r.dialog.id);
             await fetchDialogs();
             if ((S.dialogs || []).length >= before) { if (S.mode !== 'chill') S.mode = 'focus'; render(); }
         }
