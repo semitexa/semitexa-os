@@ -124,7 +124,7 @@ final class InputLayoutStore
     public function setActive(string $code): void
     {
         if (!in_array($code, $this->enabledCodes(), true)) {
-            throw new \InvalidArgumentException('Layout not enabled: ' . $code . '.');
+            throw new \InvalidArgumentException(OsWords::ofConsole()->say('os.preferences.refused.layout', ['layout' => $code]));
         }
         $this->write($this->enabledCodes(), $code, $this->hotkey());
     }

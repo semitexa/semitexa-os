@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Application\Service;
+
+use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Ssr\Application\Service\I18n\Translator;
+
+/**
+ * What the console says, in its own language: on a page written in PHP, in what that page's script
+ * shows, in an endpoint's answer. Made once for a page or an answer: the language is read then, not
+ * again for each of a page's dozens of texts.
+ *
+ * A key is the whole one (`os.settings.title`). Its text is the language's, then the English one, and
+ * where no catalog was loaded (a command, a test) the English this package ships, read from its own
+ * en.json: the one place for a page's English, the code names keys only. A bare key is said only
+ * where nobody has a text for it.
+ */
+final class OsWords
+{
+    private const string ENGLISH = 'en';
+
+    /** What the catalog puts before a key of this package's files. */
+    private const string MODULE = 'os.';
+
+    /** @var array<string, string>|null */
+    #[WorkerState('The English texts this package ships, by key: read once per worker from its own file; holds no request data.')]
+    private static ?array $shipped = null;
+
+    private ?\IntlDateFormatter $dates = null;
+
+    /** @param string $language a bare one ('uk'); {@see ofConsole()} for the person's own */
+    public function __construct(private readonly string $language = self::ENGLISH) {}
+
+    /** In the language this person's console speaks. */
+    public static function ofConsole(): self
+    {
+        try {
+            return new self(new OsPreferences()->language());
+        } catch (\Throwable) {
+            return new self(); // the settings cannot be read: what is said is said in English
+        }
+    }
+
+    /**
+     * Plain text: whoever puts it into markup escapes it.
+     *
+     * @param array<string, string|int|float> $params by the bare name: ['days' => 7] for "{{days}} days"
+     * @param string|null $english where no pack has the key: another module's text, a kind added later
+     */
+    public function say(string $key, array $params = [], ?string $english = null): string
+    {
+        return self::filled($this->text($key, $english), $params);
+    }
+
+    /**
+     * The same for markup. The text is escaped as its values are: a site's own wording of it is what
+     * somebody typed. Only $markup (a `<code>` in the middle of a sentence) goes in as it is.
+     *
+     * @param array<string, string|int|float> $params
+     * @param array<string, string> $markup
+     */
+    public function html(string $key, array $params = [], array $markup = []): string
+    {
+        return self::filled(self::escaped($this->text($key)), array_map(self::escaped(...), $params) + $markup);
+    }
+
+    /**
+     * Markup with every `{{key}}` in it said, escaped; the keys are what follows $under. For markup the
+     * code wrote: call it before anything a person typed is put in.
+     */
+    public function fill(string $markup, string $under): string
+    {
+        return (string) preg_replace_callback('/\{\{([a-z0-9._-]+)\}\}/', fn (array $m): string => $this->html($under . $m[1]), $markup);
+    }
+
+    /**
+     * Every text whose key begins with $under, by the rest of its key: what a page hands to its script.
+     *
+     * @return array<string, string>
+     */
+    public function under(string $under): array
+    {
+        $keys = array_map(static fn (string $key): string => self::MODULE . $key, array_keys(self::shipped()));
+        try {
+            $keys = array_merge(Translator::getCatalog()->keys(self::ENGLISH, $under), $keys);
+        } catch (\Throwable) {
+            // No catalog here: the shipped ones.
+        }
+        $texts = [];
+        foreach ($keys as $key) {
+            if (str_starts_with($key, $under)) {
+                $texts[substr($key, strlen($under))] ??= $this->text($key);
+            }
+        }
+
+        return $texts;
+    }
+
+    /** For `<html lang>`: the language these texts are in, which is English where the console has none in its own. */
+    public function lang(): string
+    {
+        return OsLanguages::hasWords($this->language) ? $this->language : self::ENGLISH;
+    }
+
+    /** A moment, in UTC, as the language writes it: "24 Dec 2026, 15:04 UTC". */
+    public function when(\DateTimeImmutable $at): string
+    {
+        $at = $at->setTimezone(new \DateTimeZone('UTC'));
+        $said = false;
+        if ($this->lang() !== self::ENGLISH && class_exists(\IntlDateFormatter::class)) {
+            $this->dates ??= new \IntlDateFormatter($this->lang(), \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, 'UTC', null, 'd MMM y, HH:mm');
+            $said = $this->dates->format($at);
+        }
+
+        return ($said === false ? $at->format('j M Y, H:i') : $said) . ' UTC';
+    }
+
+    /**
+     * Titles for a person to look through: by the alphabet, not by bytes, which put "І" before "А" and
+     * "Ґ" after "Я".
+     *
+     * @param array<string, string> $titles
+     * @return array<string, string> each under the key it had
+     */
+    public static function sorted(array $titles): array
+    {
+        if (class_exists(\Collator::class)) {
+            new \Collator('root')->asort($titles);
+        } else {
+            asort($titles);
+        }
+
+        return $titles;
+    }
+
+    public static function escaped(string|int|float $text): string
+    {
+        return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /** The text as it is written, its placeholders still in it. */
+    private function text(string $key, ?string $english = null): string
+    {
+        try {
+            $translator = Translator::getService();
+            foreach (array_unique([$this->language, self::ENGLISH]) as $language) {
+                $text = $translator->trans($key, [], $language);
+                if ($text !== $key) {
+                    return $text;
+                }
+            }
+        } catch (\Throwable) {
+            // No translator in this process: the English below.
+        }
+
+        $own = str_starts_with($key, self::MODULE) ? self::shipped()[substr($key, strlen(self::MODULE))] ?? null : null;
+
+        return $own ?? $english ?? $key;
+    }
+
+    /**
+     * In one pass: a value that itself reads like a placeholder stays what the person typed.
+     *
+     * @param array<string, string|int|float> $params
+     */
+    private static function filled(string $text, array $params): string
+    {
+        $values = [];
+        foreach ($params as $name => $value) {
+            $values['{{' . $name . '}}'] = (string) $value;
+        }
+
+        return strtr($text, $values);
+    }
+
+    /** @return array<string, string> */
+    private static function shipped(): array
+    {
+        if (self::$shipped !== null) {
+            return self::$shipped;
+        }
+        $texts = [];
+        $read = json_decode((string) file_get_contents(dirname(__DIR__) . '/View/locales/en.json'), true);
+        foreach (is_array($read) ? $read : [] as $key => $text) {
+            if (is_string($text)) {
+                $texts[(string) $key] = $text;
+            }
+        }
+
+        return self::$shipped = $texts;
+    }
+}

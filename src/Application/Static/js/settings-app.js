@@ -1,8 +1,12 @@
-// Settings app: assistant and user names, and the account's own password.
+// Settings app: the console's language, assistant and user names, and the account's own password.
 // The saved names arrive in #settings-names, a JSON data block the handler
 // fills; the password form is there only for a signed-in account.
 var NAMES=JSON.parse(document.getElementById('settings-names').textContent);
 var A0=NAMES.assistant, U0=NAMES.user;
+// What this script says, in the console's language: #settings-words holds every text the
+// packs keep under os.settings.script.
+var WORDS=JSON.parse(document.getElementById('settings-words').textContent);
+function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, function(as, name){ return values&&name in values?values[name]:as; }); }
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
@@ -12,27 +16,52 @@ if(save){
 function setHint(msg, cls){ hint.textContent=msg||''; hint.className='hint'+(cls?' '+cls:''); }
 async function persist(){
   var a=(an.value||'').trim(), u=(un.value||'').trim();
-  if(!a){ setHint('An assistant name is required.', 'err'); an.focus(); return; }
+  if(!a){ setHint(say('name-required'), 'err'); an.focus(); return; }
   var body={};
   if(a!==A0) body.assistantName=a;
   if(u && u!==U0) body.userName=u;
-  if(Object.keys(body).length===0){ setHint('Nothing changed.', ''); return; }
-  save.disabled=true; setHint('Saving…', '');
+  if(Object.keys(body).length===0){ setHint(say('nothing-changed'), ''); return; }
+  save.disabled=true; setHint(say('saving'), '');
   try{
     var r=await fetch('/os/preferences',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(body)});
     var d=await r.json();
     if(d.ok){
       A0=d.assistant_name; U0=d.user_name; an.value=d.assistant_name; un.value=d.user_name;
-      setHint('Saved.', 'ok');
+      setHint(say('saved'), 'ok');
       try{ window.parent.postMessage({type:'os:prefs-changed', assistantName:d.assistant_name, userName:d.user_name}, '*'); }catch(e){}
     } else {
-      setHint(d.error||'Could not save.', 'err');
+      setHint(d.error||say('not-saved'), 'err');
     }
-  }catch(e){ setHint(e.message||'Could not save.', 'err'); }
+  }catch(e){ setHint(say('not-saved'), 'err'); }
   save.disabled=false;
 }
 save.addEventListener('click', persist);
 [an, un].forEach(function(el){ el.addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); persist(); } }); });
+}
+
+// The console's language: POST /os/preferences {locale}. Its words come with the page, this one's
+// and the desktop's, so both are loaded again: the desktop asks for its preferences and sees another
+// language there; in OS mode it does when it is next looked at.
+var lang=document.getElementById('language');
+if(lang){
+  var lhint=document.getElementById('language-hint'), spoken=lang.value;
+  lang.addEventListener('change', async function(){
+    // A token made just now is shown until the page loads again, and never after.
+    var once=document.getElementById('token-once');
+    if(once&&!once.hidden){ lang.value=spoken; lhint.textContent=say('language-after-the-token'); lhint.className='hint err'; return; }
+    lang.disabled=true; lhint.textContent=say('saving'); lhint.className='hint';
+    try{
+      var r=await fetch('/os/preferences',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({locale:lang.value})});
+      var d=await r.json().catch(function(){return {};});
+      if(r.status===401){ window.top.location.reload(); return; }
+      if(r.ok&&d.ok){
+        try{ window.parent.postMessage({type:'os:prefs-changed', locale:d.locale}, window.location.origin); }catch(e){}
+        window.location.reload(); return;
+      }
+      lhint.textContent=d.error||say('language-not-saved');
+    }catch(err){ lhint.textContent=say('language-not-saved'); }
+    lang.value=spoken; lhint.className='hint err'; lang.disabled=false;
+  });
 }
 
 // Password: POST /os/password. A refusal names the field (422 {errors}), the
@@ -48,28 +77,28 @@ if(pform){
       newPassword:document.getElementById('new-password').value,
       repeatPassword:document.getElementById('repeat-password').value
     };
-    pbtn.disabled=true; setPHint('Changing…', '');
+    pbtn.disabled=true; setPHint(say('changing'), '');
     try{
       var r=await fetch('/os/password',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(body)});
       var d={}; try{ d=await r.json(); }catch(_){}
       if(r.ok && d.ok){
         pform.reset();
         // Changed, but this session could not go on with it: sign in with the new one.
-        if(d.signInAgain){ setPHint('Password changed. Sign in with it again.', 'ok'); window.top.location.href='/os'; return; }
-        setPHint('Password changed.', 'ok');
+        if(d.signInAgain){ setPHint(say('password-changed-sign-in'), 'ok'); window.top.location.href='/os'; return; }
+        setPHint(say('password-changed'), 'ok');
         // The console was closed to an issued password: open it now.
         if(pform.getAttribute('data-must-change')==='1'){ window.top.location.href='/os'; }
       } else if(r.status===429){
         var wait=parseInt(r.headers.get('Retry-After')||'0', 10);
-        setPHint('Too many attempts. Try again in '+Math.max(1, Math.ceil(wait/60))+' min.', 'err');
+        setPHint(say('too-many-attempts', {minutes:Math.max(1, Math.ceil(wait/60))}), 'err');
       } else if(r.status===401){
         window.top.location.reload();
       } else {
         var errs=d.errors||{}, first=null;
         for(var k in errs){ if(errs[k] && errs[k].length){ first=errs[k][0]; break; } }
-        setPHint(first||d.error||d.message||'Could not change the password.', 'err');
+        setPHint(first||d.error||say('password-not-changed'), 'err');
       }
-    }catch(err){ setPHint(err.message||'Could not change the password.', 'err'); }
+    }catch(err){ setPHint(say('password-not-changed'), 'err'); }
     pbtn.disabled=false;
   });
 }
@@ -83,9 +112,9 @@ if(nform){
     try{
       var r=await fetch('/os/product-name',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({name:pname.value})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ var first=d.errors&&d.errors.name&&d.errors.name[0]; pnhint.textContent=first||d.error||'Could not save the name.'; pnhint.className='hint err'; }
-      else { pname.value=d.name; pnhint.textContent=d.name?'Saved. Reload the console to see it in the title.':(d.shown?'Cleared: the install\'s name, '+d.shown+', is shown.':'Cleared: Semitexa OS is shown.'); pnhint.className='hint ok'; }
-    }catch(err){ pnhint.textContent=err.message||'Could not save the name.'; pnhint.className='hint err'; }
+      if(!r.ok||!d.ok){ var first=d.errors&&d.errors.name&&d.errors.name[0]; pnhint.textContent=first||d.error||say('product-not-saved'); pnhint.className='hint err'; }
+      else { pname.value=d.name; pnhint.textContent=d.name?say('product-saved'):say('product-cleared', {name:d.shown||'Semitexa OS'}); pnhint.className='hint ok'; }
+    }catch(err){ pnhint.textContent=say('product-not-saved'); pnhint.className='hint err'; }
     pnbtn.disabled=false;
   });
 }
@@ -99,9 +128,9 @@ if(home){
     try{
       var r=await fetch('/os/home-app',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({app:want})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ home.value=was; hhint.textContent=d.error||'Could not save the home app.'; hhint.className='hint err'; }
-      else { was=home.value=d.app; hhint.textContent=d.app?'Saved: '+d.app+' opens on arrival.':'Saved: people land on the launcher.'; hhint.className='hint ok'; }
-    }catch(err){ home.value=was; hhint.textContent=err.message||'Could not save the home app.'; hhint.className='hint err'; }
+      if(!r.ok||!d.ok){ home.value=was; hhint.textContent=d.error||say('home-not-saved'); hhint.className='hint err'; }
+      else { was=home.value=d.app; hhint.textContent=d.app?say('home-saved', {app:home.options[home.selectedIndex].text}):say('home-cleared'); hhint.className='hint ok'; }
+    }catch(err){ home.value=was; hhint.textContent=say('home-not-saved'); hhint.className='hint err'; }
     home.disabled=false;
   });
 }
@@ -115,9 +144,9 @@ if(sshare){
     try{
       var r=await fetch('/os/site-skin',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({action:action})});
       var d=await r.json().catch(function(){return {};});
-      if(!r.ok||!d.ok){ skhint.textContent=d.error||'Could not save the site look.'; skhint.className='hint err'; }
-      else { sknow.textContent=d.label||'The default look'; skclear.hidden=!d.label; skhint.textContent=d.label?'Shared: everyone without a skin of their own sees it.':'Cleared: the default look is shown.'; skhint.className='hint ok'; }
-    }catch(err){ skhint.textContent=err.message||'Could not save the site look.'; skhint.className='hint err'; }
+      if(!r.ok||!d.ok){ skhint.textContent=d.error||say('look-not-saved'); skhint.className='hint err'; }
+      else { sknow.textContent=d.label||say('default-look'); skclear.hidden=!d.label; skhint.textContent=say(d.label?'look-shared':'look-cleared'); skhint.className='hint ok'; }
+    }catch(err){ skhint.textContent=say('look-not-saved'); skhint.className='hint err'; }
     sshare.disabled=skclear.disabled=false;
   };
   sshare.addEventListener('click', function(){ siteSkin('share'); });
@@ -136,10 +165,10 @@ if(reg){
       var d=await r.json().catch(function(){return {};});
       // An answer with no saved state (a proxy's 503) keeps the box as it was, so the click can be retried.
       reg.checked=typeof d.open==='boolean'?d.open:!want;
-      if(!r.ok||!d.ok){ rhint.textContent=d.error||'Could not change registration.'; rhint.className='hint err'; }
-      else if(d.open&&d.why){ rhint.textContent='Opened, but it does not work here: '+d.why+'.'; rhint.className='hint err'; }
-      else { rhint.textContent=d.open?'Open: the sign-in page links to the sign-up form.':'Closed.'; rhint.className='hint ok'; }
-    }catch(err){ reg.checked=!want; rhint.textContent=err.message||'Could not change registration.'; rhint.className='hint err'; }
+      if(!r.ok||!d.ok){ rhint.textContent=d.error||say('registration-not-changed'); rhint.className='hint err'; }
+      else if(d.open&&d.why){ rhint.textContent=say('registration-opened-in-vain', {why:d.why}); rhint.className='hint err'; }
+      else { rhint.textContent=say(d.open?'registration-open':'registration-closed'); rhint.className='hint ok'; }
+    }catch(err){ reg.checked=!want; rhint.textContent=say('registration-not-changed'); rhint.className='hint err'; }
     reg.disabled=false;
   });
 }
@@ -154,8 +183,8 @@ async function endSessions(body, btn){
     var d=await r.json().catch(function(){return {};});
     if(r.status===401){ window.top.location.reload(); return; }
     if(r.ok&&d.ok){ window.location.reload(); return; }
-    if(shint){ shint.textContent=d.error||'Could not end the session.'; shint.className='hint err'; }
-  }catch(err){ if(shint){ shint.textContent=err.message||'Could not end the session.'; shint.className='hint err'; } }
+    if(shint){ shint.textContent=d.error||say('session-not-ended'); shint.className='hint err'; }
+  }catch(err){ if(shint){ shint.textContent=say('session-not-ended'); shint.className='hint err'; } }
   btn.disabled=false;
 }
 document.querySelectorAll('.end-session').forEach(function(btn){
@@ -184,12 +213,12 @@ if(tform){
         label.className='token-label'; label.textContent=d.name||'';
         code.textContent=d.token;
         box.appendChild(label); box.appendChild(code); box.hidden=false;
-        tname.value=''; thint.textContent='Created. Copy it before you leave or reload this page.'; thint.className='hint ok';
+        tname.value=''; thint.textContent=say('token-created'); thint.className='hint ok';
       } else {
-        var errs=d.errors||{}, first=(errs.name&&errs.name[0])||d.error||'Could not create the token.';
+        var errs=d.errors||{}, first=(errs.name&&errs.name[0])||d.error||say('token-not-created');
         thint.textContent=first; thint.className='hint err';
       }
-    }catch(err){ thint.textContent=err.message||'Could not create the token.'; thint.className='hint err'; }
+    }catch(err){ thint.textContent=say('token-not-created'); thint.className='hint err'; }
     tbtn.disabled=false;
   });
 }
@@ -213,7 +242,7 @@ function takesBack(list, button, attribute, url, words){
           btn.replaceWith(tag); return;
         }
         var d=await r.json().catch(function(){return {};});
-        said=words.failed+(r.status===401?'you are signed out. Copy the new token on this page, then reload and sign in.':d.error||'it still works. Try again.');
+        said=r.status===401?say('signed-out-with-a-token'):d.error||words.failed;
       }catch(_){}
       var row=btn.closest('li'), hint=row&&row.querySelector('.revoke-hint');
       if(row&&!hint){ hint=document.createElement('span'); hint.className='hint err revoke-hint'; row.querySelector('.what').appendChild(hint); }
@@ -222,5 +251,5 @@ function takesBack(list, button, attribute, url, words){
     });
   });
 }
-takesBack('#tokens','.revoke-token','data-token','/os/tokens/revoke',{done:'Revoked',failed:'Not revoked: ',unknown:'Could not confirm the revoke: reload to see whether the token is still live.'});
-takesBack('#connected','.end-connection','data-connection','/os/agent/end',{done:'Ended',failed:'Not ended: ',unknown:'Could not confirm it: reload to see whether the application is still connected.'});
+takesBack('#tokens','.revoke-token','data-token','/os/tokens/revoke',{done:say('revoked'),failed:say('token-not-revoked'),unknown:say('token-revoke-unknown')});
+takesBack('#connected','.end-connection','data-connection','/os/agent/end',{done:say('ended'),failed:say('connection-not-ended'),unknown:say('connection-end-unknown')});

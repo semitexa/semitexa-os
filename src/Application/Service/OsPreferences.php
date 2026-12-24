@@ -123,28 +123,41 @@ final class OsPreferences
      * and the response said ok while the time zone beside it was refused). An empty value is
      * one not asked for, as in the update. The setters check the same again.
      */
-    public function refusalOf(string $assistantName = '', string $userName = '', string $themeMode = '', string $timezone = '', string $chillActivity = ''): ?string
+    public function refusalOf(string $assistantName = '', string $userName = '', string $themeMode = '', string $timezone = '', string $chillActivity = '', string $locale = ''): ?string
     {
         foreach ([$assistantName, $userName] as $name) {
             if (trim($name) !== '' && $this->cleanName($name) === null) {
-                return 'A name of 1–' . self::MAX_NAME_LEN . ' characters is required.';
+                return $this->say('name', ['max' => self::MAX_NAME_LEN]);
             }
         }
         if (trim($themeMode) !== '' && !in_array(strtolower(trim($themeMode)), self::THEME_MODES, true)) {
-            return 'Theme mode must be one of: ' . implode(', ', self::THEME_MODES) . '.';
+            return $this->say('theme', ['modes' => implode(', ', self::THEME_MODES)]);
         }
         if (trim($timezone) !== '') {
             try {
                 new \DateTimeZone(trim($timezone));
             } catch (\Exception) {
-                return 'Unknown timezone identifier: ' . trim($timezone);
+                return $this->say('timezone', ['zone' => trim($timezone)]);
             }
         }
         if (trim($chillActivity) !== '' && !in_array(strtolower(trim($chillActivity)), self::CHILL_ACTIVITIES, true)) {
-            return 'Activity must be one of: ' . implode(', ', self::CHILL_ACTIVITIES) . '.';
+            return $this->say('activity', ['activities' => implode(', ', self::CHILL_ACTIVITIES)]);
+        }
+        if (trim($locale) !== '' && OsLanguages::listed($locale) === null) {
+            return $this->say('language', ['languages' => OsLanguages::names()]);
         }
 
         return null;
+    }
+
+    /**
+     * Why a value is refused, in the language of whoever asked for it.
+     *
+     * @param array<string, string|int> $params
+     */
+    private function say(string $why, array $params): string
+    {
+        return new OsWords($this->language())->say('os.preferences.refused.' . $why, $params);
     }
 
     /**
@@ -156,7 +169,7 @@ final class OsPreferences
     {
         $activity = strtolower(trim($activity));
         if (!in_array($activity, self::CHILL_ACTIVITIES, true)) {
-            throw new \InvalidArgumentException('Activity must be one of: ' . implode(', ', self::CHILL_ACTIVITIES) . '.');
+            throw new \InvalidArgumentException($this->say('activity', ['activities' => implode(', ', self::CHILL_ACTIVITIES)]));
         }
         $apps = $this->chillApps();
         $skill = trim($skill);
@@ -270,7 +283,7 @@ final class OsPreferences
     {
         $mode = strtolower(trim($mode));
         if (!in_array($mode, self::THEME_MODES, true)) {
-            throw new \InvalidArgumentException('Theme mode must be one of: ' . implode(', ', self::THEME_MODES) . '.');
+            throw new \InvalidArgumentException($this->say('theme', ['modes' => implode(', ', self::THEME_MODES)]));
         }
         $this->write(self::KEY_THEME_MODE, $mode);
 
@@ -342,7 +355,7 @@ final class OsPreferences
         try {
             $zone = new \DateTimeZone($timezone);
         } catch (\Exception) {
-            throw new \InvalidArgumentException('Unknown timezone identifier: ' . $timezone);
+            throw new \InvalidArgumentException($this->say('timezone', ['zone' => $timezone]));
         }
         $this->write(self::KEY_TIMEZONE, $zone->getName());
 
@@ -382,7 +395,7 @@ final class OsPreferences
     {
         $clean = $this->cleanName($name);
         if ($clean === null) {
-            throw new \InvalidArgumentException('A name of 1–' . self::MAX_NAME_LEN . ' characters is required.');
+            throw new \InvalidArgumentException($this->say('name', ['max' => self::MAX_NAME_LEN]));
         }
 
         $this->write($key, $clean);

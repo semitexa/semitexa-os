@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
+use Semitexa\Assistant\Domain\Model\SkillEntry;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Session\SessionInterface;
@@ -29,19 +30,36 @@ class OsUiApps
     /** @return list<string> sorted */
     public function for(?SessionInterface $session): array
     {
+        $names = array_values(array_unique(array_map(static fn (SkillEntry $skill): string => $skill->name, $this->windowed($session))));
+        sort($names);
+
+        return $names;
+    }
+
+    /**
+     * The same apps, each with what its tile and its window are called here: for a list a person reads.
+     *
+     * @return array<string, string> name => title, in the order of the titles
+     */
+    public function titled(?SessionInterface $session): array
+    {
+        $titles = [];
+        foreach ($this->windowed($session) as $skill) {
+            $titles[$skill->name] = OsSkillText::title($skill);
+        }
+
+        return OsWords::sorted($titles);
+    }
+
+    /** @return list<SkillEntry> */
+    private function windowed(?SessionInterface $session): array
+    {
         $scope = $this->skillScope->forSession($session);
         if ($scope === null) {
             return [];
         }
-        $names = [];
-        foreach ($this->access->narrow($this->skills->manifestFor($scope, SkillLoopRunner::OS_CHANNELS))->skills() as $skill) {
-            if ($skill->isUi()) {
-                $names[] = $skill->name;
-            }
-        }
-        $names = array_values(array_unique($names));
-        sort($names);
+        $listed = $this->access->narrow($this->skills->manifestFor($scope, SkillLoopRunner::OS_CHANNELS))->skills();
 
-        return $names;
+        return array_values(array_filter($listed, static fn (SkillEntry $skill): bool => $skill->isUi()));
     }
 }

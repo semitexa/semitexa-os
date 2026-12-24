@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\SiteSkinUpdatePayload;
 use Semitexa\Os\Application\Service\OsPersonalSetting;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SkinStore;
 
 /**
@@ -28,9 +29,9 @@ final class SiteSkinUpdateHandler implements TypedHandlerInterface
         if ($payload->getAction() === SiteSkinUpdatePayload::CLEAR) {
             $this->skin->clearSiteDefault();
         } elseif (OsPersonalSetting::account() === null) {
-            return self::answer($resource, 422, ['ok' => false, 'error' => 'No account is signed in: your skin is already the look of everyone on this console, so there is nothing to share.', 'label' => $this->skin->siteDefaultLabel()]);
+            return self::answer($resource, 422, ['ok' => false, 'error' => OsWords::ofConsole()->say('os.settings.refused.skin-is-everyones'), 'label' => $this->skin->siteDefaultLabel()]);
         } elseif (!$this->skin->shareAsSiteDefault()) {
-            return self::answer($resource, 422, ['ok' => false, 'error' => 'Pick a skin of your own first: that is the look the site shares.', 'label' => $this->skin->siteDefaultLabel()]);
+            return self::answer($resource, 422, ['ok' => false, 'error' => OsWords::ofConsole()->say('os.settings.refused.no-skin-yet'), 'label' => $this->skin->siteDefaultLabel()]);
         }
 
         return self::answer($resource, 200, ['ok' => true, 'label' => $this->skin->siteDefaultLabel()]);

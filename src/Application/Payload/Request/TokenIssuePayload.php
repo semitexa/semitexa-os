@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\RateLimit\RateLimitKey;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsMemberSurfaceInterface;
@@ -40,10 +41,10 @@ final class TokenIssuePayload implements ValidatablePayloadInterface, OsContentS
     public function validate(): array
     {
         if ($this->name === '') {
-            return ['name' => ['Name the token after the agent that will use it.']];
+            return ['name' => [OsWords::ofConsole()->say('os.settings.refused.token-without-name')]];
         }
         if (mb_strlen($this->name) > self::NAME_MAX) {
-            return ['name' => ['Keep the name under ' . self::NAME_MAX . ' characters.']];
+            return ['name' => [OsWords::ofConsole()->say('os.settings.refused.long-token-name', ['max' => self::NAME_MAX])]];
         }
 
         return [];

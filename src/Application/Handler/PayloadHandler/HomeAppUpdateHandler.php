@@ -13,6 +13,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\HomeAppUpdatePayload;
 use Semitexa\Os\Application\Service\OsHomeApp;
 use Semitexa\Os\Application\Service\OsUiApps;
+use Semitexa\Os\Application\Service\OsWords;
 
 /**
  * Sets the site's home app. Only an app the one choosing can open is taken: a name typed by
@@ -34,7 +35,7 @@ final class HomeAppUpdateHandler implements TypedHandlerInterface
     {
         $app = $payload->getApp();
         if ($app !== '' && !in_array($app, $this->apps->for(isset($this->session) ? $this->session : null), true)) {
-            return self::answer($resource, 422, ['ok' => false, 'error' => 'There is no app of that name here.', 'app' => $this->homeApp->chosen()]);
+            return self::answer($resource, 422, ['ok' => false, 'error' => OsWords::ofConsole()->say('os.settings.refused.no-such-app'), 'app' => $this->homeApp->chosen()]);
         }
         $this->homeApp->choose($app);
 

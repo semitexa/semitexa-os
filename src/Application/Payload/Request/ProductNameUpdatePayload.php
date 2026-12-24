@@ -8,6 +8,7 @@ use Semitexa\Authorization\Attribute\AsProtectedPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SettingsSkill;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Platform\User\Application\Service\ProductName;
@@ -38,7 +39,7 @@ final class ProductNameUpdatePayload implements ValidatablePayloadInterface, OsS
         // Folded to one line first (a name of spaces and line breaks is a blank, not too long),
         // and measured before clean() would cut it.
         return mb_strlen(trim((string) preg_replace('/\s+/u', ' ', $this->name))) > ProductName::MAX
-            ? ['name' => [sprintf('A product name is at most %d characters.', ProductName::MAX)]]
+            ? ['name' => [OsWords::ofConsole()->say('os.settings.refused.long-product-name', ['max' => ProductName::MAX])]]
             : [];
     }
 

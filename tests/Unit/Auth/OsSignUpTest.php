@@ -134,6 +134,7 @@ final class OsSignUpTest extends TestCase
 
         self::assertNull($this->signInPage($session)->getRenderContext()['signUpPath'] ?? null);
         self::assertSame(404, $this->handler(new OsSignUpHandler(), $session)->handle(new OsSignUpPayload(), new OsSignUpResource())->getStatusCode());
+        self::assertSame('this is the default site; a member belongs to a site of its own', $this->registration()->whyClosed());
     }
 
     /**

@@ -83,7 +83,10 @@
         const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
         const ico = (n, w) => '<i data-lucide="' + n + '" style="width:' + (w||18) + 'px;height:' + (w||18) + 'px;stroke-width:1.5"></i>';
         const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const fmtDate = (d) => d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+        // The date is words, so it is in the console's language: the way this browser writes it, where it knows how.
+        const SPOKEN = document.documentElement.lang || 'en';
+        const DATES = (navigator.languages || []).find((l) => l.toLowerCase().split('-')[0] === SPOKEN) || SPOKEN;
+        const fmtDate = (d) => d.toLocaleDateString(DATES, { weekday: 'short', month: 'short', day: 'numeric' });
 
         // The compact chat dock (Focus/Chill) remembers open/collapsed across reloads.
         const CHATDOCK = (() => { try { return localStorage.getItem('semitexa_os_chatdock') === 'open' ? 'open' : 'collapsed'; } catch (e) { return 'collapsed'; } })();
@@ -2138,6 +2141,7 @@
             if (m && m.type === 'os:prefs-changed') {
                 if (m.assistantName) boot.assistantName = m.assistantName;
                 if (m.userName) boot.userName = m.userName;
+                if (m.locale) refreshPrefs(); // another language: the server is asked which, and the page is loaded again
                 render();
             }
             // A window asks to open a record of an app (a link with ?ref=, see

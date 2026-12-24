@@ -17,6 +17,7 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -72,12 +73,13 @@ final class PasswordChangeHandler implements TypedHandlerInterface
     {
         $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
         $user = $principal?->user;
+        $words = OsWords::ofConsole();
 
         if ($user === null) {
-            return $this->json($resource, 401, ['error' => 'Sign in to the console first.']);
+            return $this->json($resource, 401, ['error' => $words->say('os.settings.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
-            return $this->json($resource, 403, ['error' => 'The password is the user\'s own: leave their account first.']);
+            return $this->json($resource, 403, ['error' => $words->say('os.settings.refused.password-is-theirs')]);
         }
 
         if (!$user->verifyPassword($payload->getCurrentPassword())) {
@@ -85,24 +87,29 @@ final class PasswordChangeHandler implements TypedHandlerInterface
             // not "that is not your password" — this route is reachable only by
             // someone already holding the session, so the useful signal is that
             // it did not work, not which half was wrong.
-            return $this->json($resource, 422, ['errors' => ['currentPassword' => ['That is not your current password.']]]);
+            return $this->json($resource, 422, ['errors' => ['currentPassword' => [$words->say('os.settings.refused.current-password')]]]);
         }
 
         $new = $payload->getNewPassword();
 
         if ($user->verifyPassword($new)) {
             return $this->json($resource, 422, [
-                'errors' => ['newPassword' => ['That is the password you already have.']],
+                'errors' => ['newPassword' => [$words->say('os.settings.refused.same-password')]],
             ]);
         }
 
         try {
             $hash = $this->hasher->hash($new);
         } catch (\InvalidArgumentException $e) {
-            // The hasher owns the policy — length, emptiness — so its message is
-            // the one the person reads. Duplicating the rule here would let the
-            // two drift.
-            return $this->json($resource, 422, ['errors' => ['newPassword' => [$e->getMessage()]]]);
+            // The hasher owns the policy, and only it refuses. What it refuses today is said in the
+            // console's language; a rule it gets later is told in its own words until it has some here.
+            $why = match (true) {
+                trim($new) === '' => $words->say('os.settings.refused.enter-new-password'),
+                mb_strlen($new) < PasswordHasher::MIN_LENGTH => $words->say('os.settings.refused.short-password', ['min' => PasswordHasher::MIN_LENGTH]),
+                default => $e->getMessage(),
+            };
+
+            return $this->json($resource, 422, ['errors' => ['newPassword' => [$why]]]);
         }
 
         $changed = $user->withPasswordHash($hash);
@@ -121,7 +128,7 @@ final class PasswordChangeHandler implements TypedHandlerInterface
         } catch (StaleAggregateException) {
             // A sign-in elsewhere wrote the account between the read and this
             // write (row_version): nothing changed, and saying so beats a 500.
-            return $this->json($resource, 409, ['error' => 'Your account changed meanwhile. Try again.']);
+            return $this->json($resource, 409, ['error' => $words->say('os.settings.refused.account-changed')]);
         }
 
         // A password change is exactly the moment someone acts on a suspicion

@@ -14,6 +14,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
@@ -48,14 +49,14 @@ final class SessionEndHandler implements TypedHandlerInterface
         $principal = $this->admins->currentPrincipal($session);
         $user = $principal?->user;
         if ($user === null) {
-            return $this->json($resource, 401, ['error' => 'Sign in to the console first.']);
+            return $this->json($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
-            return $this->json($resource, 403, ['error' => 'The sessions are the user\'s own: leave their account first.']);
+            return $this->json($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.sessions-are-theirs')]);
         }
         // As Settings shows it: the password form only (review, os#60).
         if ($user->isPasswordIssuedByOperator()) {
-            return $this->json($resource, 403, ['error' => 'Choose your own password first.']);
+            return $this->json($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
         }
 
         $now = new \DateTimeImmutable();
@@ -64,7 +65,7 @@ final class SessionEndHandler implements TypedHandlerInterface
             : (int) $this->signIns->end($user->getId(), $payload->getId(), SignInRegistry::ENDED_BY_ACCOUNT, $now);
 
         if (!$payload->isOthers() && $ended === 0) {
-            return $this->json($resource, 404, ['error' => 'That session has already ended.']);
+            return $this->json($resource, 404, ['error' => OsWords::ofConsole()->say('os.settings.refused.session-over')]);
         }
 
         // Best effort, as every journal write is: a journal outage never blocks a security act
