@@ -1258,11 +1258,10 @@
             refreshSuggestions(); // the system just learned something — re-adapt the chips
             refreshPrefs();       // a rename intent may have changed the assistant's name
             markWeaveStale();     // a skill (remember/…) may have grown the graph
-            if (d === 'executed' && resp.skill === 'show-in-world' && resp.arguments && resp.arguments.query) {
-                enterWorkspaceFocused(String(resp.arguments.query)); // visual navigation by intent
-            }
-            if (d === 'executed' && resp.skill === 'attach-folder' && resp.arguments && resp.arguments.folder) {
-                completeAttachIntent(String(resp.arguments.folder), String(resp.arguments.connect_to || ''));
+            // Two skills leave their second half to the shell. One that failed (or was refused) leaves nothing.
+            if (d === 'executed' && resp.exit_code === 0 && resp.arguments) {
+                if (resp.skill === 'show-in-world' && resp.arguments.query) enterWorkspaceFocused(String(resp.arguments.query));
+                if (resp.skill === 'attach-folder' && resp.arguments.folder) completeAttachIntent(String(resp.arguments.folder), String(resp.arguments.connect_to || ''));
             }
 
             if (d === 'needs_confirmation') { S.run.stage = 'confirm'; log('planner · propose_skill · ' + (resp.skill||'')); render(); return; }

@@ -39,6 +39,17 @@ final class SkillTrailTest extends TestCase
         );
     }
 
+    /** A console command that exits with 1 names no error: what it printed is the reason, however long it is. */
+    #[Test]
+    public function what_a_failed_step_printed_is_bounded_for_the_planner_and_whole_for_the_person(): void
+    {
+        $printed = str_repeat('я', 1501);
+        $trail = $this->trail(['shut', 1, $printed, null]);
+
+        self::assertSame('The skill `shut` failed with: ' . str_repeat('я', 1500) . "\n…(truncated)", $trail->observations());
+        self::assertSame('(failed) ' . $printed, $trail->report());
+    }
+
     /** @param array{string, int, string, ?string} ...$steps skill, exit code, output, error */
     private function trail(array ...$steps): SkillTrail
     {

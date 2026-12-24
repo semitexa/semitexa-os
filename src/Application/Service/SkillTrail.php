@@ -43,22 +43,19 @@ final readonly class SkillTrail
         );
     }
 
-    /** The running progress note fed back to the planner: every step's (bounded) output, or its error. */
+    /** The running progress note fed back to the planner: every step's output, or why it failed, bounded. */
     public function observations(): string
     {
         return implode("\n\n", array_map(static function (array $step): string {
-            if (!$step['result']->isSuccess()) {
-                $why = self::failure($step['result']);
-
-                return "The skill `{$step['skill']}` failed with: " . ($why === '' ? 'unknown error' : $why);
+            $succeeded = $step['result']->isSuccess();
+            $said = $succeeded ? trim($step['result']->output) : self::failure($step['result']);
+            if (mb_strlen($said) > self::OBSERVATION_MAX_CHARS) {
+                $said = mb_substr($said, 0, self::OBSERVATION_MAX_CHARS) . "\n…(truncated)";
             }
 
-            $output = trim($step['result']->output);
-            if (mb_strlen($output) > self::OBSERVATION_MAX_CHARS) {
-                $output = mb_substr($output, 0, self::OBSERVATION_MAX_CHARS) . "\n…(truncated)";
-            }
-
-            return "Result of skill `{$step['skill']}`:\n" . ($output === '' ? '(the skill produced no output)' : $output);
+            return $succeeded
+                ? "Result of skill `{$step['skill']}`:\n" . ($said === '' ? '(the skill produced no output)' : $said)
+                : "The skill `{$step['skill']}` failed with: " . ($said === '' ? 'unknown error' : $said);
         }, $this->steps));
     }
 

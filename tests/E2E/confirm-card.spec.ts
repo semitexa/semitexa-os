@@ -48,7 +48,8 @@ for (const card of CARDS) {
         await input.fill('sell it');
         await input.press('Enter');
 
-        await expect(page.locator('.os-confirm__sum')).toHaveText(card.says, { useInnerText: true });
+        // As it is painted, its line breaks too: toHaveText() reads every run of whitespace as one space.
+        await expect.poll(() => page.locator('.os-confirm__sum').innerText()).toBe(card.says);
         await page.locator('.os-confirm [data-act="approve"]').click();
         await expect.poll(() => sent).toEqual([{ path: card.path, body: card.sends }]);
         await expect(page.locator('.os-confirm')).toHaveCount(0);
