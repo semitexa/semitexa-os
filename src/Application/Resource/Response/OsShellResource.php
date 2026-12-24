@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Resource\Response;
 
 use Semitexa\Core\Attribute\AsResource;
 use Semitexa\Core\Contract\ResourceInterface;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
 
 /**
@@ -121,9 +122,15 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
      * An application waiting for this person's word, or why one was refused.
      *
      * @param array<string, mixed>|null $asked
+     * @param OsWords $words what the dialog around it says
      */
-    public function withAgentRequest(?array $asked): static
+    public function withAgentRequest(?array $asked, OsWords $words = new OsWords()): static
     {
+        if ($asked !== null) {
+            $client = $asked['client'] ?? null;
+            $asked['words'] = $words->under('os.agent.', ['client' => is_string($client) ? $client : '']);
+        }
+
         return $this->with('agentRequest', $asked);
     }
 }

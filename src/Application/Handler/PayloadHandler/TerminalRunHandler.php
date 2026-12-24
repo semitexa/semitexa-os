@@ -13,6 +13,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Os\Application\Payload\Request\TerminalRunPayload;
 use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SkillLoopRunner;
 
 /**
@@ -42,7 +43,7 @@ final class TerminalRunHandler implements TypedHandlerInterface
     {
         $scope = $this->skillScope->forSession(isset($this->session) ? $this->session : null);
         if ($scope === null) {
-            return self::json($resource, 401, ['error' => 'Sign in again to run this.']);
+            return self::json($resource, 401, ['error' => OsWords::ofConsole()->say('os.refused.sign-in-again')]);
         }
 
         $manifest = $this->skills->manifestFor($scope, [self::CHANNEL]);

@@ -30,10 +30,12 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Domain\Model\UserAct;
+use Semitexa\Ssr\Application\Service\I18n\Translator;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /** An application asks to work as a person, and their answer goes back to it (id-mcp-oauth-for-cloud-connectors). */
@@ -202,6 +204,58 @@ final class OsAgentConnectionTest extends TestCase
 
         self::assertSame('Connecting applications is turned off on this site.', $dialog['whyNot'] ?? null);
         self::assertSame(['access_denied', 0], [self::returned($dialog['back'] ?? null, self::CLAUDE)['error'], $this->issued()]);
+    }
+
+    /** The protocol lets an application be told in ASCII only (RFC 6749 §4.1.2.1); the person reads their own language. */
+    #[Test]
+    public function the_person_is_told_in_their_language_and_the_application_in_plain_english(): void
+    {
+        $read = static function (string $language): array {
+            /** @var array<string, string> $pack */
+            $pack = json_decode((string) file_get_contents(\dirname(__DIR__, 3) . "/src/Application/View/locales/{$language}.json"), true);
+
+            return $pack;
+        };
+        $toApplications = array_filter($read('en'), static fn (string $key): bool => str_starts_with($key, 'agent.why-not.'), ARRAY_FILTER_USE_KEY);
+        self::assertCount(6, $toApplications);
+        self::assertSame($toApplications, preg_grep('/^[\x20\x21\x23-\x5B\x5D-\x7E]+$/', $toApplications));
+
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        (new \ReflectionProperty($tokens, 'endpointInstalled'))->setValue($tokens, false);
+        $before = (new \ReflectionClass(Translator::class))->getStaticProperties();
+        Translator::setPackageLocaleDirs([]);
+        Translator::reset();
+        try {
+            Translator::getCatalog()->addMessages('uk', 'os', $read('uk'));
+            $words = new OsWords('uk');
+
+            $this->ask();
+            $dialog = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now, $words);
+            self::assertSame('На цьому сайті підключення застосунків вимкнено.', $dialog['whyNot'] ?? null);
+            self::assertSame('Connecting applications is turned off on this site.', self::returned($dialog['back'] ?? null, self::CLAUDE)['error_description']);
+
+            $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x', 'code_challenge_method' => 'plain']);
+            self::assertSame(
+                ['refusal' => 'Сайт не прийняв запит застосунку. Його розробникові допоможе ця причина: PKCE with code_challenge_method S256 is required.'],
+                $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now, $words),
+            );
+
+            // Gone while the request waited: before it was shown, and between the question and the answer.
+            $gone = 'Сайт не прийняв запит застосунку. Його розробникові допоможе ця причина: This application is not registered on this site.';
+            $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+            $asked = $this->session->getPayload(OsAgentRequestSegment::class);
+            $this->orm->getAdapter()->execute('DELETE FROM api_oauth_clients');
+            self::assertSame(['refusal' => $gone], $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now, $words));
+            $this->session->setPayload($asked);
+            self::assertNull($this->agents->answer($this->session, self::ISSUER, $this->anna(), $asked->getId(), true, $this->now));
+            self::assertSame(['refusal' => $gone], $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now, $words));
+        } finally {
+            Translator::reset();
+            foreach ($before as $property => $value) {
+                (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
+            }
+        }
     }
 
     /** Anyone may register an application: a link to a broken request must not carry a browser off to its address. */

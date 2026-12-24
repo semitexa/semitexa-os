@@ -35,7 +35,10 @@ final class OsAgentConnection
     /** All an authorization request consists of; anything else sent is not kept. */
     private const array PARAMETERS = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
 
-    private const string GONE = 'This request is no longer open. Start the connection again in the application.';
+    private const string GONE = 'os.agent.refused.gone';
+
+    /** The check refused it: what it said goes with it. */
+    private const string INVALID = 'os.agent.refused.request';
 
     #[InjectAsReadonly]
     protected OAuthAuthorizeRequestValidator $validator;
@@ -63,7 +66,7 @@ final class OsAgentConnection
     {
         if (self::repeats($sent)) {
             // RFC 6749 §3.1. Said here whoever it is from: which of two clients would be told?
-            $this->refuse($session, 'The application sent a parameter of its request twice.');
+            $this->refuse($session, 'os.agent.refused.twice');
 
             return null;
         }
@@ -78,7 +81,7 @@ final class OsAgentConnection
             if ($e->redirectTo?->client->isVerified() === true) {
                 return $e->redirectUrl($issuer);
             }
-            $this->refuse($session, $e->getMessage());
+            $this->refuse($session, self::INVALID, $e->getMessage());
 
             return null;
         }
@@ -99,14 +102,13 @@ final class OsAgentConnection
      *
      * @return array{refusal: string}|array{refusal: '', id: string, client: string, verified: bool, goesTo: string, account: string, whyNot: ?string, back: ?string}|null
      */
-    public function dialog(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, \DateTimeImmutable $now): ?array
+    public function dialog(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, \DateTimeImmutable $now, OsWords $words = new OsWords()): ?array
     {
         $segment = $session->getPayload(OsAgentRequestSegment::class);
         if ($segment->getRefusal() !== '') {
-            $refusal = $segment->getRefusal();
             $this->forget($session);
 
-            return ['refusal' => $refusal];
+            return ['refusal' => $words->say($segment->getRefusal(), ['detail' => $segment->getDetail()])];
         }
         if ($segment->getQuery() === '') {
             return null;
@@ -116,7 +118,7 @@ final class OsAgentConnection
         } catch (OAuthAuthorizeError $e) {
             $this->forget($session);
 
-            return ['refusal' => $e->getMessage()];
+            return ['refusal' => $words->say(self::INVALID, ['detail' => $e->getMessage()])];
         }
         if ($request === null) {
             // Too late to ask, and nobody is waiting for a word about it.
@@ -138,8 +140,8 @@ final class OsAgentConnection
             'verified' => $request->client->isVerified(),
             'goesTo' => $request->redirectHost(),
             'account' => $principal?->user->getEmail() ?? '',
-            'whyNot' => $whyNot,
-            'back' => $whyNot === null ? null : OAuthAuthorizeError::toClient('access_denied', $whyNot, $request)->redirectUrl($issuer),
+            'whyNot' => $whyNot === null ? null : $words->say($whyNot),
+            'back' => $whyNot === null ? null : self::denied($whyNot, $request)->redirectUrl($issuer),
         ];
     }
 
@@ -170,11 +172,11 @@ final class OsAgentConnection
             }
             $whyNot = $this->whyNot($principal, $request);
             if (!$allowed || $whyNot !== null || $principal === null) {
-                return OAuthAuthorizeError::toClient('access_denied', $allowed && $whyNot !== null ? $whyNot : 'The person did not allow the connection.', $request)->redirectUrl($issuer);
+                return self::denied($allowed ? $whyNot : null, $request)->redirectUrl($issuer);
             }
             $code = $this->codes->issue($request, $principal->user->getId(), $now);
         } catch (OAuthAuthorizeError $e) {
-            $this->refuse($session, $e->getMessage());
+            $this->refuse($session, self::INVALID, $e->getMessage());
 
             return null;
         }
@@ -183,17 +185,23 @@ final class OsAgentConnection
         return $request->redirectUri . (str_contains($request->redirectUri, '?') ? '&' : '?') . http_build_query($answer, '', '&', PHP_QUERY_RFC3986);
     }
 
-    /** Why this person cannot let an application work as them; null when they can. */
+    /** What the application is told, in English whatever the person reads: RFC 6749 §4.1.2.1 allows ASCII only. */
+    private static function denied(?string $whyNot, OAuthAuthorizeRequest $request): OAuthAuthorizeError
+    {
+        return OAuthAuthorizeError::toClient('access_denied', $whyNot === null ? 'The person did not allow the connection.' : OsWords::shippedEnglish($whyNot), $request);
+    }
+
+    /** Why this person cannot let an application work as them, as the key of the text; null when they can. */
     private function whyNot(?UserPrincipal $principal, OAuthAuthorizeRequest $request): ?string
     {
         return match (true) {
-            $principal === null => 'This desktop has no account an application could work as.',
+            $principal === null => 'os.agent.why-not.no-account',
             // It would go on in the user's name after the owner has left.
-            $principal->act !== null => 'You are signed in as this user, and only they can connect an application to their account. For an agent of your own, create an access token in Settings.',
-            $principal->user->isPasswordIssuedByOperator() => 'Choose your own password in Settings first, then start the connection again.',
-            $principal->user->getTenantId() === '' || $principal->user->getTenantId() !== $request->tenantId => 'An application can be connected only to an account that belongs to this site.',
-            !$this->tokens->offered($principal->user) => 'Connecting applications is turned off on this site.',
-            isset($this->access) && !$this->access->opens(AgentAnswerPayload::class) => 'Your account cannot connect applications on this site.',
+            $principal->act !== null => 'os.agent.why-not.acting',
+            $principal->user->isPasswordIssuedByOperator() => 'os.agent.why-not.issued-password',
+            $principal->user->getTenantId() === '' || $principal->user->getTenantId() !== $request->tenantId => 'os.agent.why-not.other-site',
+            !$this->tokens->offered($principal->user) => 'os.agent.why-not.turned-off',
+            isset($this->access) && !$this->access->opens(AgentAnswerPayload::class) => 'os.agent.why-not.not-allowed',
             default => null,
         };
     }
@@ -223,10 +231,11 @@ final class OsAgentConnection
         return count($names) !== count(array_unique($names));
     }
 
-    private function refuse(SessionInterface $session, string $why): void
+    private function refuse(SessionInterface $session, string $why, string $detail = ''): void
     {
         $segment = new OsAgentRequestSegment();
         $segment->setRefusal($why);
+        $segment->setDetail($detail);
         $session->setPayload($segment);
     }
 

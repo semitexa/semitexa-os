@@ -72,7 +72,24 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
     await expect(hint).toHaveText(signedOut);
     await expect(language).toBeEnabled();
     await expect(language).toHaveValue(found);
+    await settings.locator('#user').fill('Somebody else');
+    await settings.locator('#save').click();
+    await expect(settings.locator('#hint')).toHaveText(signedOut);
     await page.unroute('**/os/preferences');
+    // The fields of the site say the same, where this person has them.
+    await page.route(/\/os\/(product-name|home-app|site-skin|registration)$/, (route) => route.fulfill(json({ error: 'authentication_required' }, 401)));
+    for (const [field, says] of [
+        ['#product-name-save', '#product-name-hint'],
+        ['#home-app', '#home-app-hint'],
+        ['#site-skin-share', '#site-skin-hint'],
+        ['#registration-open', '#registration-hint'],
+    ]) {
+        const control = settings.locator(field);
+        if (!(await control.isVisible()) || !(await control.isEnabled())) continue;
+        if (field === '#home-app') await control.dispatchEvent('change');
+        else await control.click();
+        await expect(settings.locator(says), field).toHaveText(signedOut);
+    }
 
     // A second window of Settings shows a new token. The first one speaks the new language; the desktop would
     // take both with it, so the browser asks, and whoever stays is not asked again by the desktop's next poll.

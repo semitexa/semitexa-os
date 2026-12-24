@@ -12,6 +12,7 @@ use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Os\Application\Service\OsWords;
 
 /**
  * What the four sign-up handlers share: the page while registration is
@@ -53,11 +54,17 @@ abstract class OsSignUpPages
             ->withError(null);
     }
 
-    protected function page(OsSignUpResource $resource, string $step, string $action, ?string $error = null): OsSignUpResource
+    /**
+     * @param string|null $error the key of what is wrong
+     * @param array<string, string|int> $params
+     */
+    protected function page(OsSignUpResource $resource, string $step, string $action, ?string $error = null, array $params = []): OsSignUpResource
     {
+        $words = OsWords::ofVisitor();
+
         return $resource
-            ->withStep($step, $action, $this->csrfToken(), $this->policy->loginPath())
-            ->withError($error);
+            ->withStep($step, $action, $this->csrfToken(), $this->policy->loginPath(), $words)
+            ->withError($error === null ? null : $words->say($error, $params));
     }
 
     protected function csrfHolds(string $submitted): bool
@@ -69,11 +76,11 @@ abstract class OsSignUpPages
 
     /**
      * Take one from each window for this client address; null when allowed,
-     * otherwise the sentence to show. A refused attempt takes nothing.
+     * otherwise in how many minutes to try again. A refused attempt takes nothing.
      *
      * @param list<array{int, int}> $windows [count, seconds]
      */
-    protected function limit(string $key, array $windows): ?string
+    protected function limit(string $key, array $windows): ?int
     {
         $taken = [];
         foreach ($windows as [$count, $seconds]) {
@@ -82,9 +89,8 @@ abstract class OsSignUpPages
                 foreach ($taken as $earlier) {
                     $this->limiter->release($earlier);
                 }
-                $minutes = max(1, (int) ceil($decision->retryAfter / 60));
 
-                return sprintf('Too many tries from your network. Try again in %d minute%s.', $minutes, $minutes === 1 ? '' : 's');
+                return max(1, (int) ceil($decision->retryAfter / 60));
             }
             $taken[] = $decision;
         }

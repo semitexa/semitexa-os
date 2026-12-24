@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang|default('en') }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    <title>{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }} — create an account</title>
+    <title>{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }} — {{ words['signup.page'] }}</title>
     <link rel="stylesheet" href="{{ asset('semitexa-os-shell/tokens.css', 'skins') }}">
     <link rel="stylesheet" href="{{ asset('css/design-extras.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/login.css', 'os') }}">
@@ -15,57 +15,56 @@
     <main class="os-login">
         <h1 class="os-login__brand">{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }}</h1>
 
-
         {% if step == 'closed' %}
-            <p class="os-login__lede">This site does not take new accounts.</p>
-            <p class="os-login__alt"><a href="{{ loginPath }}">Sign in</a></p>
+            <p class="os-login__lede">{{ words['signup.closed'] }}</p>
+            <p class="os-login__alt"><a href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% elseif step == 'sent' %}
-            <p class="os-login__lede">Check your mail.</p>
-            <p class="os-login__notice">If the address can take a new account, a link to confirm it is on its way. Open it and type your password once more.</p>
-            <p class="os-login__alt"><a href="{{ loginPath }}">Back to sign in</a></p>
+            <p class="os-login__lede">{{ words['signup.sent'] }}</p>
+            <p class="os-login__notice">{{ words['signup.sent-note'] }}</p>
+            <p class="os-login__alt"><a href="{{ locale_url(loginPath) }}">{{ words['signup.back'] }}</a></p>
         {% elseif step == 'done' %}
-            <p class="os-login__lede">Your account is ready.</p>
-            <p class="os-login__alt"><a class="os-login__submit" href="{{ loginPath }}">Sign in</a></p>
+            <p class="os-login__lede">{{ words['signup.done'] }}</p>
+            <p class="os-login__alt"><a class="os-login__submit" href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% elseif step == 'confirm' %}
-            <p class="os-login__lede">Confirm your account: type the password you signed up with.</p>
+            <p class="os-login__lede">{{ words['signup.confirm'] }}</p>
             {% if error %}<p class="os-login__error" role="alert">{{ error }}</p>{% endif %}
-            <form class="os-login__form" method="post" action="{{ action }}" autocomplete="on">
+            <form class="os-login__form" method="post" action="{{ locale_url(action) }}" autocomplete="on">
                 <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
                 <input type="hidden" name="_csrf" value="{{ csrfToken }}">
                 <input type="hidden" name="token" value="{{ token }}">
 
-                <label class="os-login__label" for="os-signup-password">Password</label>
+                <label class="os-login__label" for="os-signup-password">{{ words.password }}</label>
                 <input class="os-login__input" id="os-signup-password" type="password" name="password"
                        autocomplete="current-password" required autofocus>
 
-                <button class="os-login__submit" type="submit">Confirm</button>
+                <button class="os-login__submit" type="submit">{{ words['signup.confirm-submit'] }}</button>
             </form>
         {% else %}
-            <p class="os-login__lede">Create an account.</p>
+            <p class="os-login__lede">{{ words['signup.lede'] }}</p>
             {% if error %}<p class="os-login__error" role="alert">{{ error }}</p>{% endif %}
-            <form class="os-login__form" method="post" action="{{ action }}" autocomplete="on">
+            <form class="os-login__form" method="post" action="{{ locale_url(action) }}" autocomplete="on">
                 <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
                 <input type="hidden" name="_csrf" value="{{ csrfToken }}">
 
-                <label class="os-login__label" for="os-signup-name">Name</label>
+                <label class="os-login__label" for="os-signup-name">{{ words['signup.name'] }}</label>
                 <input class="os-login__input" id="os-signup-name" type="text" name="name"
                        value="{{ name|default('') }}" autocomplete="name" maxlength="120">
 
-                <label class="os-login__label" for="os-signup-email">Email</label>
+                <label class="os-login__label" for="os-signup-email">{{ words.email }}</label>
                 <input class="os-login__input" id="os-signup-email" type="email" name="email"
                        value="{{ email|default('') }}" autocomplete="email" required spellcheck="false">
 
-                <label class="os-login__label" for="os-signup-password">Password</label>
+                <label class="os-login__label" for="os-signup-password">{{ words.password }}</label>
                 <input class="os-login__input" id="os-signup-password" type="password" name="password"
                        autocomplete="new-password" required>
 
-                <label class="os-login__label" for="os-signup-password-confirm">Password, once more</label>
+                <label class="os-login__label" for="os-signup-password-confirm">{{ words['signup.password-again'] }}</label>
                 <input class="os-login__input" id="os-signup-password-confirm" type="password" name="password_confirm"
                        autocomplete="new-password" required>
 
-                <button class="os-login__submit" type="submit">Create account</button>
+                <button class="os-login__submit" type="submit">{{ words['signup.submit'] }}</button>
             </form>
-            <p class="os-login__alt">Have an account? <a href="{{ loginPath }}">Sign in</a></p>
+            <p class="os-login__alt">{{ words['signup.have-one'] }} <a href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% endif %}
     </main>
 </body>

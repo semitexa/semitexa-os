@@ -54,7 +54,7 @@ final class PasswordChangePayload implements ValidatablePayloadInterface, OsCont
             $errors['currentPassword'] = [OsWords::ofConsole()->say('os.settings.refused.enter-current-password')];
         }
         if ($this->newPassword === '') {
-            $errors['newPassword'] = [OsWords::ofConsole()->say('os.settings.refused.enter-new-password')];
+            $errors['newPassword'] = [OsWords::ofConsole()->say('os.refused.enter-new-password')];
         }
         // Checked here rather than after hashing: a typo in the repeat should
         // not cost a password hash, and the message is about the form, not the

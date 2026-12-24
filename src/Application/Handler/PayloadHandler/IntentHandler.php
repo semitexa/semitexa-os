@@ -13,6 +13,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\IntentPayload;
 use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SkillLoopRunner;
 
 /**
@@ -43,7 +44,7 @@ final class IntentHandler implements TypedHandlerInterface
             return $resource
                 ->setContent((string) json_encode([
                     'decision' => 'error',
-                    'error' => 'Sign in again to run this.',
+                    'error' => OsWords::ofConsole()->say('os.refused.sign-in-again'),
                 ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
                 ->setStatusCode(401)
                 ->setHeader('Content-Type', 'application/json');

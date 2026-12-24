@@ -8,6 +8,7 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -217,15 +218,17 @@ final class OsPreferences
      */
     public function language(): string
     {
-        $locale = $this->locale();
-        if ($locale === '') {
-            $locale = $this->localeOverrideValue();
-        }
-        if ($locale === '') {
-            $locale = \Semitexa\Locale\Context\LocaleContextStore::getLocale();
-        }
+        $chosen = $this->locale();
 
-        return self::canonicalLanguage($locale);
+        return $chosen === '' ? $this->defaultLanguage() : self::canonicalLanguage($chosen);
+    }
+
+    /** What it speaks where nobody chose, or the choice cannot be read. */
+    public function defaultLanguage(): string
+    {
+        $override = $this->localeOverrideValue();
+
+        return self::canonicalLanguage($override === '' ? LocaleContextStore::getLocale() : $override);
     }
 
     /**

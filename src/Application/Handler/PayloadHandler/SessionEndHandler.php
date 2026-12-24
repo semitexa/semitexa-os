@@ -49,14 +49,14 @@ final class SessionEndHandler implements TypedHandlerInterface
         $principal = $this->admins->currentPrincipal($session);
         $user = $principal?->user;
         if ($user === null) {
-            return $this->json($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
+            return $this->json($resource, 401, ['error' => OsWords::ofConsole()->say('os.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
             return $this->json($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.sessions-are-theirs')]);
         }
         // As Settings shows it: the password form only (review, os#60).
         if ($user->isPasswordIssuedByOperator()) {
-            return $this->json($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
+            return $this->json($resource, 403, ['error' => OsWords::ofConsole()->say('os.refused.own-password-first')]);
         }
 
         $now = new \DateTimeImmutable();

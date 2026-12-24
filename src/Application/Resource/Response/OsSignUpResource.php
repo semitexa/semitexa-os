@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Resource\Response;
 
 use Semitexa\Core\Attribute\AsResource;
 use Semitexa\Core\Contract\ResourceInterface;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
 
 /**
@@ -21,9 +22,14 @@ final class OsSignUpResource extends HtmlResponse implements ResourceInterface
     public const string CONFIRM = 'confirm';
     public const string DONE = 'done';
 
-    public function withStep(string $step, string $action, string $csrfToken, string $loginPath): static
+    /** @param OsWords|null $words what the page says; without them, in the language of its address */
+    public function withStep(string $step, string $action, string $csrfToken, string $loginPath, ?OsWords $words = null): static
     {
+        $words ??= OsWords::ofVisitor();
+
         return $this
+            ->with('words', $words->under('os.login.'))
+            ->with('lang', $words->lang())
             ->with('step', $step)
             ->with('action', $action)
             ->with('csrfToken', $csrfToken)

@@ -31,17 +31,27 @@ final class OsWords
 
     private ?\IntlDateFormatter $dates = null;
 
-    /** @param string $language a bare one ('uk'); {@see ofConsole()} for the person's own */
+    /** @param string $language a bare one ('uk'); {@see ofConsole()} for the person's own, {@see ofVisitor()} before there is one */
     public function __construct(private readonly string $language = self::ENGLISH) {}
 
     /** In the language this person's console speaks. */
     public static function ofConsole(): self
     {
+        $preferences = new OsPreferences();
         try {
-            return new self(new OsPreferences()->language());
+            return new self($preferences->language());
         } catch (\Throwable) {
-            return new self(); // the settings cannot be read: what is said is said in English
+            return new self($preferences->defaultLanguage()); // the settings cannot be read: what was refused is refused all the same
         }
+    }
+
+    /**
+     * To whoever has not said who they are: in the language of the address. Nobody's settings are
+     * read: the one the site still keeps from before each person had their own is its owner's.
+     */
+    public static function ofVisitor(): self
+    {
+        return new self(new OsPreferences()->defaultLanguage());
     }
 
     /**
@@ -85,11 +95,22 @@ final class OsWords
     }
 
     /**
-     * Every text whose key begins with $under, by the rest of its key: what a page hands to its script.
+     * What this package itself says in English, whatever a site made of it: for a program that is told
+     * the same thing in a protocol's plain ASCII.
+     */
+    public static function shippedEnglish(string $key): string
+    {
+        return self::shipped()[substr($key, strlen(self::MODULE))] ?? $key;
+    }
+
+    /**
+     * Every text whose key begins with $under, by the rest of its key: what a page hands to its script,
+     * or to its template.
      *
+     * @param array<string, string|int|float> $params put into every text that has them
      * @return array<string, string>
      */
-    public function under(string $under): array
+    public function under(string $under, array $params = []): array
     {
         $keys = array_map(static fn (string $key): string => self::MODULE . $key, array_keys(self::shipped()));
         try {
@@ -100,7 +121,7 @@ final class OsWords
         $texts = [];
         foreach ($keys as $key) {
             if (str_starts_with($key, $under)) {
-                $texts[substr($key, strlen($under))] ??= $this->text($key);
+                $texts[substr($key, strlen($under))] ??= self::filled($this->text($key), $params);
             }
         }
 

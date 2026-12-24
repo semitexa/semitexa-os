@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang|default('en') }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }} — sign in</title>
+    <title>{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }} — {{ words.page }}</title>
     <link rel="stylesheet" href="{{ asset('semitexa-os-shell/tokens.css', 'skins') }}">
     <link rel="stylesheet" href="{{ asset('css/design-extras.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/login.css', 'os') }}">
@@ -13,7 +13,7 @@
 <body class="os-login-body">
     <main class="os-login">
         <h1 class="os-login__brand">{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }}</h1>
-        <p class="os-login__lede">Sign in to run this site's skills.</p>
+        <p class="os-login__lede">{{ words.lede }}</p>
 
         {% if error %}
             <p class="os-login__error" role="alert">{{ error }}</p>
@@ -22,24 +22,24 @@
             <p class="os-login__notice">{{ notice }}</p>
         {% endif %}
 
-        <form class="os-login__form" method="post" action="{{ action }}" autocomplete="on">
+        <form class="os-login__form" method="post" action="{{ locale_url(action) }}" autocomplete="on">
             <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
             <input type="hidden" name="_csrf" value="{{ csrfToken }}">
             <input type="hidden" name="next" value="{{ next }}">
 
-            <label class="os-login__label" for="os-login-email">Email</label>
+            <label class="os-login__label" for="os-login-email">{{ words.email }}</label>
             <input class="os-login__input" id="os-login-email" type="email" name="email"
                    value="{{ email|default('') }}" autocomplete="username"
                    required autofocus spellcheck="false">
 
-            <label class="os-login__label" for="os-login-password">Password</label>
+            <label class="os-login__label" for="os-login-password">{{ words.password }}</label>
             <input class="os-login__input" id="os-login-password" type="password" name="password"
                    autocomplete="current-password" required>
 
-            <button class="os-login__submit" type="submit">Sign in</button>
+            <button class="os-login__submit" type="submit">{{ words.submit }}</button>
         </form>
         {% if signUpPath|default(null) %}
-            <p class="os-login__alt">New here? <a href="{{ signUpPath }}">Create an account</a></p>
+            <p class="os-login__alt">{{ words['new-here'] }} <a href="{{ locale_url(signUpPath) }}">{{ words.create }}</a></p>
         {% endif %}
     </main>
 </body>

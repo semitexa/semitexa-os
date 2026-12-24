@@ -9,6 +9,8 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Os\Application\Payload\Request\OsSignUpSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
+use Semitexa\Os\Application\Service\OsPasswordRefusal;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\SignUpService;
 use Semitexa\Platform\User\Domain\Enum\SignUpOutcome;
 
@@ -36,22 +38,22 @@ final class OsSignUpSubmitHandler extends OsSignUpPages implements TypedHandlerI
         }
         $name = mb_substr(trim($payload->getName()), 0, 120);
         $email = trim($payload->getEmail());
-        $form = fn (string $error): OsSignUpResource => $this
-            ->page($resource, OsSignUpResource::FORM, $this->registration->signUpPath(), $error)
+        $form = fn (?string $error, int $minutes = 0): OsSignUpResource => $this
+            ->page($resource, OsSignUpResource::FORM, $this->registration->signUpPath(), $error, ['minutes' => $minutes])
             ->withTyped($name, $email);
 
         if (!$this->csrfHolds($payload->getCsrfToken())) {
-            return $form('This form expired. Please try again.');
+            return $form('os.login.refused.expired');
         }
         // Counted after the CSRF check, so a page elsewhere cannot spend a network's budget.
-        if (($tooMany = $this->limit('os-signup', self::LIMITS)) !== null) {
-            $refused = $form($tooMany);
+        if (($minutes = $this->limit('os-signup', self::LIMITS)) !== null) {
+            $refused = $form('os.login.signup.refused.network', $minutes);
             $refused->setStatusCode(429);
 
             return $refused;
         }
         if ($payload->getPassword() !== $payload->getPasswordConfirm()) {
-            return $form('The two passwords differ.');
+            return $form('os.login.signup.refused.passwords-differ');
         }
         $site = $this->registration->site();
         if ($site === null) {
@@ -61,8 +63,8 @@ final class OsSignUpSubmitHandler extends OsSignUpPages implements TypedHandlerI
         $result = $this->signUp->register($email, $payload->getPassword(), $site, $name);
 
         return match ($result->outcome) {
-            SignUpOutcome::InvalidEmail => $form('That is not an address a mail can go to.'),
-            SignUpOutcome::PasswordRejected => $form($result->passwordProblem ?? 'Choose a longer password.'),
+            SignUpOutcome::InvalidEmail => $form('os.login.signup.refused.address'),
+            SignUpOutcome::PasswordRejected => $form(null)->withError(OsPasswordRefusal::said($payload->getPassword(), $result->passwordProblem, OsWords::ofVisitor())),
             default => $this->page($resource, OsSignUpResource::SENT, ''),
         };
     }

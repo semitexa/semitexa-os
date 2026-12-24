@@ -13,6 +13,7 @@ use Semitexa\Core\Pipeline\PipelineListenerInterface;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
@@ -67,7 +68,7 @@ final class OsAdminGate implements PipelineListenerInterface
         $principal = $context->authResult?->user;
 
         if ($principal === null) {
-            throw new AuthenticationRequiredException('Sign in to the console first.');
+            throw new AuthenticationRequiredException(OsWords::ofVisitor()->say('os.refused.sign-in'));
         }
 
         // Authenticated, but by some other identity space — a site customer, a
@@ -75,7 +76,7 @@ final class OsAdminGate implements PipelineListenerInterface
         // the same person would not help, and saying so is not a hint anyone
         // can use.
         if (!$principal instanceof UserPrincipal) {
-            throw new AccessDeniedException('This account is not an operator of this console.');
+            throw new AccessDeniedException(OsWords::ofVisitor()->say('os.refused.not-an-operator'));
         }
 
         // A password somebody else chose is a password the account's owner has
@@ -88,9 +89,7 @@ final class OsAdminGate implements PipelineListenerInterface
             && !$context->requestDto instanceof PasswordChangePayload
             && !$context->requestDto instanceof SettingsAppPayload
         ) {
-            throw new AccessDeniedException(
-                'Replace the password your operator issued before using the console.',
-            );
+            throw new AccessDeniedException(OsWords::ofConsole()->say('os.refused.issued-password'));
         }
 
         // The console's data follows the request's site, so a user bound to
@@ -98,18 +97,18 @@ final class OsAdminGate implements PipelineListenerInterface
         // site B's host and read and wrote B's pages, chat and prompts, and on
         // the root site the operator's own.
         if (!SiteAccess::allows($principal->user, isset($this->tenants) ? $this->tenants->tryGet() : null)) {
-            throw new AccessDeniedException('This account belongs to another site.');
+            throw new AccessDeniedException(OsWords::ofConsole()->say('os.refused.other-site'));
         }
 
         if (self::roleOpens($principal->user->getRole(), $context->requestDto)) {
             return;
         }
 
-        throw new AccessDeniedException(match (true) {
-            $context->requestDto instanceof OsOperatorSurfaceInterface => 'Only an owner of this install opens this.',
-            $principal->user->getRole() === UserRole::Member => 'This is not open to members.',
-            default => 'This account is not an operator of this console.',
-        });
+        throw new AccessDeniedException(OsWords::ofConsole()->say(match (true) {
+            $context->requestDto instanceof OsOperatorSurfaceInterface => 'os.refused.owners-only',
+            $principal->user->getRole() === UserRole::Member => 'os.refused.not-for-members',
+            default => 'os.refused.not-an-operator',
+        }));
     }
 
     /**

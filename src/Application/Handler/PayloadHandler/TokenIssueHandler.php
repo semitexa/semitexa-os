@@ -37,13 +37,13 @@ final class TokenIssueHandler implements TypedHandlerInterface
         $principal = $this->admins->currentPrincipal(isset($this->session) ? $this->session : null);
         $user = $principal?->user;
         if ($user === null) {
-            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.settings.refused.sign-in')]);
+            return OsJsonAnswer::of($resource, 401, ['error' => OsWords::ofConsole()->say('os.refused.sign-in')]);
         }
         if (!OsPersonalTokens::areMadeInSettings()) {
             return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.no-tokens-here')]);
         }
         if (!$principal->isActedAs() && $user->isPasswordIssuedByOperator()) {
-            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.settings.refused.own-password-first')]);
+            return OsJsonAnswer::of($resource, 403, ['error' => OsWords::ofConsole()->say('os.refused.own-password-first')]);
         }
 
         try {

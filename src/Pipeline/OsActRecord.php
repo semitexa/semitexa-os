@@ -14,6 +14,7 @@ use Semitexa\Core\Pipeline\PipelineListenerInterface;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
 use Semitexa\Core\Request;
 use Semitexa\Os\Application\Payload\Request\ActLeavePayload;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Ssr\Application\Payload\Request\HugEventPayload;
@@ -51,7 +52,7 @@ final class OsActRecord implements PipelineListenerInterface
         } catch (\Throwable $e) {
             StaticLoggerBridge::error('os', 'A request made while acting as a user could not be recorded and was refused.', ['act' => $principal->act->id, 'error' => $e->getMessage()]);
 
-            throw new AccessDeniedException('This could not be recorded, so it was not done. Try again.');
+            throw new AccessDeniedException(OsWords::ofConsole()->say('os.refused.not-recorded'));
         }
     }
 

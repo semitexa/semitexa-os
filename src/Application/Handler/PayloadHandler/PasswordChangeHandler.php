@@ -17,6 +17,7 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsPasswordRefusal;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
@@ -76,7 +77,7 @@ final class PasswordChangeHandler implements TypedHandlerInterface
         $words = OsWords::ofConsole();
 
         if ($user === null) {
-            return $this->json($resource, 401, ['error' => $words->say('os.settings.refused.sign-in')]);
+            return $this->json($resource, 401, ['error' => $words->say('os.refused.sign-in')]);
         }
         if ($principal->isActedAs()) {
             return $this->json($resource, 403, ['error' => $words->say('os.settings.refused.password-is-theirs')]);
@@ -101,15 +102,7 @@ final class PasswordChangeHandler implements TypedHandlerInterface
         try {
             $hash = $this->hasher->hash($new);
         } catch (\InvalidArgumentException $e) {
-            // The hasher owns the policy, and only it refuses. What it refuses today is said in the
-            // console's language; a rule it gets later is told in its own words until it has some here.
-            $why = match (true) {
-                trim($new) === '' => $words->say('os.settings.refused.enter-new-password'),
-                mb_strlen($new) < PasswordHasher::MIN_LENGTH => $words->say('os.settings.refused.short-password', ['min' => PasswordHasher::MIN_LENGTH]),
-                default => $e->getMessage(),
-            };
-
-            return $this->json($resource, 422, ['errors' => ['newPassword' => [$why]]]);
+            return $this->json($resource, 422, ['errors' => ['newPassword' => [OsPasswordRefusal::said($new, $e->getMessage(), $words)]]]);
         }
 
         $changed = $user->withPasswordHash($hash);
