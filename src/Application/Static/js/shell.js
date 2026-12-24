@@ -1376,11 +1376,12 @@
         async function divertDialog(d) {
             if (nativeDiverted.has(d.id)) return;
             nativeDiverted.add(d.id);
+            let opened = false;
             if (d.skill === 'Terminal') {
                 // A real program, not a web surface: the bridge spawns an actual
                 // Alpine shell (xterm) rather than a chromium window of the web
                 // console route. Web mode keeps the sandboxed console surface.
-                await nativeOpenApp('terminal');
+                opened = await nativeOpenApp('terminal');
             } else {
                 let url = null;
                 if ((d.skill || '').indexOf('webapp:') === 0) {
@@ -1390,7 +1391,14 @@
                 } else if (d.entry) {
                     url = location.origin + d.entry;
                 }
-                if (url) await nativeOpen(url);
+                if (url) opened = await nativeOpen(url);
+            }
+            if (!opened) {
+                // No native window came: the dialog is shown in the page, where it would have been without a bridge.
+                inPage.add(d.id);
+                if (!S.dialogs.some(x => x.id === d.id)) S.dialogs = [...S.dialogs, d];
+                render();
+                return;
             }
             try { await post('/os/dialog/close', { id: d.id }); } catch (e) {}
         }
@@ -2151,6 +2159,7 @@
                     // the window that asked is closed: the server closed this one with it.
                     if (opened && S.dialogs.some((d) => d.id === parentId)) {
                         dialogsKnown = ++dialogsAsked;
+                        inPage.add(r.dialog.id); // beside the window that opened it, whatever the bridge says later
                         if (!S.dialogs.some((d) => d.id === r.dialog.id)) S.dialogs = [...S.dialogs, r.dialog];
                         S.mode = 'focus'; render();
                     }

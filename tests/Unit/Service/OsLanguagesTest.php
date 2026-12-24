@@ -106,6 +106,8 @@ final class OsLanguagesTest extends TestCase
         self::assertSame('English', OsLanguages::names(), 'what it falls back to');
         (new \ReflectionProperty(Translator::class, 'catalog'))->setValue(null, new TranslationCatalog());
         self::assertSame(['pl', 'fr'], OsLanguages::available(), 'a process that loaded no pack knows nothing about them');
+        Translator::getCatalog()->addMessages('uk', 'os', ['replies.locale.ask' => '{{languages}}?']);
+        self::assertSame([], OsLanguages::available(), 'one pack is enough to know that they were loaded');
     }
 
     /** @return iterable<string, array{list<string>, string, string}> */
@@ -141,6 +143,9 @@ final class OsLanguagesTest extends TestCase
         yield 'in a phrase' => [['en', 'uk'], 'перейди на українську', 'uk'];
         yield 'a language of the project by its own name' => [['en', 'fr'], 'Français', 'fr'];
         yield 'and by its English one' => [['en', 'fr'], 'French', 'fr'];
+        yield 'a name that holds the name of another' => [['no', 'nn'], 'nynorsk', 'nn'];
+        yield 'the same in a phrase' => [['no', 'nn'], 'bytt til nynorsk', 'nn'];
+        yield 'and the shorter one' => [['nn', 'no'], 'norsk', 'no'];
     }
 
     /** @param list<string> $supported */
@@ -148,7 +153,9 @@ final class OsLanguagesTest extends TestCase
     #[DataProvider('saidSo')]
     public function a_language_it_lists_is_one_it_switches_to(array $supported, string $asked, string $stored): void
     {
-        Translator::getCatalog()->addMessages('fr', 'os', ['replies.locale.ask' => 'Quelle langue : {{languages}} ?']);
+        foreach (['fr', 'no', 'nn'] as $locale) {
+            Translator::getCatalog()->addMessages($locale, 'os', ['replies.locale.ask' => '{{languages}}?']);
+        }
         LocaleContextStore::setSupportedLocales($supported);
         $settings = $this->createMock(SettingsStoreInterface::class);
         $settings->expects(self::once())->method('set')->with(self::anything(), self::anything(), $stored);

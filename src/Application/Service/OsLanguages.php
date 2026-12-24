@@ -25,7 +25,7 @@ final class OsLanguages
     private const array NAMES = ['uk' => 'українська', 'en' => 'English', 'de' => 'Deutsch', 'pl' => 'polski'];
 
     /** How people name a language in a phrase of the console's own languages. */
-    private const array STEMS = ['uk' => ['укра', 'ukrain'], 'en' => ['англ', 'engl'], 'de' => ['нім', 'german'], 'pl' => ['поль', 'polsk', 'polish']];
+    private const array STEMS = ['uk' => ['укра', 'ukrain'], 'en' => ['англ', 'engl'], 'de' => ['нім', 'german'], 'pl' => ['поль', 'polsk', 'polish'], 'nn' => ['nynorsk']];
 
     /**
      * As the site writes them: a regional one ('en-gb') is spoken by its language's
@@ -44,12 +44,12 @@ final class OsLanguages
         try {
             $catalog = Translator::getCatalog();
             $spoken = array_values(array_filter($supported, static fn (string $locale): bool => $catalog->has(self::PROBE, OsPreferences::canonicalLanguage($locale))));
-            $loaded = $catalog->has(self::PROBE, self::FALLBACK);
+            $loaded = array_filter($catalog->getLocales(), static fn (string $locale): bool => $catalog->has(self::PROBE, $locale)) !== [];
         } catch (\Throwable) {
             return $supported;
         }
 
-        // No pack at all, the OS's own English included, is a process that never loaded them (a queue, a CLI tick).
+        // No pack of the OS in any language is a process that never loaded them (a queue, a CLI tick).
         return $spoken === [] && !$loaded ? $supported : $spoken;
     }
 
@@ -77,7 +77,8 @@ final class OsLanguages
     /**
      * The available language $said means, as the site writes it: a code in any letter case, a region
      * the site does not name apart ('uk-UA' where it has 'uk', 'en' where it has 'en-GB'), or a name,
-     * its own or the English one, also inside a phrase. Null when it is none of them.
+     * its own or the English one, also where a word of a phrase begins with it; the longest that fits.
+     * Null when it is none of them.
      */
     public static function match(string $said): ?string
     {
@@ -89,19 +90,26 @@ final class OsLanguages
         if ($listed !== null) {
             return $listed;
         }
+        $meant = null;
+        $longest = 2;
         foreach (self::available() as $locale) {
             $code = OsPreferences::canonicalLanguage($locale);
             $names = [self::name($code), ...self::STEMS[$code] ?? []];
             if (class_exists(\Locale::class)) {
                 $names[] = (string) \Locale::getDisplayLanguage($code, 'en');
             }
-            if ((preg_match('/^[a-z]{2,3}(-[a-z0-9]+)*$/', $said) === 1 && OsPreferences::canonicalLanguage($said) === $code)
-                || array_filter($names, static fn (string $name): bool => mb_strlen($name) > 2 && str_contains($said, mb_strtolower($name))) !== []) {
+            if (preg_match('/^[a-z]{2,3}(-[a-z0-9]+)*$/', $said) === 1 && OsPreferences::canonicalLanguage($said) === $code) {
                 return $locale;
+            }
+            foreach ($names as $name) {
+                if (mb_strlen($name) > $longest && preg_match('/(?<!\p{L})' . preg_quote(mb_strtolower($name), '/') . '/u', $said) === 1) {
+                    $longest = mb_strlen($name);
+                    $meant = $locale;
+                }
             }
         }
 
-        return null;
+        return $meant;
     }
 
     /** The available ones by their own names: "English, українська". */
