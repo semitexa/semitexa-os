@@ -14,13 +14,11 @@ use Semitexa\Ssr\Application\Service\Asset\AssetManager;
  */
 final class OsAppHead
 {
-    private const string FONTS = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">';
-
     public static function html(): string
     {
         $css = static fn (string $file): string => '<link rel="stylesheet" href="' . AssetManager::getUrl('css/' . $file, 'os') . '">';
 
-        return self::FONTS . $css('tokens.css') . $css('app.css')
+        return $css('fonts.css') . $css('tokens.css') . $css('app.css')
             . '<script src="' . AssetManager::getUrl('js/app-theme-sync.js', 'os') . '"></script>';
     }
 }

@@ -21,7 +21,7 @@
     {{ asset_head() }}
     <link rel="stylesheet" href="{{ theme_skin_css() }}">
     {# What OsAppHead gives a page a handler writes: the OS's look over the skin's. #}
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+    <link rel="stylesheet" href="{{ asset('css/fonts.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/tokens.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/app.css', 'os') }}">
     <script src="{{ asset('js/app-theme-sync.js', 'os') }}"></script>

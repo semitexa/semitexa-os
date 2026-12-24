@@ -9,6 +9,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Ssr\Application\Service\Extension\TwigExtensionRegistry;
+use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 use Semitexa\Ssr\Attribute\AsTwigExtension;
 
 /**
@@ -20,9 +21,6 @@ use Semitexa\Ssr\Attribute\AsTwigExtension;
 #[AsTwigExtension]
 final class OsThemeTwigExtension
 {
-    /** The OS's own typefaces; not asked for when a theme replaces all three. */
-    private const string OS_FONTS = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&amp;family=IBM+Plex+Sans:wght@300;400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">';
-
     /** The site the request is for; absent without tenancy. */
     #[InjectAsReadonly(optional: true)]
     protected TenantContextStoreInterface $tenants;
@@ -35,12 +33,9 @@ final class OsThemeTwigExtension
     public function head(): string
     {
         $theme = OsThemes::of($this->site());
-        if ($theme === null) {
-            return self::OS_FONTS;
-        }
-        $own = $theme->type->display !== null && $theme->type->ui !== null && $theme->type->mono !== null;
+        $fonts = '<link rel="stylesheet" href="' . AssetManager::getUrl('css/fonts.css', 'os') . '">';
 
-        return ($own ? '' : self::OS_FONTS) . '<style id="os-theme">' . OsThemeCss::of($theme) . '</style>';
+        return $theme === null ? $fonts : $fonts . '<style id="os-theme">' . OsThemeCss::of($theme) . '</style>';
     }
 
     private function site(): string
