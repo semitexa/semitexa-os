@@ -10,9 +10,11 @@ function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, functi
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
-// A new token is shown once: from the moment one is asked for, this page must not be loaded again, nor
-// the desktop around it. <html data-keep> says so, to this script and to the desktop (loadAgain, shell.js).
+// A new token is shown once: from the moment one is asked for, <html data-keep> says that this page must
+// not be loaded again, nor the desktop around it. The language field and the desktop (loadAgain, shell.js)
+// wait for it; before anything else takes the page away (another window signed out, F5), the browser asks.
 var page=document.documentElement;
+window.addEventListener('beforeunload', function(e){ if(page.hasAttribute('data-keep')){ e.preventDefault(); } });
 var an=document.getElementById('assistant'), un=document.getElementById('user'), save=document.getElementById('save'), hint=document.getElementById('hint');
 // A member's Settings has no names section: only the password form below.
 if(save){
@@ -202,13 +204,15 @@ document.querySelectorAll('.mcp-url').forEach(function(el){ el.textContent=windo
 var tform=document.getElementById('token-form');
 if(tform){
   var thint=document.getElementById('token-hint'), tname=document.getElementById('token-name'), tbtn=document.getElementById('create-token'), tdays=document.getElementById('token-days');
+  // No token came, and none is shown from before.
+  var nothingToKeep=function(){ if(document.getElementById('token-once').hidden){ page.removeAttribute('data-keep'); } };
   tform.addEventListener('submit', async function(e){
     e.preventDefault(); tbtn.disabled=true; thint.textContent=''; thint.className='hint';
     page.setAttribute('data-keep','');
     try{
       var r=await fetch('/os/tokens',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify(tdays?{name:(tname.value||'').trim(),days:Number(tdays.value)}:{name:(tname.value||'').trim()})});
       var d=await r.json().catch(function(){return {};});
-      if(r.status===401){ window.top.location.reload(); return; }
+      if(r.status===401){ nothingToKeep(); window.top.location.reload(); return; }
       if(r.ok&&d.ok&&d.token){
         // Each new token is added to the box, never written over an earlier one: a token not
         // yet copied would be live with its secret gone (review, os#61).
@@ -223,7 +227,7 @@ if(tform){
         thint.textContent=first; thint.className='hint err';
       }
     }catch(err){ thint.textContent=say('token-not-created'); thint.className='hint err'; }
-    if(document.getElementById('token-once').hidden){ page.removeAttribute('data-keep'); }
+    nothingToKeep();
     tbtn.disabled=false;
   });
 }

@@ -51,6 +51,14 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
     await page.waitForTimeout(2_500); // the desktop looks again every two seconds
     await expect(second.locator('html')).toHaveAttribute('data-keep', '');
     await expect(page.locator('html')).toHaveAttribute('lang', found.split('-')[0]);
+    // A window that finds itself signed out loads the desktop again at once: the browser asks first.
+    await second.locator('h2').click(); // it asks for a page somebody has used
+    const asked = page.waitForEvent('dialog');
+    await settings.locator('html').evaluate(() => { window.setTimeout(() => window.top!.location.reload(), 0); });
+    const question = await asked;
+    expect(question.type()).toBe('beforeunload');
+    await question.dismiss();
+    await expect(second.locator('html')).toHaveAttribute('data-keep', '');
     await holdsToken(second, false);
     await expect(page.locator('html')).toHaveAttribute('lang', other!.split('-')[0], { timeout: 15_000 });
     await language.selectOption(found);
