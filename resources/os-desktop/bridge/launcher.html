@@ -5,13 +5,9 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Semitexa OS</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<!-- csp-nonce-exempt: the desktop bridge serves this file statically when the app is down.
-     There is no framework response to carry a nonce, and a page that only appears when
-     the server is unreachable cannot ask it for one. -->
-<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<!-- Self-contained: this page is for when the app is down, and the network may be too. Its icons are
+     below, its fonts are the machine's own. The bridge serves it as a file, so there is no response
+     to carry a CSP nonce. -->
 <style>
   :root{
     --navy-0:#0a1a2f; --navy-1:#0f2440; --navy-2:#13273f;
@@ -23,7 +19,7 @@
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
   body{
-    font-family:"IBM Plex Sans",system-ui,sans-serif;
+    font-family:"IBM Plex Sans","Open Sans",system-ui,sans-serif;
     color:var(--text);
     background:
       radial-gradient(1200px 700px at 78% -10%, rgba(55,183,255,.16), transparent 60%),
@@ -42,14 +38,14 @@
   .brand{display:flex;align-items:center;gap:10px;color:var(--text)}
   .brand .dot{width:10px;height:10px;border-radius:50%;
     background:var(--cyan);box-shadow:0 0 14px var(--cyan)}
-  .brand b{font-family:"Syne";font-weight:800;letter-spacing:.5px}
+  .brand b{font-family:"Syne","Open Sans",system-ui,sans-serif;font-weight:800;letter-spacing:.5px}
   .clock{font-variant-numeric:tabular-nums;font-weight:500;color:var(--text)}
   .stage{
     height:100%;display:flex;flex-direction:column;
     align-items:center;justify-content:center;gap:34px;padding:70px 24px 40px;
   }
   .hero{text-align:center}
-  .hero h1{font-family:"Syne";font-weight:800;font-size:44px;letter-spacing:.5px;
+  .hero h1{font-family:"Syne","Open Sans",system-ui,sans-serif;font-weight:800;font-size:44px;letter-spacing:.5px;
     background:linear-gradient(90deg,#eaf4ff,var(--cyan-soft));
     -webkit-background-clip:text;background-clip:text;color:transparent}
   .hero p{margin-top:8px;color:var(--text-dim);font-size:15px}
@@ -87,11 +83,13 @@
     border:none;border-radius:13px;padding:0 20px;cursor:pointer;font-size:14px;font-family:inherit;
     display:flex;align-items:center;gap:8px;
   }
+  .omni button .ico{display:flex}
+  .omni button svg{width:20px;height:20px}
   .omni button:hover{filter:brightness(1.06)}
   .foot{position:fixed;bottom:16px;left:0;right:0;text-align:center;
     color:var(--text-dim);font-size:12px;opacity:.8}
   .foot kbd{background:rgba(255,255,255,.06);border:1px solid var(--stroke);
-    border-radius:6px;padding:1px 7px;font-family:"IBM Plex Sans";font-size:11px}
+    border-radius:6px;padding:1px 7px;font-family:inherit;font-size:11px}
   .toast{
     position:fixed;bottom:56px;left:50%;transform:translateX(-50%) translateY(20px);
     background:var(--glass);border:1px solid var(--stroke-hot);color:var(--text);
@@ -117,7 +115,7 @@
       <div class="omni">
         <input id="url" type="text" placeholder="Відкрити будь-який сайт…  (напр. github.com)"
                autocomplete="off" spellcheck="false">
-        <button id="go"><i data-lucide="arrow-right"></i>Відкрити</button>
+        <button id="go"><span class="ico" data-icon="arrow-right"></span>Відкрити</button>
       </div>
     </div>
   </div>
@@ -129,10 +127,24 @@
 /* Window-title marker so semitexa-wm treats this window as the frameless desktop */
 document.title = "SemitexaDesktop";
 
+/* Lucide 1.23.0 (ISC). It draws no brands, so YouTube and GitHub have a plain sign. */
+const ICONS = {
+  "play": '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
+  "search": '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+  "git-branch": '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
+  "book-open": '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  "map": '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  "mail": '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
+  "square-terminal": '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
+  "box": '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+};
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
 const APPS = [
-  {name:"YouTube",  icon:"youtube",     url:"https://www.youtube.com",   w:1000,h:680},
+  {name:"YouTube",  icon:"play",     url:"https://www.youtube.com",   w:1000,h:680},
   {name:"Google",   icon:"search",      url:"https://www.google.com",    w:900, h:640},
-  {name:"GitHub",   icon:"github",      url:"https://github.com",        w:1000,h:700},
+  {name:"GitHub",   icon:"git-branch",      url:"https://github.com",        w:1000,h:700},
   {name:"Wikipedia",icon:"book-open",   url:"https://www.wikipedia.org", w:900, h:660},
   {name:"Maps",     icon:"map",         url:"https://www.openstreetmap.org", w:1000,h:680},
   {name:"Пошта",    icon:"mail",        url:"https://mail.google.com",   w:1000,h:700},
@@ -164,7 +176,7 @@ async function open(app){
 APPS.forEach(a=>{
   const t = document.createElement('div');
   t.className = 'tile';
-  t.innerHTML = `<div class="ic"><i data-lucide="${a.icon}"></i></div><span>${a.name}</span>`;
+  t.innerHTML = `<div class="ic">${icon(a.icon)}</div><span>${a.name}</span>`;
   t.onclick = ()=>open(a);
   grid.appendChild(t);
 });
@@ -184,7 +196,7 @@ function tick(){
     d.toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'});
 }
 tick(); setInterval(tick, 15000);
-lucide.createIcons();
+document.querySelectorAll('[data-icon]').forEach(e=>{ e.innerHTML = icon(e.dataset.icon); });
 </script>
 </body>
 </html>
