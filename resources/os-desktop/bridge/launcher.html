@@ -6,8 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Semitexa OS</title>
 <!-- Self-contained: this page is for when the app is down, and the network may be too. Its icons are
-     below, its fonts are the machine's own. The bridge serves it as a file, so there is no response
-     to carry a CSP nonce. -->
+     below, its fonts are the machine's own. -->
 <style>
   :root{
     --navy-0:#0a1a2f; --navy-1:#0f2440; --navy-2:#13273f;
@@ -123,6 +122,8 @@
   <div class="foot">Вікна: перетягуй заголовок · <kbd>Alt</kbd>+<kbd>Tab</kbd> перемкнути · <kbd>Alt</kbd>+<kbd>Enter</kbd> термінал</div>
   <div class="toast" id="toast"></div>
 
+<!-- csp-nonce-exempt: the desktop bridge serves this page as a file when the app is down.
+     There is no framework response to carry a nonce. -->
 <script>
 /* Window-title marker so semitexa-wm treats this window as the frameless desktop */
 document.title = "SemitexaDesktop";
