@@ -35,8 +35,12 @@ final class SignInLanguageTest extends TestCase
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
 
+    /** And its language: Translator::reset() makes it English. */
+    private string $localeBefore = '';
+
     protected function setUp(): void
     {
+        $this->localeBefore = LocaleContextStore::getLocale();
         $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
         Translator::setPackageLocaleDirs([]);
         Translator::reset();
@@ -53,6 +57,7 @@ final class SignInLanguageTest extends TestCase
         foreach ($this->translatorBefore as $property => $value) {
             (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
         }
+        LocaleContextStore::setLocale($this->localeBefore);
     }
 
     /** @return iterable<string, array{string, \Closure(OsWords): array<string, mixed>, string}> the template, what it is given, a sentence of it */
@@ -118,7 +123,7 @@ final class SignInLanguageTest extends TestCase
     #[Test]
     public function the_language_the_site_was_once_given_is_not_a_visitor_s(): void
     {
-        [$user, $locale, $supported, $override] = [AuthContextStore::getUser(), LocaleContextStore::getLocale(), LocaleContextStore::getSupportedLocales(), getenv('SEMITEXA_OS_LOCALE')];
+        [$user, $supported, $override] = [AuthContextStore::getUser(), LocaleContextStore::getSupportedLocales(), getenv('SEMITEXA_OS_LOCALE')];
         $read = new SettingsReadCache();
         $site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
         try {
@@ -137,7 +142,6 @@ final class SignInLanguageTest extends TestCase
         } finally {
             $read->forget($site, 'os', 'locale', null);
             LocaleContextStore::setSupportedLocales($supported);
-            LocaleContextStore::setLocale($locale);
             putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
             AuthContextStore::setUser($user);
         }

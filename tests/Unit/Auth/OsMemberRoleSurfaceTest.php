@@ -155,7 +155,7 @@ final class OsMemberRoleSurfaceTest extends TestCase
     public function every_refusal_is_in_the_language_of_the_console(): void
     {
         $translator = (new \ReflectionClass(Translator::class))->getStaticProperties();
-        [$override, $user, $supported] = [getenv('SEMITEXA_OS_LOCALE'), AuthContextStore::getUser(), LocaleContextStore::getSupportedLocales()];
+        [$override, $user, $supported, $locale] = [getenv('SEMITEXA_OS_LOCALE'), AuthContextStore::getUser(), LocaleContextStore::getSupportedLocales(), LocaleContextStore::getLocale()];
         $read = new SettingsReadCache();
         $site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
         $context = $this->contextFor(UserRole::Member, new NotesAppPayload());
@@ -206,6 +206,7 @@ final class OsMemberRoleSurfaceTest extends TestCase
             foreach ($translator as $property => $value) {
                 (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
             }
+            LocaleContextStore::setLocale($locale); // Translator::reset() made it English
         }
     }
 

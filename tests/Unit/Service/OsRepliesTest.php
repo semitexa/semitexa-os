@@ -6,6 +6,7 @@ namespace Semitexa\Os\Tests\Unit\Service;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
 
@@ -26,14 +27,19 @@ final class OsRepliesTest extends TestCase
 {
     private const CATALOG_DIR = __DIR__ . '/../../../src/Application/View/locales';
 
+    /** The language of the process: Translator::reset() makes it English. */
+    private string $localeBefore = '';
+
     protected function setUp(): void
     {
+        $this->localeBefore = LocaleContextStore::getLocale();
         Translator::reset();
     }
 
     protected function tearDown(): void
     {
         Translator::reset();
+        LocaleContextStore::setLocale($this->localeBefore);
     }
 
     /**

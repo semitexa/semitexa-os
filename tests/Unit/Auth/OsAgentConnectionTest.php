@@ -21,6 +21,7 @@ use Semitexa\Core\Tenant\DefaultTenantContext;
 use Semitexa\Core\Tenant\Layer\OrganizationValue;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
@@ -223,7 +224,7 @@ final class OsAgentConnectionTest extends TestCase
         $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
         self::assertInstanceOf(OsPersonalTokens::class, $tokens);
         (new \ReflectionProperty($tokens, 'endpointInstalled'))->setValue($tokens, false);
-        $before = (new \ReflectionClass(Translator::class))->getStaticProperties();
+        [$before, $locale] = [(new \ReflectionClass(Translator::class))->getStaticProperties(), LocaleContextStore::getLocale()];
         Translator::setPackageLocaleDirs([]);
         Translator::reset();
         try {
@@ -255,6 +256,7 @@ final class OsAgentConnectionTest extends TestCase
             foreach ($before as $property => $value) {
                 (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
             }
+            LocaleContextStore::setLocale($locale); // Translator::reset() made it English
         }
     }
 
