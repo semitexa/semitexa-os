@@ -9,6 +9,7 @@ use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\PromptsSkill;
 
 /**
@@ -31,7 +32,7 @@ final class PromptsHistoryPayload implements ValidatablePayloadInterface, OsStaf
      */
     public function validate(): array
     {
-        return $this->id === '' ? ['id' => ['A prompt id is required.']] : [];
+        return $this->id === '' ? ['id' => [OsWords::ofConsole()->say('os.prompts.refused.no-prompt')]] : [];
     }
 
     public function getId(): string

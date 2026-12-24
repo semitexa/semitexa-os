@@ -189,9 +189,9 @@ final class NotesPerAccountTest extends TestCase
 
         $page = $this->page();
 
-        // The theme sync, the data block and the app: the note adds no tag.
-        self::assertSame(3, substr_count($page, '<script'));
-        self::assertSame(3, substr_count($page, '</script>'));
+        // The theme sync, the note, the script's words with what reads them, and the app: the note adds no tag.
+        self::assertSame(5, substr_count($page, '<script'));
+        self::assertSame(5, substr_count($page, '</script>'));
         self::assertSame('</script><script>alert(1)</script>', $this->pageData()['text']);
     }
 

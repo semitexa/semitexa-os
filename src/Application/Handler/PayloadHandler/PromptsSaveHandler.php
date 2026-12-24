@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Os\Application\Payload\Request\PromptsSavePayload;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Prompt\Application\Service\PromptOverrideStore;
 
 /**
@@ -28,9 +29,10 @@ final class PromptsSaveHandler implements TypedHandlerInterface
 
     public function handle(PromptsSavePayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        $words = OsWords::ofConsole();
         $id = trim($payload->getId());
         if ($id === '') {
-            return $this->json($resource, ['ok' => false, 'error' => 'A prompt id is required.'], 422);
+            return $this->json($resource, ['ok' => false, 'error' => $words->say('os.prompts.refused.no-prompt')], 422);
         }
 
         $action = $payload->getAction();
@@ -45,7 +47,7 @@ final class PromptsSaveHandler implements TypedHandlerInterface
             if ($action === 'restore') {
                 $version = $payload->getVersion();
                 if (!ctype_digit($version) || !$this->overrides->revert($id, (int) $version)) {
-                    return $this->json($resource, ['ok' => false, 'error' => 'Version not found.'], 404);
+                    return $this->json($resource, ['ok' => false, 'error' => $words->say('os.prompts.refused.no-such-version')], 404);
                 }
 
                 // Hand back the text now in effect: the version log is best-effort,
@@ -63,12 +65,12 @@ final class PromptsSaveHandler implements TypedHandlerInterface
             // Payload validation already enforces this, but the handler must not
             // fall through to a write for an unexpected action if that is bypassed.
             if ($action !== 'save') {
-                return $this->json($resource, ['ok' => false, 'error' => 'Unknown action.'], 422);
+                return $this->json($resource, ['ok' => false, 'error' => $words->say('os.prompts.refused.action', ['actions' => implode(', ', PromptsSavePayload::ACTIONS)])], 422);
             }
 
             $system = $payload->getSystem();
             if (trim($system) === '') {
-                return $this->json($resource, ['ok' => false, 'error' => 'Override text must not be empty.'], 422);
+                return $this->json($resource, ['ok' => false, 'error' => $words->say('os.prompts.refused.empty')], 422);
             }
 
             $this->overrides->set($id, $system);
@@ -78,7 +80,7 @@ final class PromptsSaveHandler implements TypedHandlerInterface
             // Log server-side; never return the raw exception message to the client.
             $this->logger->error('PromptsSaveHandler: could not save override', ['prompt' => $id, 'error' => $e->getMessage()]);
 
-            return $this->json($resource, ['ok' => false, 'error' => 'Could not save the override.'], 500);
+            return $this->json($resource, ['ok' => false, 'error' => $words->say('os.prompts.refused.not-saved')], 500);
         }
     }
 

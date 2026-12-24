@@ -13,15 +13,20 @@ test('the owner takes the device note once, and the note then lives with the acc
     await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => localStorage.setItem('semitexa-os-notes', 'left by an older version'));
 
-    // First visit with no note of their own: the device's text is taken and saved.
+    // First visit with no note of their own: the device's text is taken and saved, and its copy
+    // goes with the save, not with the word about it: here the window's words do not arrive.
+    let withoutWords = 0;
+    await page.route('**/js/app-words.js*', (route) => { withoutWords++; return route.abort(); }, { times: 1 });
     const saved = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
     await page.reload({ waitUntil: 'domcontentloaded' });
     expect((await saved).status()).toBe(200);
     await expect(page.locator('#n')).toHaveValue('left by an older version');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('semitexa-os-notes'))).toBeNull();
+    expect(withoutWords).toBe(1);
 
     // What they type is kept on the server: a reload with an empty browser shows it.
-    const typed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const typed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().postDataJSON()?.text === 'kept with the account');
     await page.locator('#n').fill('kept with the account');
     expect((await typed).status()).toBe(200);
     await page.evaluate(() => localStorage.clear());
@@ -94,8 +99,9 @@ test('a text typed back is saved, whether the other save was on its way or its a
         await route.fetch();
         await route.abort('connectionreset');
     }, { times: 1 });
+    const offline = await page.locator('#app-words').evaluate((words) => JSON.parse(words.textContent!).offline as string);
     await note.fill(C);
-    await expect(page.locator('#saved')).toContainText('not saved');
+    await expect(page.locator('#saved')).toHaveText(offline); // in whatever language this person's console speaks
     // The server did keep C: the page's own copy of the note says so.
     const onServer = await (await page.request.get('/os/app/notes')).text();
     expect(onServer).toContain(`"text":"${C}"`);

@@ -9,6 +9,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Os\Application\Service\NotesSkill;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 
 /**
@@ -32,7 +33,7 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
      */
     public function validate(): array
     {
-        return $this->text === null ? ['text' => ['The note\'s text is required; send "" to clear it.']] : [];
+        return $this->text === null ? ['text' => [OsWords::ofConsole()->say('os.notes.refused.no-text')]] : [];
     }
 
     public function getText(): string

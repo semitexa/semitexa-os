@@ -9,6 +9,7 @@ use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\PromptsSkill;
 
 /**
@@ -26,6 +27,8 @@ use Semitexa\Os\Application\Service\PromptsSkill;
 )]
 final class PromptsSavePayload implements ValidatablePayloadInterface, OsStaffSurfaceInterface
 {
+    public const array ACTIONS = ['save', 'reset', 'restore'];
+
     private string $id = '';
 
     private string $action = 'save';
@@ -40,17 +43,18 @@ final class PromptsSavePayload implements ValidatablePayloadInterface, OsStaffSu
     public function validate(): array
     {
         $errors = [];
+        $words = OsWords::ofConsole();
         if ($this->id === '') {
-            $errors['id'] = ['A prompt id is required.'];
+            $errors['id'] = [$words->say('os.prompts.refused.no-prompt')];
         }
-        if (!in_array($this->action, ['save', 'reset', 'restore'], true)) {
-            $errors['action'] = ['action must be "save", "reset" or "restore".'];
+        if (!in_array($this->action, self::ACTIONS, true)) {
+            $errors['action'] = [$words->say('os.prompts.refused.action', ['actions' => implode(', ', self::ACTIONS)])];
         }
         if ($this->action === 'save' && trim($this->system) === '') {
-            $errors['system'] = ['Override text must not be empty (use action "reset" to clear).'];
+            $errors['system'] = [$words->say('os.prompts.refused.empty')];
         }
         if ($this->action === 'restore' && !ctype_digit($this->version)) {
-            $errors['version'] = ['A version number is required to restore.'];
+            $errors['version'] = [$words->say('os.prompts.refused.no-version')];
         }
 
         return $errors;

@@ -1,5 +1,5 @@
 import { expect, test, type FrameLocator, type Page } from '@playwright/test';
-import { assistantIsOff, closeKeptWindows, openLauncher, signIn } from './support/shell';
+import { assistantIsOff, closeKeptWindows, openLauncher, signIn, speak } from './support/shell';
 
 /**
  * idea-os-windows-speak-the-console-language: a person picks their language in Settings, and the
@@ -15,17 +15,6 @@ const SPOKEN: Record<string, { title: string; desktop: string; date: RegExp }> =
 const holdsToken = (settings: FrameLocator, held: boolean) => settings.locator('html').evaluate((html, on) => { html.toggleAttribute('data-keep', on); }, held);
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
-
-/** The language is another one now, and a window says so, as Settings does. */
-async function speak(page: Page, locale: string): Promise<void> {
-    expect(await page.evaluate(async (language) => {
-        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
-        const answer = await fetch('/os/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ locale: language }) });
-        window.postMessage({ type: 'os:prefs-changed', locale: language }, window.location.origin);
-
-        return answer.status;
-    }, locale)).toBe(200);
-}
 
 /** The desktop asks for the preferences, and is told this language. (A page that has left takes its answer along.) */
 const told = (page: Page, locale: string) => page.waitForResponse(async (answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET'
@@ -66,7 +55,7 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
     await holdsToken(settings, false);
 
     // Signed out meanwhile: it says so and gives the field back. No page goes anywhere.
-    const signedOut = await settings.locator('#settings-words').evaluate((words) => JSON.parse(words.textContent!)['signed-out'] as string);
+    const signedOut = await settings.locator('#app-words').evaluate((words) => JSON.parse(words.textContent!)['signed-out'] as string);
     await page.route('**/os/preferences', (route) => (route.request().method() === 'POST' ? route.fulfill(json({ error: 'authentication_required' }, 401)) : route.continue()));
     await language.selectOption(other!);
     await expect(hint).toHaveText(signedOut);

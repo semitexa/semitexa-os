@@ -51,7 +51,7 @@ final class TerminalRunHandler implements TypedHandlerInterface
         $entry = $manifest->findSkill($name);
         // A UI skill raises a window; it has no command to type.
         if ($entry === null || $entry->isUi()) {
-            return self::json($resource, 404, ['error' => "Unknown console skill '{$name}'.", 'exit_code' => null]);
+            return self::json($resource, 404, ['error' => OsWords::ofConsole()->say('os.terminal.refused.unknown', ['name' => $name]), 'exit_code' => null]);
         }
 
         $result = $this->runner->executor()->execute($name, [], $manifest, self::CHANNEL);

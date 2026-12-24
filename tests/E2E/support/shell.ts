@@ -43,6 +43,17 @@ export async function assistantIsOff(page: Page): Promise<boolean> {
     });
 }
 
+/** This person's console speaks another language from now on, and a window says so, as Settings does. */
+export async function speak(page: Page, locale: string): Promise<void> {
+    expect(await page.evaluate(async (language) => {
+        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+        const answer = await fetch('/os/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ locale: language }) });
+        window.postMessage({ type: 'os:prefs-changed', locale: language }, window.location.origin);
+
+        return answer.status;
+    }, locale)).toBe(200);
+}
+
 /** The launcher on screen: it is what /os opens on, with an assistant or without. */
 export async function openLauncher(page: Page): Promise<void> {
     await expect(page.locator('#launcher-input')).toBeVisible({ timeout: 10_000 });

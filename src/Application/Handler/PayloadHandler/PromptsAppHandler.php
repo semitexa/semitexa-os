@@ -11,6 +11,7 @@ use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
 use Semitexa\Os\Application\Service\OsAppHead;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Prompt\Application\Service\PromptOverrideStore;
 use Semitexa\Prompt\Application\Service\PromptRegistry;
 use Semitexa\Prompt\Domain\Model\PromptTemplate;
@@ -30,16 +31,20 @@ final class PromptsAppHandler implements TypedHandlerInterface
 
     public function handle(PromptsAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        $words = OsWords::ofConsole();
         $data = json_encode(
-            ['prompts' => $this->catalogView()],
+            ['prompts' => $this->catalogView($words)],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT,
         );
 
-        // strtr, one pass: prompt text is user data and must not be scanned
-        // for the second placeholder after the first is filled in.
-        $html = strtr($this->page(), [
+        // One pass: prompt text is user data and must not be scanned for the
+        // second placeholder after the first is filled in.
+        $html = $words->fill($this->page(), 'os.prompts.', [
+            '__LANG__' => $words->lang(),
+            '__TITLE__' => $words->html('os.skills.prompts.title'),
             '__APP_HEAD__' => OsAppHead::html(),
             '__PROMPTS_DATA__' => (string) $data,
+            '__SCRIPT_WORDS__' => OsAppHead::words($words, 'os.prompts.script.'),
             '__PROMPTS_APP_JS__' => AssetManager::getUrl('js/prompts-app.js', 'os'),
         ]);
 
@@ -53,7 +58,7 @@ final class PromptsAppHandler implements TypedHandlerInterface
      *
      * @return list<array{id: string, channel: string, description: string, variables: list<string>, base: string|null, override: string|null}>
      */
-    private function catalogView(): array
+    private function catalogView(OsWords $words): array
     {
         $catalog = (new PromptRegistry())->all();
         $overrides = $this->safeOverrides();
@@ -71,8 +76,8 @@ final class PromptsAppHandler implements TypedHandlerInterface
             if (!isset($seen[$id])) {
                 $rows[] = [
                     'id' => $id,
-                    'channel' => '(orphan)',
-                    'description' => 'Override with no matching catalog prompt.',
+                    'channel' => $words->say('os.prompts.orphan'),
+                    'description' => $words->say('os.prompts.orphan-note'),
                     'variables' => [],
                     'base' => null,
                     'override' => $system,
@@ -117,8 +122,8 @@ final class PromptsAppHandler implements TypedHandlerInterface
     {
         return <<<'HTML'
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prompts</title>
+<html lang="__LANG__"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
 __APP_HEAD__
 <style>
   body.os-app{height:100vh;padding:0;display:flex;overflow:hidden}
@@ -146,7 +151,8 @@ __APP_HEAD__
   .edit{flex:1;display:flex;flex-direction:column;padding:18px 24px;min-height:0;overflow:auto}
   .lbl{font-size:14px;color:var(--os-text-3);margin-bottom:8px;display:flex;align-items:center;gap:8px}
   body.os-app textarea{flex:1;width:100%;min-height:220px;resize:none;font:14px/1.7 var(--font-mono);padding:14px 16px;tab-size:2}
-  .foot{display:flex;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid var(--os-hairline)}
+  .foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid var(--os-hairline)}
+  body.os-app .foot button{white-space:nowrap}
   body.os-app button.ghost{background:transparent;border-color:rgba(var(--os-line-rgb),.4);color:var(--os-text-2)}
   .status{margin-left:auto;font-size:13px;color:var(--os-ok);opacity:0;transition:opacity .3s}
   .status.show{opacity:1}
@@ -166,14 +172,15 @@ __APP_HEAD__
 </style></head>
 <body class="os-app">
   <aside class="side">
-    <h1>Prompt catalog</h1>
-    <input class="search" id="search" placeholder="Filter prompts…" autocomplete="off">
+    <h1>{{catalog}}</h1>
+    <input class="search" id="search" placeholder="{{search}}" autocomplete="off">
     <div class="list" id="list"></div>
   </aside>
   <main class="main" id="main">
-    <div class="empty" id="empty">Select a prompt to view or override it.</div>
+    <div class="empty" id="empty">{{select}}</div>
   </main>
   <script type="application/json" id="prompts-data">__PROMPTS_DATA__</script>
+  __SCRIPT_WORDS__
   <script src="__PROMPTS_APP_JS__"></script>
 </body></html>
 HTML;

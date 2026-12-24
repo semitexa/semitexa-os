@@ -1,0 +1,7 @@
+// What the script of a window says, in the console's language: its page keeps every text of it in
+// #app-words (OsAppHead::words()). say('saved') is one of them, say('exit', {code: 0}) one with a value.
+// It is plain text: a script that puts it into markup escapes it, as a site words its texts itself.
+var say=(function(){
+  var words=JSON.parse(document.getElementById('app-words').textContent);
+  return function(key, values){ return words[key].replace(/\{\{([a-z]+)\}\}/g, function(as, name){ return values&&name in values?values[name]:as; }); };
+})();

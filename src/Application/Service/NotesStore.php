@@ -44,7 +44,7 @@ final class NotesStore
     public function write(string $text): void
     {
         if (strlen($text) > self::MAX_BYTES) {
-            throw new \InvalidArgumentException(sprintf('A note holds at most %d KiB.', intdiv(self::MAX_BYTES, 1024)));
+            throw new \InvalidArgumentException(OsWords::ofConsole()->say('os.notes.refused.too-long', ['size' => intdiv(self::MAX_BYTES, 1024)]));
         }
         OsPersonalSetting::write($this->settings(), self::MODULE, self::KEY, $text);
     }

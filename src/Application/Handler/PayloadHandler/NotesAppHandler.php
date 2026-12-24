@@ -12,6 +12,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
 use Semitexa\Os\Application\Service\NotesStore;
 use Semitexa\Os\Application\Service\OsAppHead;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 
 /**
@@ -34,10 +35,11 @@ final class NotesAppHandler implements TypedHandlerInterface
             ['text' => $this->notes->read() ?? '', 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE,
         );
+        $words = OsWords::ofConsole();
         $html = <<<'HTML'
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notes</title>
+<html lang="__LANG__"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
 __APP_HEAD__
 <style>
   body.os-app{height:100vh;padding:0;display:flex;flex-direction:column}
@@ -49,16 +51,20 @@ __APP_HEAD__
 </style>
 </head>
 <body class="os-app">
-  <div class="bar">Only you see this note <span class="saved" id="saved">saved</span></div>
-  <textarea id="n" placeholder="Write something…"></textarea>
+  <div class="bar">{{only-you}} <span class="saved" id="saved"></span></div>
+  <textarea id="n" placeholder="{{placeholder}}"></textarea>
 <script type="application/json" id="notes-data">__NOTES_DATA__</script>
+__SCRIPT_WORDS__
 <script src="__NOTES_APP_JS__"></script>
 </body></html>
 HTML;
 
         return $resource
-            ->setContent(CspNonce::stamp(strtr($html, [
+            ->setContent(CspNonce::stamp($words->fill($html, 'os.notes.', [
+                '__LANG__' => $words->lang(),
+                '__TITLE__' => $words->html('os.skills.notes.title'),
                 '__APP_HEAD__' => OsAppHead::html(),
+                '__SCRIPT_WORDS__' => OsAppHead::words($words, 'os.notes.script.'),
                 '__NOTES_APP_JS__' => AssetManager::getUrl('js/notes-app.js', 'os'),
                 '__NOTES_DATA__' => $data,
             ])))

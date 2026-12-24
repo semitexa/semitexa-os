@@ -21,4 +21,17 @@ final class OsAppHead
         return $css('fonts.css') . $css('tokens.css') . $css('app.css')
             . '<script src="' . AssetManager::getUrl('js/app-theme-sync.js', 'os') . '"></script>';
     }
+
+    /**
+     * What the window's own script says: the texts under $under, with those any window's script may need
+     * (`os.window.`), and the say() that reads them (js/app-words.js). It goes right before that script.
+     */
+    public static function words(OsWords $words, string $under): string
+    {
+        $texts = $words->under($under) + $words->under('os.window.');
+
+        // JSON_HEX_TAG: "</script>" in a site's own wording must not end the data block.
+        return '<script type="application/json" id="app-words">' . json_encode((object) $texts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . '</script>'
+            . '<script src="' . AssetManager::getUrl('js/app-words.js', 'os') . '"></script>';
+    }
 }
