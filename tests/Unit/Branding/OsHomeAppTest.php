@@ -92,8 +92,8 @@ final class OsHomeAppTest extends TestCase
         self::assertStringContainsString("async function fetchDialogs() {\n            await bridgeProbed;", $shell, 'an app opened from the launcher waits for the same answer');
         self::assertStringContainsString("if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;", $shell, 'counted before OS mode diverts windows out of S.dialogs');
         self::assertStringContainsString("S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);\n", $shell, 'never lowered by a later answer');
-        self::assertStringContainsString('const divert = S.dialogs.slice();', $shell);
-        self::assertLessThan(strpos($shell, 'const divert = S.dialogs.slice();'), strpos($shell, 'S.dialogsOpen = Math.max('), 'counted before the diversion empties it');
+        self::assertStringContainsString('const divert = S.dialogs.filter(', $shell);
+        self::assertLessThan(strpos($shell, 'const divert = S.dialogs.filter('), strpos($shell, 'S.dialogsOpen = Math.max('), 'counted before the diversion empties it');
         self::assertStringContainsString("S.mode = 'focus'; fetchWebApps().then(render); }", $shell, 'Focus with its web apps');
         self::assertStringContainsString('await openDialog(home);', $shell);
         self::assertSame(1, substr_count($shell, 'arrive(); '), 'one way in');

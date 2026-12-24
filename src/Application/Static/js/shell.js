@@ -61,7 +61,7 @@
         // one thing a remote page can't obtain). /token only answers loopback
         // origins like this shell. Fetched once, then attached as a header.
         let bridgeTokenPromise = null;
-        const bridgeToken = () => bridgeTokenPromise ??= fetch(BRIDGE + '/token')
+        const bridgeToken = () => bridgeTokenPromise ??= fetch(BRIDGE + '/token', { signal: AbortSignal.timeout(5000) })
             // A 403 carries a parseable JSON error body — only r.ok separates
             // it from a real grant, so reject it into the catch below.
             .then(r => { if (!r.ok) throw new Error('token refused'); return r.json(); })
@@ -288,7 +288,7 @@
         }
         function topbarHTML() {
             const modes = ASSISTANT ? ['focus','ambient','chill'] : [];
-            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Apps'), chill: t('mode_chill', 'Chill') };
+            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Desktop'), chill: t('mode_chill', 'Chill') };
             const btns = modes.map(m => '<button class="os-modebtn' + (S.mode===m?' active':'') + '" data-act="mode" data-mode="' + m + '">' + labels[m] + '</button>').join('');
             return '<header class="os-topbar">'
                 + '<button class="os-topbar__clock" data-act="open-calendar" title="' + t('open_calendar', 'Open calendar') + '">'
@@ -1352,9 +1352,10 @@
             const answered = fetch(BRIDGE + '/', { mode: 'no-cors' }).then(() => { S.windowMode = 'os'; }, () => {});
             await Promise.race([answered, new Promise(done => setTimeout(done, 3000))]);
         }
+        const OPEN_WAIT = 10000; // a bridge that took the request and says nothing: the window opens in the page
         async function nativeOpen(url) {
             try {
-                const r = await bridgeFetch('/open?url=' + encodeURIComponent(url) + '&w=1100&h=700');
+                const r = await bridgeFetch('/open?url=' + encodeURIComponent(url) + '&w=1100&h=700', { signal: AbortSignal.timeout(OPEN_WAIT) });
                 return r.ok;
             } catch (e) { return false; }
         }
@@ -1363,7 +1364,7 @@
         // offer: no sandbox, a real tty on the real machine.
         async function nativeOpenApp(app) {
             try {
-                const r = await bridgeFetch('/open?app=' + encodeURIComponent(app));
+                const r = await bridgeFetch('/open?app=' + encodeURIComponent(app), { signal: AbortSignal.timeout(OPEN_WAIT) });
                 return r.ok;
             } catch (e) { return false; }
         }
@@ -1448,10 +1449,13 @@
             if (isOsMode()) {
                 if (!(S.webApps || []).length) await fetchWebApps();
                 const app = (S.webApps || []).find(a => a.id === id);
-                if (app) { await nativeOpen(app.url); return; }
+                // Refused by the bridge, it opens as a dialog below, like every other app.
+                if (app && await nativeOpen(app.url)) return;
             }
             const before = (S.dialogs || []).length;
-            await post('/os/webapp/open', { id });
+            const r = await post('/os/webapp/open', { id });
+            // Asked of the bridge once already: a second request may wait there and open a second window.
+            if (isOsMode() && r && r.dialog) inPage.add(r.dialog.id);
             await fetchDialogs();
             if ((S.dialogs || []).length >= before) { if (S.mode !== 'chill') S.mode = 'focus'; render(); }
         }
