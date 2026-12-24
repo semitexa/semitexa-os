@@ -108,6 +108,25 @@ final class SettingsLanguageTest extends TestCase
         }
     }
 
+    /** A site words the texts as it likes: words that read like a place of the page do not become one. */
+    #[Test]
+    public function a_site_s_wording_puts_nothing_into_the_page_but_itself(): void
+    {
+        $directory = \dirname(__DIR__, 3) . '/src/Application/';
+        preg_match_all('/%[A-Z_]+%|__[A-Z_]+__|\{\{[a-z.-]+\}\}/', (string) file_get_contents($directory . 'Handler/PayloadHandler/SettingsAppHandler.php'), $places);
+        $marks = implode(' ', array_diff(array_unique($places[0]), ['__DIR__']));
+        self::assertStringContainsString('%PASSWORD_SECTION%', $marks);
+        /** @var array<string, string> $pack */
+        $pack = json_decode((string) file_get_contents($directory . 'View/locales/en.json'), true);
+        $page = $this->page(self::account(UserRole::Admin));
+
+        Translator::getCatalog()->addMessages('en', 'os', array_map(static fn (string $text): string => $text . ' ' . $marks, $pack));
+        $reworded = $this->page(self::account(UserRole::Admin));
+
+        self::assertStringContainsString('<h2>' . OsWords::escaped($pack['settings.title'] . ' ' . $marks) . '</h2>', $reworded);
+        self::assertSame(self::elements($page), self::elements($reworded));
+    }
+
     /** The journal's kinds are the platform's: one added there with no text here would read as a file's name for it. */
     #[Test]
     public function every_kind_of_security_event_has_a_text(): void
@@ -226,6 +245,18 @@ final class SettingsLanguageTest extends TestCase
         }
 
         return $seen;
+    }
+
+    /** @return list<string> every element of the page in its order, with its id */
+    private static function elements(string $html): array
+    {
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $elements = [];
+        foreach ($document->querySelectorAll('*') as $element) {
+            $elements[] = $element->localName . '#' . $element->getAttribute('id');
+        }
+
+        return $elements;
     }
 
     private function page(?PlatformUser $account): string

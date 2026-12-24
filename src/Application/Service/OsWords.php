@@ -68,12 +68,20 @@ final class OsWords
     }
 
     /**
-     * Markup with every `{{key}}` in it said, escaped; the keys are what follows $under. For markup the
-     * code wrote: call it before anything a person typed is put in.
+     * Markup the code wrote, with every `{{key}}` in it said, escaped (the keys are what follows $under),
+     * and every one of $parts put in. In one pass: neither a site's own wording nor what somebody typed
+     * is looked through for places to fill.
+     *
+     * @param array<string, string> $parts markup by the mark of its place: ['%ROWS%' => '<li>…</li>']
      */
-    public function fill(string $markup, string $under): string
+    public function fill(string $markup, string $under, array $parts = []): string
     {
-        return (string) preg_replace_callback('/\{\{([a-z0-9._-]+)\}\}/', fn (array $m): string => $this->html($under . $m[1]), $markup);
+        preg_match_all('/\{\{([a-z0-9._-]+)\}\}/', $markup, $named);
+        foreach ($named[1] as $key) {
+            $parts['{{' . $key . '}}'] = $this->html($under . $key);
+        }
+
+        return strtr($markup, $parts);
     }
 
     /**

@@ -1,5 +1,5 @@
-import { expect, test, type FrameLocator } from '@playwright/test';
-import { closeKeptWindows, openLauncher, signIn } from './support/shell';
+import { expect, test, type FrameLocator, type Page } from '@playwright/test';
+import { assistantIsOff, closeKeptWindows, openLauncher, signIn } from './support/shell';
 
 /**
  * idea-os-windows-speak-the-console-language: a person picks their language in Settings, and the
@@ -14,11 +14,18 @@ const SPOKEN: Record<string, { title: string; desktop: string; date: RegExp }> =
 /** A window that holds a token just made says so (settings-app.js): it is shown once, and loading the page again would lose it. */
 const holdsToken = (settings: FrameLocator, held: boolean) => settings.locator('html').evaluate((html, on) => { html.toggleAttribute('data-keep', on); }, held);
 
-test('the language picked in Settings is the desktop’s at once', async ({ page }) => {
+const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+/** The desktop with no window on it. */
+async function cleanDesktop(page: Page): Promise<void> {
     await signIn(page);
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
     await closeKeptWindows(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
+}
+
+test('the language picked in Settings is the desktop’s at once', async ({ page }) => {
+    await cleanDesktop(page);
     await openLauncher(page);
     await page.locator('.os-launcher-default [data-act="open-dialog"][data-skill="Settings"]').first().click();
 
@@ -32,37 +39,53 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
     const offered = await language.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
     const other = offered.find((code) => code in SPOKEN && code !== found);
     expect(other, 'the console has words in two languages here').toBeDefined();
+    const desktop = page.locator('html');
 
+    // Not while this window shows a new token.
+    const hint = settings.locator('#language-hint');
     await holdsToken(settings, true);
     await language.selectOption(other!);
-    await expect(settings.locator('#language-hint')).toHaveClass('hint err');
+    await expect(hint).toHaveClass('hint err');
     await expect(language).toHaveValue(found);
     await holdsToken(settings, false);
 
-    // In a second window of Settings: the first one speaks the new language, and the desktop, which would
-    // take both windows with it, waits until the token is put away.
+    // Signed out meanwhile: it says so and gives the field back. No page goes anywhere.
+    const signedOut = await settings.locator('#settings-words').evaluate((words) => JSON.parse(words.textContent!)['signed-out'] as string);
+    await page.route('**/os/preferences', (route) => (route.request().method() === 'POST' ? route.fulfill(json({ error: 'authentication_required' }, 401)) : route.continue()));
+    await language.selectOption(other!);
+    await expect(hint).toHaveText(signedOut);
+    await expect(language).toBeEnabled();
+    await expect(language).toHaveValue(found);
+    await page.unroute('**/os/preferences');
+
+    // A second window of Settings shows a new token. The first one speaks the new language; the desktop would
+    // take both with it, so the browser asks, and whoever stays is not asked again by the desktop's next poll.
+    const asked: string[] = [];
+    page.on('dialog', async (question) => { asked.push(question.type()); await question.dismiss(); });
     await page.locator('[data-act="open-dialog"][data-skill="Settings"]').first().dispatchEvent('click');
     await expect(windows).toHaveCount(2, { timeout: 10_000 });
     const second = windows.nth(1).frameLocator('iframe');
     await expect(second.locator('#language')).toBeVisible({ timeout: 10_000 });
     await holdsToken(second, true);
+    await second.locator('h2').click(); // it asks for a page somebody has used
     await language.selectOption(other!);
     await expect(settings.locator('h2')).toHaveText(SPOKEN[other!.split('-')[0]].title, { timeout: 10_000 });
-    await page.waitForTimeout(2_500); // the desktop looks again every two seconds
+    await expect.poll(() => asked).toEqual(['beforeunload']);
+    const refused = page.waitForResponse((answer) => answer.url().endsWith('/os/skin') && answer.status() === 401);
+    await page.route('**/os/skin', (route) => route.fulfill(json({}, 401)));
+    await refused;
+    await page.unroute('**/os/skin');
     await expect(second.locator('html')).toHaveAttribute('data-keep', '');
-    await expect(page.locator('html')).toHaveAttribute('lang', found.split('-')[0]);
-    // A window that finds itself signed out loads the desktop again at once: the browser asks first.
-    await second.locator('h2').click(); // it asks for a page somebody has used
-    const asked = page.waitForEvent('dialog');
-    await settings.locator('html').evaluate(() => { window.setTimeout(() => window.top!.location.reload(), 0); });
-    const question = await asked;
-    expect(question.type()).toBe('beforeunload');
-    await question.dismiss();
-    await expect(second.locator('html')).toHaveAttribute('data-keep', '');
-    await holdsToken(second, false);
-    await expect(page.locator('html')).toHaveAttribute('lang', other!.split('-')[0], { timeout: 15_000 });
+    await expect(desktop).toHaveAttribute('lang', found.split('-')[0]);
+
+    // Another tab has started an act: this desktop goes at once, whatever its windows show.
+    await settings.locator('html').evaluate(() => { new BroadcastChannel('semitexa-os-acting').postMessage('an act'); });
+    await expect(desktop).toHaveAttribute('lang', other!.split('-')[0], { timeout: 15_000 });
+    expect(asked, 'and nobody is asked').toEqual(['beforeunload']);
+    await expect(windows).toHaveCount(2, { timeout: 10_000 });
+    await expect(second.locator('html')).not.toHaveAttribute('data-keep', '');
     await language.selectOption(found);
-    await expect(page.locator('html')).toHaveAttribute('lang', found.split('-')[0], { timeout: 15_000 });
+    await expect(desktop).toHaveAttribute('lang', found.split('-')[0], { timeout: 15_000 });
 
     for (const code of [other!, found]) {
         const said = SPOKEN[code.split('-')[0]];
@@ -75,4 +98,46 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
         await expect(language).toHaveValue(code);
     }
     await closeKeptWindows(page);
+});
+
+test('the desktop does not load itself again over a chat message that waits for its answer', async ({ page }) => {
+    await cleanDesktop(page);
+    test.skip(await assistantIsOff(page), 'this site has no assistant, so nothing waits');
+    const desktop = page.locator('html');
+    const found = (await desktop.getAttribute('lang'))!;
+    const other = Object.keys(SPOKEN).find((code) => code !== found)!;
+    /** The language is another one now, and a window says so, as Settings does. */
+    const speak = (locale: string) => page.evaluate(async (language) => {
+        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+        const answer = await fetch('/os/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ locale: language }) });
+        window.postMessage({ type: 'os:prefs-changed', locale: language }, window.location.origin);
+
+        return answer.status;
+    }, locale);
+
+    const sent: string[] = [];
+    const waiting: (() => Promise<void>)[] = [];
+    await page.route('**/os/intent', (route) => {
+        sent.push(route.request().postDataJSON().intent);
+        waiting.push(() => route.fulfill(json({ decision: 'answer', message: 'Said.', pipeline: [] })));
+    });
+    await page.locator('.os-modebtn[data-mode="ambient"]').click(); // Chat
+    const input = page.locator('#intent-input');
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    for (const message of ['one', 'two']) {
+        await input.fill(message);
+        await input.press('Enter');
+    }
+    await expect.poll(() => sent).toEqual(['one']);
+
+    const seen = page.waitForResponse((answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET');
+    expect(await speak(other)).toBe(200);
+    await seen;
+    await waiting[0]();
+    await expect.poll(() => sent, 'the second message was not lost').toEqual(['one', 'two']);
+    await expect(desktop).toHaveAttribute('lang', found);
+    await waiting[1]();
+    await expect(desktop).toHaveAttribute('lang', other, { timeout: 15_000 });
+    expect(await speak(found)).toBe(200);
+    await expect(desktop).toHaveAttribute('lang', found, { timeout: 15_000 });
 });

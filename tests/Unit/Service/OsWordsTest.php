@@ -77,6 +77,13 @@ final class OsWordsTest extends TestCase
             '<h2 title="Ім’я асистента">Налаштування</h2>%VALUE%{ {save} }',
             new OsWords('uk')->fill('<h2 title="{{names.assistant}}">{{title}}</h2>%VALUE%{ {save} }', 'os.settings.'),
         );
+
+        // Words and parts together: what one of them reads like is not a place for another.
+        Translator::getCatalog()->addMessages('uk', 'os', ['settings.title' => '%VALUE% {{save}}']);
+        self::assertSame(
+            '<h2>%VALUE% {{save}}</h2><p>{{save}} %OTHER%</p><b>Зберегти</b>',
+            new OsWords('uk')->fill('<h2>{{title}}</h2><p>%VALUE%</p><b>{{save}}</b>', 'os.settings.', ['%VALUE%' => '{{save}} %OTHER%', '%OTHER%' => 'x']),
+        );
     }
 
     #[Test]

@@ -11,8 +11,8 @@ function say(key, values){ return WORDS[key].replace(/\{\{([a-z]+)\}\}/g, functi
 // X-CSRF-Token: without it a signed-in POST was answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
 // A new token is shown once: from the moment one is asked for, <html data-keep> says that this page must
-// not be loaded again, nor the desktop around it. The language field and the desktop (loadAgain, shell.js)
-// wait for it; before anything else takes the page away (another window signed out, F5), the browser asks.
+// not be loaded again, nor the desktop around it. The language field refuses; before anything else takes
+// the page away (the desktop in another language, a window signed out, F5), the browser asks.
 var page=document.documentElement;
 window.addEventListener('beforeunload', function(e){ if(page.hasAttribute('data-keep')){ e.preventDefault(); } });
 var an=document.getElementById('assistant'), un=document.getElementById('user'), save=document.getElementById('save'), hint=document.getElementById('hint');
@@ -58,12 +58,11 @@ if(lang){
     try{
       var r=await fetch('/os/preferences',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({locale:lang.value})});
       var d=await r.json().catch(function(){return {};});
-      if(r.status===401){ window.top.location.reload(); return; }
       if(r.ok&&d.ok){
         try{ window.parent.postMessage({type:'os:prefs-changed', locale:d.locale}, window.location.origin); }catch(e){}
         window.location.reload(); return;
       }
-      lhint.textContent=d.error||say('language-not-saved');
+      lhint.textContent=r.status===401?say('signed-out'):d.error||say('language-not-saved');
     }catch(err){ lhint.textContent=say('language-not-saved'); }
     lang.value=spoken; lhint.className='hint err'; lang.disabled=false; if(make){ make.disabled=false; }
   });

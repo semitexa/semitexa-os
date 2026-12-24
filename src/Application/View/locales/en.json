@@ -358,6 +358,7 @@
   "settings.script.ended": "Ended",
   "settings.script.connection-not-ended": "Not ended: it still works. Try again.",
   "settings.script.connection-end-unknown": "Could not confirm it: reload to see whether the application is still connected.",
+  "settings.script.signed-out": "You are signed out: load this page again and sign in.",
   "settings.script.signed-out-with-a-token": "Not done: you are signed out. Copy the new token on this page, then reload and sign in.",
   "preferences.refused.name": "A name of 1–{{max}} characters is required.",
   "preferences.refused.site-name": "The assistant's name is the site's: a member does not change it.",

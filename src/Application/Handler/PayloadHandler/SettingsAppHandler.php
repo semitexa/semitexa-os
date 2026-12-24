@@ -120,7 +120,7 @@ final class SettingsAppHandler implements TypedHandlerInterface
         $words = new OsWords($this->prefs->language());
         $json = static fn (array $values): string => (string) json_encode((object) $values, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
         $mustChange = $user !== null && $act === null && $user->isPasswordIssuedByOperator();
-        $passwordSection = $user === null || $act !== null ? '' : str_replace('%MUST_CHANGE%', $mustChange ? '1' : '0', $words->fill(self::PASSWORD_SECTION, self::TEXTS));
+        $passwordSection = $user === null || $act !== null ? '' : $words->fill(self::PASSWORD_SECTION, self::TEXTS, ['%MUST_CHANGE%' => $mustChange ? '1' : '0']);
         // Not while an issued password must be replaced (the gate refuses the save), and not to an owner
         // acting as the user: the language is the user's own, as the password is.
         $languageField = $mustChange || $act !== null ? '' : $this->languageField($words);
@@ -197,11 +197,7 @@ HTML;
   <div class="actions"><button id="save">{{save}}</button><span class="hint" id="hint"></span></div>
   <div class="note">{{names.say-it}}</div>
 HTML;
-        $html = $words->fill(str_replace('%NAMES_SECTION%', $staff ? $names : '', $html), self::TEXTS);
-
-        // strtr, one pass: the names are user input and must not be scanned
-        // for the placeholders that come after them.
-        $html = strtr($html, [
+        $html = $words->fill(str_replace('%NAMES_SECTION%', $staff ? $names : '', $html), self::TEXTS, [
             '%LANG%' => $words->lang(),
             '%ANAME_ATTR%' => OsWords::escaped($prefs['assistant_name']),
             '%UNAME_ATTR%' => OsWords::escaped($prefs['user_name']),
@@ -242,7 +238,7 @@ HTML;
             $options .= '<option value="' . OsWords::escaped($language) . '"' . ($language === $spoken ? ' selected' : '') . '>' . OsWords::escaped(mb_ucfirst(OsLanguages::name($language))) . '</option>';
         }
 
-        return str_replace('%OPTIONS%', $options, $words->fill(self::LANGUAGE_FIELD, self::TEXTS));
+        return $words->fill(self::LANGUAGE_FIELD, self::TEXTS, ['%OPTIONS%' => $options]);
     }
 
     /**
@@ -261,7 +257,7 @@ HTML;
         $opened = $this->registration->openedBySite();
         $why = $this->registration->whyClosed();
 
-        return $this->productNameField($words) . $this->homeAppField($words) . $this->siteSkinField($words) . strtr($words->fill(self::REGISTRATION_SECTION, self::TEXTS), [
+        return $this->productNameField($words) . $this->homeAppField($words) . $this->siteSkinField($words) . $words->fill(self::REGISTRATION_SECTION, self::TEXTS, [
             '%CHECKED%' => $opened ? ' checked' : '',
             '%WHY%' => $why === null ? '' : $words->html($opened ? 'os.settings.script.registration-opened-in-vain' : 'os.settings.registration.cannot-open', ['why' => $why]),
         ]);
@@ -283,7 +279,7 @@ HTML;
             $current = null; // unread: no editor that could save a blank over the stored name
         }
 
-        return strtr($words->fill(self::PRODUCT_NAME_SECTION, self::TEXTS), [
+        return $words->fill(self::PRODUCT_NAME_SECTION, self::TEXTS, [
             '%VALUE%' => OsWords::escaped($current ?? ''),
             '%MAX%' => (string) ProductName::MAX,
             '%PLACEHOLDER%' => OsWords::escaped($default !== '' ? $default : 'Semitexa OS'),
@@ -313,7 +309,7 @@ HTML;
             $options .= $option($chosen, $words->html('os.settings.home.missing', ['app' => $chosen]));
         }
 
-        return str_replace('%OPTIONS%', $options, $words->fill(self::HOME_APP_SECTION, self::TEXTS));
+        return $words->fill(self::HOME_APP_SECTION, self::TEXTS, ['%OPTIONS%' => $options]);
     }
 
     /**
@@ -327,7 +323,7 @@ HTML;
         }
         $label = $this->skin->siteDefaultLabel();
 
-        return strtr($words->fill(self::SITE_SKIN_SECTION, self::TEXTS), [
+        return $words->fill(self::SITE_SKIN_SECTION, self::TEXTS, [
             '%NOW%' => OsWords::escaped($label ?? $words->say('os.settings.script.default-look')),
             '%CLEAR_HIDDEN%' => $label === null ? ' hidden' : '',
         ]);
@@ -444,7 +440,7 @@ HTML;
             . '<div class="note tight">' . $words->html('os.settings.tokens.' . ($act === null ? 'note' : 'note-as-user')) . ' '
             . $words->html('os.settings.tokens.how', markup: ['header' => '<code>Authorization: Bearer …</code>', 'address' => '<code class="mcp-url">/mcp</code>']) . '</div>'
             . $list
-            . strtr($words->fill(self::TOKEN_FORM, self::TEXTS), ['%DAYS_FIELD%' => $act === null ? '' : self::daysField($words)]);
+            . $words->fill(self::TOKEN_FORM, self::TEXTS, ['%DAYS_FIELD%' => $act === null ? '' : self::daysField($words)]);
     }
 
     private static function daysField(OsWords $words): string

@@ -1190,16 +1190,14 @@
         function signInAgain() {
             loadAgain();
         }
-        // The desktop loads itself again, and its windows with it. One of them may hold what is shown
-        // once and never again (<html data-keep>: a new token in Settings): then not until it is closed.
-        let loadsLater = null;
+        // The desktop loads itself again, and its windows with it. One that shows a new token has the
+        // browser ask first (settings-app.js). Somebody who stays to copy it is not asked again by the
+        // next poll: they load the page themselves.
+        let asked = false;
         function loadAgain() {
-            const kept = Array.from(wmLayer.querySelectorAll('iframe')).some((f) => {
-                try { return f.contentDocument.documentElement.hasAttribute('data-keep'); } catch (e) { return false; } // a page of another origin
-            });
-            if (!kept) { window.location.reload(); return; }
-            clearTimeout(loadsLater);
-            loadsLater = setTimeout(loadAgain, 2000);
+            if (asked) return;
+            asked = true;
+            window.location.reload();
         }
         async function post(url, body) {
             try {
@@ -1562,9 +1560,9 @@
                 // language server-side: the string bundle rides on the BOOT
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
-                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale) { // boot names the bare language
+                // Not over a chat message still waiting for its answer: each answer asks for these again.
+                if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale && S.queue.length === 0) { // boot names the bare language
                     loadAgain();
-                    return;
                 }
                 // Chill chips: a chat skill may have changed/reset a remembered
                 // leisure app — the map is server-owned, mirror it verbatim.
@@ -2232,7 +2230,12 @@
         const actsAs = () => document.querySelector('[data-os-acting]')?.dataset.osActing || '';
         if ('BroadcastChannel' in window) {
             const tabs = new BroadcastChannel('semitexa-os-acting');
-            tabs.onmessage = (e) => { if (e.data !== actsAs()) signInAgain(); };
+            tabs.onmessage = (e) => {
+                if (e.data === actsAs()) return;
+                // It goes now: whose desktop this is comes before a new token some window shows.
+                wmLayer.querySelectorAll('iframe').forEach((f) => { try { f.contentDocument.documentElement.removeAttribute('data-keep'); } catch (err) {} }); // a page of another origin
+                window.location.reload();
+            };
             const tell = () => tabs.postMessage(actsAs());
             if (document.readyState === 'complete') tell(); else window.addEventListener('load', tell);
         }
