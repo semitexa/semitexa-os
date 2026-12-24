@@ -351,7 +351,7 @@
                 return '<div class="os-gate" style="max-width:720px"><div class="os-confirm">'
                     + '<div class="os-confirm__head"><div class="os-confirm__skill">' + esc(heading) + '</div>'
                     + '<div class="os-confirm__policy">' + esc(t('risk_prefix', 'risk · ') + (r.policy || 'medium')) + '</div></div>'
-                    + '<div class="os-confirm__sum">' + esc(r.reason || r.message || t('run_this_skill', 'Run this skill?')) + '</div>'
+                    + '<div class="os-confirm__sum">' + esc(r.message || r.reason || t('run_this_skill', 'Run this skill?')) + '</div>'
                     + (chips ? '<div class="os-pipe">' + chips + '</div>' : '')
                     + '<div class="os-gate__actions"><button class="os-btn-go" data-act="approve">' + ico('check',17) + t('approve_run', ' Approve &amp; run') + '</button>'
                     + '<button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';

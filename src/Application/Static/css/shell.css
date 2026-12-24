@@ -161,15 +161,15 @@ body {
 /* gates */
 .os-gate { margin-top: 16px; max-width: 720px; }
 .os-ask { background: rgba(var(--os-panel-rgb),.55); border: 1px solid rgba(var(--os-line-rgb),.25); border-radius: 16px; padding: 22px 24px; }
-.os-ask__q { font-size: 18px; color: var(--os-text); line-height: 1.5; }
+.os-ask__q { font-size: 18px; color: var(--os-text); line-height: 1.5; white-space: pre-line; }
 .os-refuse { background: rgba(255,107,130,.08); border: 1px solid rgba(255,107,130,.34); border-left: 3px solid var(--os-danger); border-radius: 16px; padding: 22px 24px; }
 .os-refuse__eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--os-danger); }
-.os-refuse__reason { font-size: 17px; color: #f3c9d1; line-height: 1.5; margin-top: 10px; }
+.os-refuse__reason { font-size: 17px; color: #f3c9d1; line-height: 1.5; margin-top: 10px; white-space: pre-line; }
 .os-confirm { background: rgba(var(--os-surface-rgb),.6); border: 1px solid rgba(var(--accent-rgb),.3); border-radius: 16px; padding: 22px 24px; }
 .os-confirm__head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .os-confirm__skill { font-family: var(--font-display); font-weight: 700; font-size: 22px; color: var(--os-text); }
 .os-confirm__policy { font-family: var(--font-mono); font-size: 12px; color: #ffb3c0; background: rgba(255,107,130,.1); border: 1px solid rgba(255,107,130,.3); border-radius: 999px; padding: 5px 12px; }
-.os-confirm__sum { font-size: 16px; color: var(--os-text-3); line-height: 1.5; margin-top: 8px; }
+.os-confirm__sum { font-size: 16px; color: var(--os-text-3); line-height: 1.5; margin-top: 8px; white-space: pre-line; }
 .os-pipe { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
 .os-pipe__chip { font-family: var(--font-mono); font-size: 14px; color: var(--os-text); background: rgba(var(--os-panel-rgb),.7); border: 1px solid rgba(var(--os-line-rgb),.3); border-radius: 9px; padding: 9px 14px; }
 .os-gate__actions { display: flex; gap: 12px; margin-top: 20px; }

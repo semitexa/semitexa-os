@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Auth;
 
+require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -40,6 +42,7 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Os\Application\Ui\Form\UserExtensionAction;
 use Semitexa\Os\Application\Ui\Form\UserResetLinkAction;
 use Semitexa\Os\Application\Ui\Form\UserSaveAction;
+use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Application\Service\RequestSite;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -51,7 +54,6 @@ use Semitexa\Platform\User\Pipeline\AppAccessGate;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitResult;
-use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
  * tk-os-app-access: what a site says about an app is answered alike by the launcher's list, the
@@ -59,7 +61,7 @@ use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
  */
 final class OsAppAccessTest extends TestCase
 {
-    use BuildsContainerManagedObjects;
+    use HasAnOsChat;
 
     private ?AuthenticatableInterface $userBefore = null;
     private ?AuthResult $resultBefore = null;
@@ -213,7 +215,7 @@ final class OsAppAccessTest extends TestCase
     /** Every run resolves its skill in the runner's own manifest; one that is not there is refused by name. */
     private function approves(OsConsoleAccess $access, string $skill, ?SkillScope $scope = null): bool
     {
-        $runner = $this->createWithDependencies(SkillLoopRunner::class, ['scopes' => new TenantSkillScope(), 'access' => $access]);
+        $runner = $this->createWithDependencies(SkillLoopRunner::class, [...$this->osChat(), 'scopes' => new TenantSkillScope(), 'access' => $access]);
         $scope ??= SkillScope::forTenant('museum');
         $manifest = (new \ReflectionMethod($runner, 'manifest'))->invoke($runner, $scope);
         self::assertInstanceOf(ScopedSkillManifest::class, $manifest);

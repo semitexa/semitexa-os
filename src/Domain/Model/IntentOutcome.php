@@ -14,7 +14,7 @@ use Semitexa\Os\Domain\Enum\Surface;
  * A flat, readonly value object shaped for the Observe surface: every field the
  * web shell needs to render a decision and, when a skill ran, its outcome.
  *
- * @phpstan-type SkillArguments array<string, scalar|null>
+ * @phpstan-type SkillArguments array<string, mixed>
  */
 final readonly class IntentOutcome
 {
@@ -36,9 +36,10 @@ final readonly class IntentOutcome
         public ?string $providerName = null,
         public ?string $providerModel = null,
         /**
-         * The proposed/executed skill chain for orchestration outcomes.
+         * The chain that waits for an approval when the decision is NeedsConfirmation (empty: the
+         * one {@see $skill} does), otherwise the skills that ran.
          *
-         * @var list<array{skill: string, arguments: array<string, scalar|null>}>
+         * @var list<array{skill: string, arguments: SkillArguments}>
          */
         public array $pipeline = [],
     ) {}
@@ -49,9 +50,9 @@ final readonly class IntentOutcome
     }
 
     /**
-     * The human-facing text of this turn, for the dialog transcript: a skill's
-     * output when it ran, the error when it failed, otherwise the assistant's
-     * message (or the reason behind a gate).
+     * The human-facing text of this turn, for the dialog transcript: what the
+     * skills said when they ran, otherwise the assistant's message (or the error
+     * it stands for, or the reason behind a gate).
      */
     public function displayText(): string
     {
@@ -62,7 +63,7 @@ final readonly class IntentOutcome
         }
 
         if ($this->decision === IntentDecision::Error) {
-            return (string) ($this->error ?? 'Something went wrong.');
+            return (string) ($this->message ?? $this->error ?? 'Something went wrong.');
         }
 
         return trim((string) ($this->message ?? $this->reason ?? ''));

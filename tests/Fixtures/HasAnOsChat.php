@@ -1,0 +1,48 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Fixtures;
+
+use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Orm\Domain\Model\ConnectionConfig;
+use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Service\ConversationStore;
+use Semitexa\Os\Application\Service\ConversationSummaryStore;
+use Semitexa\Os\Application\Service\OsSessionStore;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
+
+/**
+ * What a SkillLoopRunner answers into: a conversation kept in memory, a session log that keeps nothing, and a
+ * model. Every ending of a turn is written there, a refused approval too, so a runner cannot do without them.
+ */
+trait HasAnOsChat
+{
+    use BuildsContainerManagedObjects;
+
+    private ConversationStore $conversation;
+
+    /** @return array<string, object> the runner's properties, for createWithDependencies() */
+    private function osChat(?LlmProviderInterface $model = null): array
+    {
+        $orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $orm->getAdapter()->execute('CREATE TABLE os_conversation_turn (id TEXT PRIMARY KEY, tenant_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT "[]", created_at TEXT NOT NULL, owner_id TEXT)');
+        $orm->getAdapter()->execute('CREATE TABLE os_conversation_owner_summary (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, summary_text TEXT NOT NULL, active_intent TEXT NOT NULL, covered_through_id TEXT NOT NULL, updated_at TEXT NOT NULL)');
+        $this->conversation = (new ConversationStore())->withOrmManager($orm);
+
+        return [
+            'providers' => (new LlmProviderResolver())->withProvider($model ?? $this->createStub(LlmProviderInterface::class)),
+            'session' => $this->createWithDependencies(OsSessionStore::class, ['settings' => $this->createStub(SettingsStoreInterface::class)]),
+            'conversation' => $this->conversation,
+            'summaries' => (new ConversationSummaryStore())->withOrmManager($orm),
+        ];
+    }
+
+    /** @return list<string> "<role>: <text>", oldest first */
+    private function said(): array
+    {
+        return array_map(static fn (array $turn): string => $turn['role'] . ': ' . $turn['text'], $this->conversation->turns());
+    }
+}

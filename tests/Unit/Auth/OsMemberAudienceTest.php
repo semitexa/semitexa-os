@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Auth;
 
+require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
@@ -40,11 +42,11 @@ use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\SkillLoopRunner;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
-use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
  * A member is offered what says it is for members ({@see ToolAudience}), and
@@ -52,7 +54,7 @@ use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
  */
 final class OsMemberAudienceTest extends TestCase
 {
-    use BuildsContainerManagedObjects;
+    use HasAnOsChat;
 
     private ?\Semitexa\Core\Auth\AuthenticatableInterface $userBefore = null;
 
@@ -301,6 +303,7 @@ final class OsMemberAudienceTest extends TestCase
     public function a_member_s_direct_approve_of_a_staff_skill_is_refused(): void
     {
         $runner = $this->createWithDependencies(SkillLoopRunner::class, [
+            ...$this->osChat(),
             'scopes' => new TenantSkillScope(),
             'access' => $this->access(),
         ]);
