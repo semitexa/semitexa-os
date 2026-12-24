@@ -288,7 +288,7 @@
         }
         function topbarHTML() {
             const modes = ASSISTANT ? ['focus','ambient','chill'] : [];
-            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Apps'), chill: t('mode_chill', 'Chill') };
+            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Desktop'), chill: t('mode_chill', 'Chill') };
             const btns = modes.map(m => '<button class="os-modebtn' + (S.mode===m?' active':'') + '" data-act="mode" data-mode="' + m + '">' + labels[m] + '</button>').join('');
             return '<header class="os-topbar">'
                 + '<button class="os-topbar__clock" data-act="open-calendar" title="' + t('open_calendar', 'Open calendar') + '">'
@@ -1448,7 +1448,8 @@
             if (isOsMode()) {
                 if (!(S.webApps || []).length) await fetchWebApps();
                 const app = (S.webApps || []).find(a => a.id === id);
-                if (app) { await nativeOpen(app.url); return; }
+                // Refused by the bridge, it opens as a dialog below, like every other app.
+                if (app && await nativeOpen(app.url)) return;
             }
             const before = (S.dialogs || []).length;
             await post('/os/webapp/open', { id });
