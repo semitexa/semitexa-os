@@ -1192,11 +1192,12 @@
         }
         // The desktop loads itself again, and its windows with it. One that shows a new token has the
         // browser ask first (settings-app.js). Somebody who stays to copy it is not asked again by the
-        // next poll: they load the page themselves.
+        // next poll, but a minute later: a session that has ended still brings the sign-in page.
         let asked = false;
         function loadAgain() {
             if (asked) return;
             asked = true;
+            setTimeout(() => { asked = false; }, 60000);
             window.location.reload();
         }
         async function post(url, body) {
@@ -1560,7 +1561,7 @@
                 // language server-side: the string bundle rides on the BOOT
                 // payload, so a full reload is the one honest way to re-render
                 // every surface in the new language.
-                // Not over a chat message still waiting for its answer: each answer asks for these again.
+                // Not over a chat message that waits: whatever takes the last one away asks for these again.
                 if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale && S.queue.length === 0) { // boot names the bare language
                     loadAgain();
                 }
@@ -2108,18 +2109,19 @@
                 else if (S.focusedId === id) { dialogState(id, 'minimized'); }
                 else { focusDialog(id); }
             }
-            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); }); refreshHistory(); processQueue(); }
+            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); refreshPrefs(); }); refreshHistory(); processQueue(); }
             else if (act === 'dlg-switch') {
                 const sk = t.dataset.skill; S.run = null; S.queue.shift(); S.mode = 'focus';
                 fetchDialogs().then(() => {
                     render();
                     const d = (S.dialogs || []).find(x => x.skill === sk);
                     if (d) { d.state === 'minimized' ? dialogState(d.id, 'normal').then(() => focusDialog(d.id)) : focusDialog(d.id); }
+                    refreshPrefs();
                 });
                 refreshHistory(); processQueue();
             }
             else if (act === 'approve') approve();
-            else if (act === 'dismiss') { S.run = null; S.surfaces = []; S.queue.shift(); refreshHistory(); processQueue(); }
+            else if (act === 'dismiss') { S.run = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {

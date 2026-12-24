@@ -40,6 +40,7 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
     const other = offered.find((code) => code in SPOKEN && code !== found);
     expect(other, 'the console has words in two languages here').toBeDefined();
     const desktop = page.locator('html');
+    const modes = !(await assistantIsOff(page)); // without an assistant the desktop has no other mode to offer
 
     // Not while this window shows a new token.
     const hint = settings.locator('#language-hint');
@@ -91,7 +92,7 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
         const said = SPOKEN[code.split('-')[0]];
         await language.selectOption(code);
         await expect(page.locator('html')).toHaveAttribute('lang', code.split('-')[0], { timeout: 15_000 });
-        await expect(page.locator('[data-act="mode"][data-mode="focus"]')).toHaveText(said.desktop);
+        if (modes) await expect(page.locator('[data-act="mode"][data-mode="focus"]')).toHaveText(said.desktop);
         await expect(page.locator('.os-clock__date')).toHaveText(said.date);
         await expect(win.locator('.os-win__title')).toHaveText(new RegExp('^\\s*' + said.title + '\\s*$'));
         await expect(settings.locator('h2')).toHaveText(said.title, { timeout: 10_000 });
@@ -116,21 +117,25 @@ test('the desktop does not load itself again over a chat message that waits for 
     }, locale);
 
     const sent: string[] = [];
-    const waiting: (() => Promise<void>)[] = [];
+    const waiting: ((answer?: Record<string, unknown>) => Promise<void>)[] = [];
     await page.route('**/os/intent', (route) => {
         sent.push(route.request().postDataJSON().intent);
-        waiting.push(() => route.fulfill(json({ decision: 'answer', message: 'Said.', pipeline: [] })));
+        waiting.push((answer = { decision: 'answer', message: 'Said.' }) => route.fulfill(json({ pipeline: [], ...answer })));
     });
-    await page.locator('.os-modebtn[data-mode="ambient"]').click(); // Chat
-    const input = page.locator('#intent-input');
-    await expect(input).toBeVisible({ timeout: 10_000 });
-    for (const message of ['one', 'two']) {
-        await input.fill(message);
-        await input.press('Enter');
-    }
-    await expect.poll(() => sent).toEqual(['one']);
+    const say = async (...messages: string[]) => {
+        await page.locator('.os-modebtn[data-mode="ambient"]').click(); // Chat
+        const input = page.locator('#intent-input');
+        await expect(input).toBeVisible({ timeout: 10_000 });
+        for (const message of messages) {
+            await input.fill(message);
+            await input.press('Enter');
+        }
+    };
+    const preferences = () => page.waitForResponse((answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET');
 
-    const seen = page.waitForResponse((answer) => answer.url().endsWith('/os/preferences') && answer.request().method() === 'GET');
+    await say('one', 'two');
+    await expect.poll(() => sent).toEqual(['one']);
+    const seen = preferences();
     expect(await speak(other)).toBe(200);
     await seen;
     await waiting[0]();
@@ -138,6 +143,53 @@ test('the desktop does not load itself again over a chat message that waits for 
     await expect(desktop).toHaveAttribute('lang', found);
     await waiting[1]();
     await expect(desktop).toHaveAttribute('lang', other, { timeout: 15_000 });
-    expect(await speak(found)).toBe(200);
-    await expect(desktop).toHaveAttribute('lang', found, { timeout: 15_000 });
+
+    // A card that asks something holds its message too, and any of its buttons takes the message away.
+    let [spoken, picked] = [other, found];
+    for (const [nth, button] of ['dismiss', 'dlg-switch', 'dlg-open-another'].entries()) {
+        await say('open it');
+        await expect.poll(() => sent.length).toBe(3 + nth);
+        await waiting[2 + nth]({ decision: 'dialog_exists', skill: 'Calendar', message: 'It is open.' });
+        await expect(page.locator(`[data-act="${button}"]`)).toBeVisible({ timeout: 10_000 });
+        const asked = preferences();
+        expect(await speak(picked)).toBe(200);
+        await asked;
+        await expect(desktop).toHaveAttribute('lang', spoken);
+        await page.locator(`[data-act="${button}"]`).click();
+        await expect(desktop, button).toHaveAttribute('lang', picked, { timeout: 15_000 });
+        [spoken, picked] = [picked, spoken];
+    }
+    await closeKeptWindows(page);
+});
+
+test('whoever stays at the desktop’s question is not asked by its next poll, and a minute later the desktop goes by itself', async ({ page }) => {
+    await page.clock.install();
+    await cleanDesktop(page);
+    await openLauncher(page);
+    await page.locator('.os-launcher-default [data-act="open-dialog"][data-skill="Settings"]').first().click();
+    const settings = page.locator('#wm-layer .os-win').first().frameLocator('iframe');
+    await expect(settings.locator('h2')).toBeVisible({ timeout: 10_000 });
+    await holdsToken(settings, true);
+    await settings.locator('h2').click();
+
+    const asked: string[] = [];
+    page.on('dialog', async (question) => { asked.push(question.type()); await question.dismiss(); });
+    const signedOut = () => page.waitForResponse((answer) => answer.url().endsWith('/os/skin') && answer.status() === 401);
+    let ended = true; // the session
+    await page.route('**/os/skin', (route) => (ended ? route.fulfill(json({}, 401)) : route.continue()));
+    await expect.poll(() => asked, { timeout: 10_000 }).toEqual(['beforeunload']);
+    await signedOut();
+    await signedOut();
+    expect(asked).toEqual(['beforeunload']);
+
+    // The token is copied and its window says nothing any more.
+    await holdsToken(settings, false);
+    const goes = page.waitForRequest((request) => request.isNavigationRequest() && request.frame() === page.mainFrame(), { timeout: 15_000 });
+    const loaded = page.waitForEvent('domcontentloaded', { timeout: 15_000 });
+    await page.clock.fastForward(60_000);
+    await goes;
+    ended = false;
+    await loaded;
+    expect(asked).toEqual(['beforeunload']);
+    await closeKeptWindows(page);
 });
