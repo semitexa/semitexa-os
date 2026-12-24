@@ -28,7 +28,7 @@ async function pump(){
     var r=await post(text);
     if(r.status===401){window.top.location.reload();return;}
     var b=await r.json().catch(function(){return {ok:false};});
-    if(b.ok){ok=true;stored=text;flash(say('saved'),true);if(afterSaved){afterSaved();afterSaved=null;}}
+    if(b.ok){ok=true;stored=text;if(afterSaved){afterSaved();afterSaved=null;}flash(say('saved'),true);}
     else{stored=null;flash(b.error||say('not-saved',{status:r.status}),false);}
   }catch(e){stored=null;flash(say('offline'),false);}
   finally{inflight=false;}

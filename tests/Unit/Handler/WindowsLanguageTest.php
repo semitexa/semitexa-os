@@ -59,12 +59,17 @@ final class WindowsLanguageTest extends TestCase
 
     private string $site = '';
 
+    /** @var array{bool, ?Setting, bool} of the site's language: whether it had been read, its row, whether the whole module had */
+    private array $readBefore = [false, null, false];
+
     protected function setUp(): void
     {
         $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
         $this->localesBefore = [LocaleContextStore::getLocale(), LocaleContextStore::getSupportedLocales()];
         $this->userBefore = AuthContextStore::getUser();
         $this->site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
+        $read = new SettingsReadCache();
+        $this->readBefore = [$read->knows($this->site, 'os', 'locale', null), $read->read($this->site, 'os', 'locale', null), $read->isWarm($this->site, 'os', null)];
         AuthContextStore::setUser(null);
         LocaleContextStore::setSupportedLocales(['en', 'uk']);
         Translator::setPackageLocaleDirs([]);
@@ -76,7 +81,15 @@ final class WindowsLanguageTest extends TestCase
 
     protected function tearDown(): void
     {
-        new SettingsReadCache()->forget($this->site, 'os', 'locale', null);
+        $read = new SettingsReadCache();
+        $read->forget($this->site, 'os', 'locale', null);
+        [$known, $row, $whole] = $this->readBefore;
+        if ($known) {
+            $read->remember($this->site, 'os', 'locale', null, $row);
+        }
+        if ($whole) {
+            $read->rememberModule($this->site, 'os', null, []);
+        }
         AuthContextStore::setUser($this->userBefore);
         Translator::reset();
         foreach ($this->translatorBefore as $property => $value) {
