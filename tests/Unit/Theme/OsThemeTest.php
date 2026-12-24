@@ -153,7 +153,9 @@ final class OsThemeTest extends TestCase
             self::assertSame('wOF2', file_get_contents($static . $file, false, null, 0, 4), $file);
         }
         self::assertSame(27, substr_count($css, 'url('));
-        self::assertCount(27, glob($static . 'fonts/*.woff2') ?: [], 'none is left over');
+        $named = array_map(basename(...), $files[1]);
+        sort($named);
+        self::assertSame(array_map(basename(...), glob($static . 'fonts/*.woff2') ?: []), $named, 'every file is named once and none is left over');
         foreach (['IBM Plex Sans', 'IBM Plex Mono', 'Syne'] as $family) {
             self::assertStringContainsString("font-family: '{$family}'", $css);
         }
@@ -161,7 +163,9 @@ final class OsThemeTest extends TestCase
 
         $layout = (string) file_get_contents(__DIR__ . '/../../../src/Application/View/templates/layouts/window.html.twig');
         self::assertStringContainsString("asset('css/fonts.css', 'os')", $layout);
-        self::assertSame(0, substr_count($layout . OsAppHead::html(), 'https://'));
+        $head = OsAppHead::html();
+        self::assertStringContainsString(self::OS_FONTS, $head);
+        self::assertSame(0, substr_count($layout . $head, 'https://'));
     }
 
     /** @param \Closure(): object $make */
