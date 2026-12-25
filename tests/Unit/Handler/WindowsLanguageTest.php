@@ -178,7 +178,8 @@ final class WindowsLanguageTest extends TestCase
             self::assertSame('my note ' . self::MARKS, self::block($reworded, '#notes-data')['text'] ?? null);
         }
         if (\in_array($window, ['notes', 'terminal', 'prompts'], true)) { // the others have no script of their own that says something
-            self::assertSame(self::pack('en')['window.signed-out'] . self::MARKS, self::block($reworded, '#app-words')['signed-out'] ?? null);
+            $itsOwn = $window === 'notes' ? 'notes.script.signed-out' : 'window.signed-out'; // a text there is not saved yet
+            self::assertSame(self::pack('en')[$itsOwn] . self::MARKS, self::block($reworded, '#app-words')['signed-out'] ?? null);
         }
         if (\in_array($window, ['updates', 'queues'], true)) {
             $written = 'my note ' . self::MARKS;
@@ -195,7 +196,7 @@ final class WindowsLanguageTest extends TestCase
             'saved' => 'збережено',
             'not-saved' => 'не збережено ({{status}})',
             'offline' => 'не збережено: немає зв’язку',
-            'signed-out' => 'Ваш сеанс завершено: перезавантажте сторінку та увійдіть.',
+            'signed-out' => 'Не збережено: ваш сеанс завершено. Скопіюйте текст, перезавантажте сторінку та увійдіть.',
             'no-answer' => 'Сайт не відповів. Спробуйте ще раз.',
         ], self::block($this->page('notes'), '#app-words'));
     }
@@ -366,7 +367,12 @@ final class WindowsLanguageTest extends TestCase
         $note = new NotesSavePayload();
         self::assertSame(['text' => ['Потрібен текст нотатки; щоб очистити її, надішліть "".']], $note->validate());
         $note->setText(str_repeat('н', NotesStore::MAX_BYTES));
-        $saved = $this->createWithDependencies(NotesSaveHandler::class, ['notes' => $this->notes(null)])->handle($note, new ResourceResponse());
+        $notes = $this->notes(null);
+        $saves = $this->createWithDependencies(NotesSaveHandler::class, ['notes' => $notes]);
+        $ofAnother = $saves->handle($note, new ResourceResponse());
+        self::assertSame([409, ['ok' => false, 'error' => 'Не збережено: це вікно відкрито для іншого акаунта. Скопіюйте текст і відкрийте «Нотатки» знову.']], [$ofAnother->getStatusCode(), json_decode((string) $ofAnother->getContent(), true)]);
+        $note->setAccount($notes->mark());
+        $saved = $saves->handle($note, new ResourceResponse());
         self::assertSame([422, ['ok' => false, 'error' => 'Нотатка вміщує щонайбільше 64 КіБ.']], [$saved->getStatusCode(), json_decode((string) $saved->getContent(), true)]);
 
         self::assertSame(['skill' => ['Вкажіть назву навички.']], new TerminalRunPayload()->validate());

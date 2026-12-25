@@ -32,7 +32,7 @@ final class NotesAppHandler implements TypedHandlerInterface
     {
         // JSON_HEX_TAG: a note holding "</script>" must not end the data block.
         $data = (string) json_encode(
-            ['text' => $this->notes->read() ?? '', 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
+            ['text' => $this->notes->read() ?? '', 'account' => $this->notes->mark(), 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE,
         );
         $words = OsWords::ofConsole();
@@ -46,6 +46,7 @@ __APP_HEAD__
   .bar{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 24px;border-bottom:1px solid var(--os-hairline);font-size:14px;color:var(--os-text-mute)}
   .saved{margin-left:auto;font-size:13px;color:var(--os-ok);opacity:0;transition:opacity .3s}
   .saved.show{opacity:1}
+  .saved.bad{color:var(--os-danger)}
   body.os-app textarea{flex:1;width:100%;border:none;border-radius:0;resize:none;background:var(--os-field);font-size:17px;line-height:1.7;padding:22px 24px}
   body.os-app textarea:focus-visible{box-shadow:none}
 </style>

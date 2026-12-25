@@ -9,6 +9,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Os\Application\Service\NotesSkill;
+use Semitexa\Os\Application\Service\NotesStore;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 
@@ -28,6 +29,17 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
     /** Null when the request named no text: '' clears the note, a missing field must not. */
     private ?string $text = null;
 
+    /** Whom the page was made for: {@see NotesStore::mark()}. */
+    private string $account = '';
+
+    /** The page has the text an older version left in the browser: {@see NotesStore::adopt()}. */
+    private bool $adopt = false;
+
+    /** Which page sends it, and which of its saves it is: {@see NotesStore::write()}. */
+    private string $page = '';
+
+    private int $turn = 0;
+
     /**
      * @return array<string, list<string>>
      */
@@ -44,5 +56,45 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
     public function setText(string $text): void
     {
         $this->text = $text;
+    }
+
+    public function getAccount(): string
+    {
+        return $this->account;
+    }
+
+    public function setAccount(string $account): void
+    {
+        $this->account = $account;
+    }
+
+    public function isAdopt(): bool
+    {
+        return $this->adopt;
+    }
+
+    public function setAdopt(bool $adopt): void
+    {
+        $this->adopt = $adopt;
+    }
+
+    public function getPage(): string
+    {
+        return $this->page;
+    }
+
+    public function setPage(string $page): void
+    {
+        $this->page = $page;
+    }
+
+    public function getTurn(): int
+    {
+        return $this->turn;
+    }
+
+    public function setTurn(int $turn): void
+    {
+        $this->turn = $turn;
     }
 }
