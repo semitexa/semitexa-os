@@ -403,6 +403,7 @@ final class NotesPerAccountTest extends TestCase
         // Two windows opened at once have the same old text: one of them keeps it, and the other hears of it.
         $this->inEveryOrder($nothing, $old, fn (): ?string => $this->notes->adopt('the old one, edited', 'another window', 1), function (array $answers, string $steps): void {
             $note = $this->notes->read();
+            self::assertContains($note, ['the old one', 'the old one, edited'], $steps);
             self::assertSame($note === 'the old one' ? [null, 'the old one'] : ['the old one, edited', null], $answers, $steps);
         });
     }
@@ -439,9 +440,9 @@ final class NotesPerAccountTest extends TestCase
         return $tried;
     }
 
-    /** Wherever between its steps the account goes. */
+    /** Wherever between the steps that follow the account goes. */
     #[Test]
-    public function a_save_whose_account_goes_meanwhile_leaves_nothing_behind(): void
+    public function a_save_taken_before_its_account_goes_leaves_nothing_behind(): void
     {
         $this->signIn('anna');
         for ($steps = 0, $ended = false; !$ended; $steps++) {

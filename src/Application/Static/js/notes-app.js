@@ -51,6 +51,9 @@ async function send(text,last){
     // There is a note by now, saved elsewhere since this page was made.
     adopts=false;
     under(b.text,t.value);
+  }else if(status===422&&wanted!==text){
+    // That one was too long. What is in the box by now is another text.
+    stored=null;
   }else{
     // It goes again: with the next edit, when the page is shown again or closed, and in a few seconds
     // by itself. Not by itself when nobody is signed in any more, or somebody else is, and the text stays

@@ -267,12 +267,42 @@ test('a page whose account is gone saves nothing, keeps the text and says why', 
     await expect.poll(onServer).toContain(`"text":"D-${run}"`);
     expect(saves.splice(7)).toEqual([200]);
 
-    // An answer without a word is no yes: it goes again by itself.
-    await page.route('**/os/notes', (route) => route.fulfill({ status: 502, json: null }), { times: 1 });
-    await note.fill(`E-${run}`);
+    /** `first` is on its way, and meanwhile the box is made to hold `then`; the server has the first, unless it is answered with `status`. */
+    const changedMeanwhile = async (first: string, then: string, status = 0) => {
+        let arrive!: () => void;
+        const arrives = new Promise<void>((resolve) => { arrive = resolve; });
+        let asked = 0;
+        await page.route('**/os/notes', async (route) => {
+            if (asked++ > 0) return route.continue();
+            await arrives;
+            await (status ? route.fulfill({ status, json: null }) : route.continue());
+        });
+        await note.fill(first);
+        await expect.poll(() => asked).toBe(1);
+        await note.fill(then);
+        await later();
+        arrive();
+    };
+    const { saved: kept, 'not-saved': notKept } = await page.locator('#app-words').evaluate((words) => JSON.parse(words.textContent!) as Record<string, string>);
+    await word.evaluate((bar) => {
+        const said: string[] = [];
+        Object.assign(window, { said });
+        new MutationObserver(() => said.push(bar.textContent!)).observe(bar, { childList: true });
+    });
+    const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+
+    // Shortened while the long one was on its way: that is another text, and it goes without a word about the long one.
+    await changedMeanwhile('x'.repeat(65_537), `F-${run}`);
+    await expect.poll(onServer).toContain(`"text":"F-${run}"`);
+    expect(saves.splice(7)).toEqual([422, 200]);
+    await expect.poll(said).toEqual([kept]);
+
+    // An answer without a word is no yes. That is said at once, whatever is in the box by now, and what is there goes by itself.
+    await changedMeanwhile(`E-${run}`, `G-${run}`, 502);
     await expect(word).toHaveClass(shownAsBad);
     await later();
-    await expect.poll(onServer).toContain(`"text":"E-${run}"`);
+    await expect.poll(onServer).toContain(`"text":"G-${run}"`);
+    await expect.poll(said).toEqual([kept, notKept.replace('{{status}}', '502'), kept]);
 });
 
 /**
