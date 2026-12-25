@@ -1793,23 +1793,29 @@
         }
         async function dialogClose(id) {
             delete S.pos[id]; delete winZ[id]; delete S.titles[id];
-            // They go. What somebody typed in them from now on, while the server is slow to answer, nobody would ask about.
-            const going = withOpened(id).map((one) => wmLayer.querySelector('.os-win[data-id="' + one + '"]')).filter(Boolean);
-            going.forEach((win) => {
-                win.inert = true;
-                if (win.contains(document.activeElement)) document.activeElement.blur(); // a frame keeps the keyboard all the same
-            });
+            leaving.add(id);
+            holdStill();
             const r = await post('/os/dialog/close', { id });
+            leaving.delete(id); // one the server keeps can be used again at once
             if (r && r.ok === true) {
                 // Off screen from the answer itself, with all it opened, as the server closed them: the
                 // list may be slow or fail, and a window it opened may still be on its way.
                 const closed = withOpened(id);
                 S.dialogs = S.dialogs.filter((d) => !closed.includes(d.id));
                 dialogsKnown = ++dialogsAsked;
-                render();
             }
+            render();
             await fetchDialogs(); render();
-            going.forEach((win) => { win.inert = false; }); // those the server could not close
+        }
+        // Windows asked to close, until the server has answered. Each goes with all it opened, also with one whose
+        // opening is still on its way. Nobody would ask about what is typed there from now on, so they take nothing.
+        const leaving = new Set();
+        function holdStill() {
+            const going = [...leaving].flatMap(withOpened);
+            wmLayer.querySelectorAll('.os-win').forEach((win) => {
+                win.inert = going.includes(win.dataset.id);
+                if (win.inert && win.contains(document.activeElement)) document.activeElement.blur(); // a frame keeps the keyboard all the same
+            });
         }
 
         function focusDialog(id) {
@@ -2069,6 +2075,7 @@
                 }
                 cascade++;
             });
+            holdStill();
             drawIcons();
         }
 

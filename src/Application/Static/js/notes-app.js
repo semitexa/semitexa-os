@@ -28,19 +28,23 @@ function flash(text,ok,stays){
 }
 // keepalive outlives the page, so closing the window does not stop the last save. Such requests may carry
 // 64 KiB in all (bytes, not characters: a Cyrillic letter is two), so no other save asks for it, and a
-// longer note goes as a plain one.
-function outlives(text){return new TextEncoder().encode(JSON.stringify(text)).length<60000;}
-// What would go with the window: words that could not be saved, and a note that no closing page can send, until it
-// is saved and nothing else is on its way: what is stored now is not what the server ends with then. The desktop
-// asks before it closes a window whose page says so (app-window-unsaved.js).
-function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(!outlives(t.value)&&(t.value!==stored||going!==null)));}
+// longer note goes as a plain one. `alive` is what those on their way carry.
+var ROOM=60000, alive=0;
+function size(text){return new TextEncoder().encode(JSON.stringify(text)).length;}
+// The text that a page closed now need not send: it is stored, or on its way without the page.
+function kept(){return going?(going.last?going.text:null):stored;}
+// What would go with the window: words that could not be saved, and a note for which a closing page has no room.
+// The desktop asks before it closes a window whose page says so (app-window-unsaved.js).
+function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==kept()&&alive+size(t.value)>=ROOM));}
 function post(save){
   // `account` is whose page this is: the cookies are of whoever is signed in by now.
-  var body=JSON.stringify({text:save.text,adopt:save.adopt,account:D.account,page:page,turn:++turn});
-  return fetch('/os/notes',{method:'POST',keepalive:save.last&&outlives(save.text),headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body});
+  var body=JSON.stringify({text:save.text,adopt:save.adopt,account:D.account,page:page,turn:++turn}), bytes=save.last?size(save.text):0;
+  alive+=bytes;
+  return fetch('/os/notes',{method:'POST',keepalive:save.last,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body})
+    .finally(function(){alive-=bytes;});
 }
 async function send(text,last){
-  var save=going={text:text,adopt:adopts,last:!!last}, status=0, b={};
+  var save=going={text:text,adopt:adopts,last:!!last&&size(text)<ROOM}, status=0, b={};
   clearTimeout(rt);
   try{
     var r=await post(save); status=r.status;
@@ -72,7 +76,7 @@ async function send(text,last){
   }
   pump();
 }
-function pump(){mark();if(!going&&wanted!==stored) send(wanted);}
+function pump(){if(!going&&wanted!==stored) send(wanted);mark();}
 // Another window of theirs that was closed meanwhile may have left its last words there: they wait for the next page.
 function forget(){
   try{if(localStorage.getItem(K)===copy){localStorage.removeItem(K);localStorage.removeItem(K+'-for');}}catch(e){}
@@ -106,8 +110,7 @@ function flush(){
   clearTimeout(st); wanted=t.value;
   // A page that closes hears no answer. In case it is that there is another note, the next page finds these words here.
   if(adopts) leave(copy=wanted);
-  var kept=going?(going.last?going.text:null):stored;
-  if(wanted!==kept) send(wanted,true);
+  if(wanted!==kept()) send(wanted,true);
 }
 window.addEventListener('pagehide',flush);
 document.addEventListener('visibilitychange',function(){

@@ -288,6 +288,52 @@ test.describe('unsaved changes', () => {
         come();
         await expect(root).not.toHaveAttribute('data-unsaved');
         expect(saves).toBe(2);
+
+        // Put back just before the word comes that it is saved: what was typed in between goes to the server after it.
+        arrive = new Promise((done) => { come = done; });
+        saves = 0;
+        await note.fill('я'.repeat(30_001));
+        await expect.poll(() => saves).toBe(1);
+        await note.fill('Milk');
+        await page.waitForTimeout(700); // it is the next one to be saved
+        await note.fill('я'.repeat(30_001));
+        const first = come;
+        arrive = new Promise((done) => { come = done; });
+        first();
+        await expect.poll(() => saves).toBe(2);
+        expect(await unsaved.count(), 'another text goes over it').toBe(1);
+        come();
+        await expect(root).not.toHaveAttribute('data-unsaved');
+        expect(saves).toBe(3);
+
+        // Hidden, and shown again before the server has answered: what goes then ends with the page all the same when
+        // it is too long. A shorter one comes without the page, and leaves no room for another as long beside it.
+        const hideAndShow = () => root.evaluate(() => { window.dispatchEvent(new Event('pagehide')); document.dispatchEvent(new Event('visibilitychange')); });
+        arrive = new Promise((done) => { come = done; });
+        saves = 0;
+        await note.fill('x'.repeat(60_000));
+        await hideAndShow();
+        await expect.poll(() => saves).toBe(1);
+        expect(await unsaved.count(), 'ends with the page').toBe(1);
+        come();
+        await expect(root).not.toHaveAttribute('data-unsaved');
+        arrive = new Promise((done) => { come = done; });
+        saves = 0;
+        await note.fill('x'.repeat(40_000));
+        await hideAndShow();
+        await expect.poll(() => saves).toBe(1);
+        expect(await unsaved.count(), 'on its way without the page').toBe(0);
+        await note.fill('x'.repeat(40_001));
+        expect(await unsaved.count(), 'no room').toBe(1);
+        await note.fill('Milk');
+        expect(await unsaved.count(), 'room').toBe(0);
+        await note.fill('x'.repeat(40_001));
+        come();
+        await expect(root).not.toHaveAttribute('data-unsaved');
+        await expect.poll(() => saves).toBe(2);
+        await note.fill('x'.repeat(40_002));
+        expect(await unsaved.count(), 'room again').toBe(0);
+        await expect.poll(() => saves).toBe(3);
         await cross(win).click();
         await expect(windows(page)).toHaveCount(0);
         await expect(question(page)).toHaveCount(0);
@@ -298,6 +344,9 @@ test.describe('unsaved changes', () => {
         const record = await openFrom(page, list, 'Order 8');
         const { customer } = order(record.frameLocator('iframe'));
         const answers: Array<() => void> = [];
+        // The list of the windows open, asked for after each answer, may be slow.
+        let listed = Promise.resolve();
+        await page.route('**/os/dialogs', async (route) => { await listed; await route.continue(); });
         await page.route('**/os/dialog/close', async (route) => {
             const first = answers.length === 0;
             await new Promise<void>((done) => { answers.push(done); });
@@ -317,11 +366,14 @@ test.describe('unsaved changes', () => {
         await expect.poll(() => answers.length).toBe(1);
         await type('Ada');
         await expect(customer).toHaveValue('');
+        let come = () => {};
+        listed = new Promise((done) => { come = done; });
         answers[0]();
         await expect(record).toHaveJSProperty('inert', false);
         await customer.click();
         await page.keyboard.type('Ada');
         await expect(customer).toHaveValue('Ada');
+        come();
 
         await close();
         await question(page).getByRole('button', { name: 'Close without saving' }).click();
@@ -329,6 +381,34 @@ test.describe('unsaved changes', () => {
         await type('Lin');
         await expect(customer).toHaveValue('Ada');
         answers[1]();
+        await expect(windows(page)).toHaveCount(0);
+    });
+
+    test('one that comes while the window that asked for it is closing takes nothing either', async ({ page }) => {
+        const list = await openDemo(page);
+        const held: Array<() => void> = [];
+        for (const step of ['open', 'close']) {
+            await page.route(`**/os/dialog/${step}`, async (route) => {
+                await new Promise<void>((done) => { held.push(done); });
+                await route.continue();
+            });
+        }
+        await list.frameLocator('iframe').getByRole('link', { name: 'Order 8' }).click();
+        await expect.poll(() => held.length).toBe(1);
+        await order(list.frameLocator('iframe')).button('Cancel').click();
+        await expect.poll(() => held.length).toBe(2);
+
+        held[0]();
+        await expect(windows(page)).toHaveCount(2, { timeout: 10_000 });
+        const record = windows(page).nth(1);
+        const { customer } = order(record.frameLocator('iframe'));
+        await expect(record.locator('.os-win__title')).toHaveText('Order 8 <Ada & Co>', { timeout: 15_000 });
+        const { x, y } = (await customer.boundingBox())!;
+        await page.mouse.click(x + 8, y + 8);
+        await page.keyboard.type('Ada');
+        await expect(record).toHaveJSProperty('inert', true);
+        await expect(customer).toHaveValue('');
+        held[1]();
         await expect(windows(page)).toHaveCount(0);
     });
 
