@@ -414,6 +414,7 @@ final class UsersLanguageTest extends TestCase
         foreach (AccountRefusal::cases() as $why) {
             self::assertSame($why->message($params), new OsWords('en')->why($why, $params), $why->value);
             $said[$why->value] = new OsWords('uk')->why($why, $params);
+            self::assertNotSame('', trim($said[$why->value]), $why->value);
         }
 
         self::assertGreaterThan(20, \count($said));

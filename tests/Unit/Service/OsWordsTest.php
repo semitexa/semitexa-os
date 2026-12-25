@@ -16,7 +16,7 @@ final class OsWordsTest extends TestCase
     private const string SRC = __DIR__ . '/../../../src/Application';
 
     /** What the code names by its key; the desktop's own texts and the assistant's are read by their scripts. */
-    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts|updates|queues|units';
+    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts|updates|queues|users|units';
 
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
@@ -179,6 +179,8 @@ final class OsWordsTest extends TestCase
             if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
                 $code = file_get_contents($file->getPathname());
                 self::assertIsString($code, "{$file->getPathname()} cannot be read");
+                // A form's action has a name of the same shape, and no text.
+                $code = (string) preg_replace("/const NAME = 'os\.users\.[a-z-]+';/", '', $code);
                 preg_match_all('/\'os\.((?:' . self::GROUPS . ')\.[a-z0-9._-]*[a-z0-9])\'/', $code, $m);
                 $asked = [...$asked, ...$m[1]];
                 // A code that is said where there is a text for it: 'os.updates.outcomes.' . $outcome.
@@ -189,11 +191,13 @@ final class OsWordsTest extends TestCase
         self::assertContains('updates.outcomes.', $families);
         self::assertContains('refused.sign-in-again', $asked, 'the scan reads the endpoints');
         self::assertContains('refused.owners-only', $asked, 'and the console\'s gate');
-        foreach (['login.html.twig' => 'words', 'signup.html.twig' => 'words', 'agent-request.html.twig' => 'w'] as $page => $words) {
+        foreach (['login.html.twig' => ['words', 'login.'], 'signup.html.twig' => ['words', 'login.'], 'agent-request.html.twig' => ['w', 'agent.'], 'users-app.html.twig' => ['words', 'users.']] as $page => [$words, $group]) {
             $template = file_get_contents(self::SRC . '/View/templates/' . $page);
             self::assertIsString($template, "{$page} cannot be read");
-            self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z.-]+)'\\])/", $template, $m), "{$page} says something");
-            $asked = [...$asked, ...array_map(static fn (string $key): string => ($words === 'w' ? 'agent.' : 'login.') . $key, array_filter([...$m[1], ...$m[2]]))];
+            self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z0-9.-]+)'\\])/", $template, $m), "{$page} says something");
+            $asked = [...$asked, ...array_map(static fn (string $key): string => $group . $key, array_filter([...$m[1], ...$m[2]]))];
+            preg_match_all("/\\b{$words}\\['((?:[a-z-]+\\.)+)' ~ /", $template, $m);
+            $families = [...$families, ...array_map(static fn (string $family): string => $group . $family, $m[1])];
         }
         foreach (['notes' => 'Notes', 'terminal' => 'Terminal', 'prompts' => 'Prompts', 'updates' => 'Updates', 'queues' => 'Queues'] as $window => $class) {
             $page = (string) file_get_contents(self::SRC . "/Handler/PayloadHandler/{$class}AppHandler.php");
@@ -206,7 +210,7 @@ final class OsWordsTest extends TestCase
         self::assertSame([], array_values(array_filter($unasked, static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) !== 1 && preg_match($ofScripts, $key) !== 1)));
 
         $said = [];
-        foreach (['settings', 'notes', 'terminal', 'prompts'] as $window) {
+        foreach (['settings', 'notes', 'terminal', 'prompts', 'users'] as $window) {
             $script = (string) file_get_contents(self::SRC . "/Static/js/{$window}-app.js");
             preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
             preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $keys);
@@ -256,7 +260,7 @@ final class OsWordsTest extends TestCase
     /** The Latin words of a Ukrainian text that are no name, no setting and no address. */
     private static function latin(string $text): string
     {
-        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|EVENTS_ASYNC=0|QUEUE_STATS_STORE=off|semitexa\/update|https|Claude Desktop|UTC|\bEnter\b|\bp95\b/', '', $text);
+        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_(?:VERIFY|RESET)_URL|TENANT_…_DOMAIN|APP_URL|bin\/semitexa(?: user:(?:add --role=owner|email))?|EVENTS_ASYNC=0|QUEUE_STATS_STORE=off|semitexa\/update|https|Claude Desktop|UTC|\bEnter\b|\bp95\b/u', '', $text);
         preg_match_all('/[A-Za-z]+/', $text, $m);
 
         return implode(' ', $m[0]);
