@@ -9,8 +9,9 @@
  # Blocks: title, head_extra, main, and top and bottom, which stay in place while main scrolls.
  #
  # A table or a form alone in main fills the window by itself: filters and pages, a title and
- # buttons stay at its edges and only rows or fields scroll (platform-ui, css/zones.css). With
- # anything more in main the window scrolls as any page, unless one form says `main: true`.
+ # buttons stay at its edges and only rows or fields scroll (platform-ui, css/zones.css). Beside
+ # more than a heading a form is a part of the page, and the window scrolls, unless it says
+ # `main: true`. A table is one only beside another table or a form.
  #
  # Which buttons such a form has, and whether the window asks before it closes over changes nobody
  # saved, is declared on the app's class with #[AppWindow]; js/app-window-unsaved.js does the rest.
