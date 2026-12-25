@@ -11,6 +11,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
@@ -46,17 +47,18 @@ final class UserAgentRevokeAction implements UiFormSubmitActionInterface
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        $words = OsWords::ofConsole();
         $visitor = AuthContextStore::getUser();
         if (!$this->access->opens(UsersAppPayload::class) || !$visitor instanceof UserPrincipal || !$visitor->isOwner()) {
-            return UiFormSubmitActionResult::rejected('Only an owner revokes an agent.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.only-owners-revoke'));
         }
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';
         $token = is_string($context->props['tokenId'] ?? null) ? $context->props['tokenId'] : '';
         $user = $id !== '' ? $this->users->findById($id) : null;
         if ($user === null || !$this->tokens->revokeAgent($user, $token)) {
-            return UiFormSubmitActionResult::rejected('There is no such agent.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.no-such-agent'));
         }
 
-        return UiFormSubmitActionResult::accepted('Revoked.')->redirectingTo('/os/app/users?ref=' . rawurlencode($user->getId()));
+        return UiFormSubmitActionResult::accepted($words->say('os.users.said.revoked'))->redirectingTo('/os/app/users?ref=' . rawurlencode($user->getId()));
     }
 }

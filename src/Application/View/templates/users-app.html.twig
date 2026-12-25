@@ -4,26 +4,25 @@
  # in its own window (a link with ?ref=, see js/app-window-links.js). With
  # `card`: one user, a form for name, role and status, and their actions.
  # Modules add sections and buttons to the card (and columns to the grid)
- # with #[AsUsersExtension]: `sections` and `actions`.
+ # with #[AsUsersExtension]: `sections` and `actions`. What the window itself
+ # says is `words`, the os.users.* of the language packs (UsersAppResource).
  #}
 {% extends '@project-layouts-Os/layouts/window.html.twig' %}
-
-{% block title %}{% if card %}{{ card.name ?: card.email }}{% else %}Users{% endif %}{% endblock %}
 
 {% block main %}
     {{ ui_page_sse_session_meta() }}
     {% if card %}
         <header sx-layout="stack" sx-gap="1" data-users-card="{{ card.id }}">
-            <h1 ui-text="title" style="font-size:1.5rem;margin:0;overflow-wrap:anywhere;">{{ card.name ?: card.email }}</h1>
+            <h1 ui-text="title" style="font-size:1.5rem;margin:0;overflow-wrap:anywhere;">{{ title }}</h1>
             <p ui-text="muted" style="margin:0;overflow-wrap:anywhere;">{{ card.email }}</p>
         </header>
 
         <dl data-users-facts style="display:grid;grid-template-columns:minmax(7rem,max-content) 1fr;gap:var(--ui-space-2) var(--ui-space-4);margin:0;">
-            <dt ui-text="muted">Role</dt><dd style="margin:0;">{{ card.role|capitalize }}</dd>
-            <dt ui-text="muted">Status</dt><dd style="margin:0;">{{ card.status|capitalize }}</dd>
-            <dt ui-text="muted">Site</dt><dd style="margin:0;">{{ card.site ?: 'every site (owner)' }}</dd>
-            <dt ui-text="muted">Created</dt><dd style="margin:0;">{{ card.createdAt }}</dd>
-            <dt ui-text="muted">Last sign-in</dt><dd style="margin:0;">{{ card.lastLoginAt ?: 'never' }}</dd>
+            <dt ui-text="muted">{{ words.role }}</dt><dd style="margin:0;">{{ words['roles.' ~ card.role] }}</dd>
+            <dt ui-text="muted">{{ words.status }}</dt><dd style="margin:0;">{{ words['statuses.' ~ card.status] }}</dd>
+            <dt ui-text="muted">{{ words.site }}</dt><dd style="margin:0;">{{ card.site ?: words['every-site'] }}</dd>
+            <dt ui-text="muted">{{ words.created }}</dt><dd style="margin:0;">{{ card.createdAt }}</dd>
+            <dt ui-text="muted">{{ words['last-sign-in'] }}</dt><dd style="margin:0;">{{ card.lastLoginAt ?: words.never }}</dd>
             <dt ui-text="muted">ID</dt><dd style="margin:0;"><code>{{ card.id }}</code></dd>
         </dl>
 
@@ -32,7 +31,7 @@
                      style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
                 <h2 ui-text="label" style="margin:0;">{{ section.title }}</h2>
                 {% if section.failed %}
-                    <p ui-text="muted" style="margin:0;" data-users-section-failed>Unavailable right now.</p>
+                    <p ui-text="muted" style="margin:0;" data-users-section-failed>{{ words.unavailable }}</p>
                 {% else %}
                     {{ section.html|raw }}
                 {% endif %}
@@ -46,14 +45,14 @@
                 {% endfor %}
             {% endset %}
             {{ component('platform.form', {
-                title: 'Account',
+                title: words.account,
                 showStatus: true,
                 showSubmit: true,
-                statusInitialMessage: card.self ? 'Your own email, role and status are changed by another administrator.' : '',
+                statusInitialMessage: card.self ? words['own-account'] : '',
                 autoFields: true,
                 submitAction: 'os.users.save',
-                submitText: 'Save',
-                ariaLabel: 'Edit ' ~ (card.name ?: card.email),
+                submitText: words.save,
+                ariaLabel: words.edit,
                 userId: card.id,
                 shownEmail: card.email,
                 shownRole: card.role,
@@ -61,15 +60,15 @@
             }, {content: _fields}) }}
 
             <section sx-layout="stack" sx-gap="2" data-users-actions>
-                <h2 ui-text="label" style="margin:0;">Actions</h2>
+                <h2 ui-text="label" style="margin:0;">{{ words.actions }}</h2>
                 {{ component('platform.form', {
                     showStatus: true,
                     showSubmit: true,
                     statusInitialMessage: '',
                     submitAction: 'os.users.reset-link',
-                    submitText: 'Send password reset link',
+                    submitText: words.reset,
                     submitTone: 'neutral',
-                    ariaLabel: 'Send ' ~ card.email ~ ' a password reset link',
+                    ariaLabel: words['reset-to'],
                     userId: card.id,
                 }) }}
             </section>
@@ -77,39 +76,40 @@
 
         {% if acts|default(null) %}
             <section sx-layout="stack" sx-gap="2" data-users-act style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
-                <h2 ui-text="label" style="margin:0;">Sign in as this user</h2>
+                <h2 ui-text="label" style="margin:0;">{{ words.act }}</h2>
                 {% if acts.failed %}
-                    <p ui-text="muted" style="margin:0;">Unavailable right now.</p>
+                    <p ui-text="muted" style="margin:0;">{{ words.unavailable }}</p>
                 {% elseif acts.refusal %}
                     <p ui-text="muted" style="margin:0;">{{ acts.refusal }}</p>
                 {% else %}
-                    <p ui-text="muted" style="margin:0;">The desktop goes on as this user, with their rights, until you go back. They see in their security activity that an owner signed in, and everything you change is recorded here.</p>
+                    <p ui-text="muted" style="margin:0;">{{ words['act-lead'] }}</p>
                     <form data-act-form data-user="{{ card.id }}" sx-layout="stack" sx-gap="2">
-                        {{ component('platform.field', {name: 'reason', label: 'Reason', required: true, placeholder: 'What you are going to do', inputProps: {maxlength: 500, autocomplete: 'off'}}) }}
-                        {{ component('platform.field', {name: 'minutes', label: 'For', control: 'segmented', value: '60', options: [
-                            {value: '15', label: '15 minutes'}, {value: '60', label: '1 hour'}, {value: '240', label: '4 hours'}, {value: '480', label: '8 hours'},
+                        {{ component('platform.field', {name: 'reason', label: words.reason, required: true, placeholder: words['reason-example'], inputProps: {maxlength: 500, autocomplete: 'off'}}) }}
+                        {{ component('platform.field', {name: 'minutes', label: words['for'], control: 'segmented', value: '60', options: [
+                            {value: '15', label: words['minutes.15']}, {value: '60', label: words['minutes.60']}, {value: '240', label: words['minutes.240']}, {value: '480', label: words['minutes.480']},
                         ]}) }}
                         <p data-act-error role="alert" hidden style="margin:0;color:var(--ui-state-danger);"></p>
-                        <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">Sign in as this user</button></div>
+                        <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">{{ words.act }}</button></div>
                     </form>
+                    {{ scriptWords|raw }}
                     <script src="{{ asset('js/users-app.js', 'os') }}" defer></script>
                 {% endif %}
                 {% if acts.agents %}
-                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">Agents working as this user</h3>
+                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">{{ words.agents }}</h3>
                 {% endif %}
                 {% for agent in acts.agents %}
                     <div data-users-agent sx-layout="stack" sx-gap="1" style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-2);">
                         <div sx-layout="cluster" sx-justify="between" sx-gap="2">
-                            <span style="overflow-wrap:anywhere;"><strong>{{ agent.name }}</strong><br><span ui-text="muted">{{ agent.who }}, {{ agent.live ? 'until' : 'ended' }} {{ agent.until }}, {{ agent.used ? 'last used ' ~ agent.used : 'never used' }}</span></span>
+                            <span style="overflow-wrap:anywhere;"><strong>{{ agent.name }}</strong><br><span ui-text="muted">{{ agent.line }}</span></span>
                             {% if agent.live %}
                                 {{ component('platform.form', {
                                     showStatus: true,
                                     showSubmit: true,
                                     statusInitialMessage: '',
                                     submitAction: 'os.users.agent-revoke',
-                                    submitText: 'Revoke',
+                                    submitText: words.revoke,
                                     submitTone: 'danger',
-                                    ariaLabel: 'Revoke the token of ' ~ agent.name,
+                                    ariaLabel: agent.revoke,
                                     userId: card.id,
                                     tokenId: agent.id,
                                 }) }}
@@ -117,7 +117,7 @@
                         </div>
                         {% if agent.done %}
                             <details>
-                                <summary style="cursor:pointer;">What it asked for, the latest first</summary>
+                                <summary style="cursor:pointer;">{{ words['asked-for'] }}</summary>
                                 <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
                                     {% for step in agent.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                                 </ul>
@@ -126,17 +126,17 @@
                     </div>
                 {% endfor %}
                 {% if acts.past %}
-                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">Sign-ins as this user</h3>
+                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">{{ words.acts }}</h3>
                 {% endif %}
                 {% for act in acts.past %}
                     <details data-users-act-past>
-                        <summary style="cursor:pointer;overflow-wrap:anywhere;">{{ act.who }}, {{ act.from }} to {{ act.until }}{% if act.live %} (now){% endif %}: {{ act.reason }}</summary>
+                        <summary style="cursor:pointer;overflow-wrap:anywhere;">{{ act.line }}</summary>
                         {% if act.done %}
                             <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
                                 {% for step in act.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                             </ul>
                         {% else %}
-                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">No change was asked for.</p>
+                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">{{ words['nothing-asked'] }}</p>
                         {% endif %}
                     </details>
                 {% endfor %}
@@ -145,7 +145,7 @@
 
         {% if actions %}
             <section sx-layout="stack" sx-gap="2" data-users-module-actions>
-                {% if not canEdit %}<h2 ui-text="label" style="margin:0;">Actions</h2>{% endif %}
+                {% if not canEdit %}<h2 ui-text="label" style="margin:0;">{{ words.actions }}</h2>{% endif %}
                 {% for action in actions %}
                     {% set _action_form %}
                         {{ component('platform.form', {
@@ -177,12 +177,12 @@
         {% endif %}
     {% else %}
         <header sx-layout="cluster" sx-gap="3" sx-justify="between" sx-align="center">
-            <h1 ui-text="title" style="font-size:1.5rem;margin:0;">Users</h1>
-            <p ui-text="muted" style="margin:0;">Everyone who can sign in here. Open one to change a name, a role or a status.</p>
+            <h1 ui-text="title" style="font-size:1.5rem;margin:0;">{{ title }}</h1>
+            <p ui-text="muted" style="margin:0;">{{ words.lead }}</p>
         </header>
         {% if missing is defined and missing %}
             <p role="alert" data-users-missing style="margin:0;padding:var(--ui-space-3) var(--ui-space-4);border-left:4px solid var(--ui-state-warning);background:var(--ui-surface-sunken);border-radius:var(--ui-radius-md);">
-                There is no user <code>{{ missing }}</code> among the accounts you administer.
+                {{ missing|raw }}
             </p>
         {% endif %}
         {% if signedIn %}
@@ -190,11 +190,11 @@
                 gridId: 'users',
                 endpoint: '/os/app/users/rows',
                 urlState: 'list',
-                rowActions: [{label: 'Open', href: '/os/app/users?ref={id}'}],
-                emptyMessage: 'No users to show.',
+                rowActions: [{label: words.open, href: '/os/app/users?ref={id}'}],
+                emptyMessage: words.empty,
             }) }}
         {% else %}
-            <p ui-text="muted" style="margin:0;">Sign-in is off on this install: manage accounts with <code>bin/semitexa user:list</code> and <code>user:add</code>.</p>
+            <p ui-text="muted" style="margin:0;">{{ signInIsOff|raw }}</p>
         {% endif %}
     {% endif %}
 {% endblock %}

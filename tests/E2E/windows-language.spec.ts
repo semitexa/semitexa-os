@@ -1,18 +1,19 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { signIn, speak } from './support/shell';
+import { EMAIL, signIn, speak } from './support/shell';
 
 /**
  * tk-os-everyday-windows-speak-the-console-language: Notes, Terminal, Prompts and Calendar as a
  * person whose console speaks Ukrainian uses them. The endpoints that would change the site are
  * answered here; the pages, their scripts and their words are the site's own. Updates and Queues
- * have no script: what they say is in WindowsLanguageTest, how it fits a phone is here.
+ * have no script: what they say is in WindowsLanguageTest, how it fits a phone is here. Users is in
+ * UsersLanguageTest word for word; here is what reaches its page by itself.
  */
 const SIGNED_OUT = 'Ваш сеанс завершено: перезавантажте сторінку та увійдіть.';
 const NO_ANSWER = 'Сайт не відповів. Спробуйте ще раз.';
 
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-/** What the page shows and says to a screen reader, less what its data blocks hold: names of skills and prompts, and what is written about them. */
+/** What the page shows and says to a screen reader, less what its data blocks hold: names of skills and prompts, and what is written about them. A <noscript> is shown by no browser that runs this. */
 const inLatin = (page: Page) => page.evaluate(() => {
     const given = new Set<string>();
     const take = (value: unknown): void => {
@@ -21,7 +22,7 @@ const inLatin = (page: Page) => page.evaluate(() => {
     };
     document.querySelectorAll('script[type="application/json"]:not(#app-words)').forEach((block) => take(JSON.parse(block.textContent || 'null')));
     const seen: string[] = [document.title];
-    document.querySelectorAll('body *:not(script):not(style)').forEach((element) => {
+    document.querySelectorAll('body *:not(script, style, noscript)').forEach((element) => {
         element.childNodes.forEach((node) => { if (node.nodeType === Node.TEXT_NODE) seen.push(node.nodeValue || ''); });
         ['placeholder', 'title', 'aria-label'].forEach((name) => seen.push(element.getAttribute(name) || ''));
     });
@@ -30,6 +31,11 @@ const inLatin = (page: Page) => page.evaluate(() => {
         .filter((text) => !given.has(text) && !/^\{\{ \w+ \}\}$/.test(text))
         .filter((text) => /[A-Za-z]{2,}/.test(text.replace(/\bEnter\b/, '')));
 });
+
+/** What is left of $texts without the words no language changes: names, addresses, commands. */
+const without = (same: string[], texts: string[]) => texts
+    .map((text) => same.reduce((rest, word) => rest.split(word).join(''), text).trim())
+    .filter((text) => /[A-Za-z]{2,}/.test(text));
 
 let found = 'en';
 
@@ -188,6 +194,30 @@ test('Updates and Queues fit a phone in Ukrainian: a wide table moves in its own
         await table.locator('th').last().scrollIntoViewIfNeeded();
         await expect(table.locator('th').last()).toBeInViewport({ ratio: 1 });
     }
+});
+
+/** The rows come by the grid's own request and the answers of a card by its form's, not with the page: each has to find the language itself. */
+test('Users names its columns, its filters and what became of a change in Ukrainian', async ({ page }) => {
+    await page.goto('/os/app/users?list-q=' + encodeURIComponent(EMAIL), { waitUntil: 'domcontentloaded' });
+    const row = page.locator('[data-ui-grid-row-id]', { hasText: EMAIL });
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    expect(await page.locator('thead th').allTextContents()).toEqual(expect.arrayContaining([expect.stringContaining('Роль'), expect.stringContaining('Останній вхід')]));
+    // A grid writes its dates in the browser's language, not in the page's: tk-grid-dates-are-in-the-browsers-language.
+    const inTheList = without(await row.locator('time').allTextContents(), await inLatin(page));
+
+    await page.goto((await row.locator('[data-ui-grid-row-action]').getAttribute('href'))!, { waitUntil: 'domcontentloaded' });
+    const same = [EMAIL, await page.locator('[data-users-card] h1').innerText(), await page.locator('[data-users-facts] code').innerText(), 'ID', 'UTC', 'bin/semitexa user:email'];
+    expect(without(same, inTheList)).toEqual([]);
+    const form = page.locator('form', { has: page.locator('input[name="displayName"]') });
+    const save = form.getByRole('button', { name: 'Зберегти' });
+    await save.click();
+    await expect(page.getByText('Змінювати нічого.')).toBeVisible({ timeout: 10_000 });
+    // Refused by the site, so nothing is written.
+    await form.locator('input[name="email"]').fill('someone@else.test');
+    await save.click();
+    await expect(page.getByText('Не збережено.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Вашу ел. пошту змінює інший адміністратор або команда bin/semitexa user:email.')).toBeVisible();
+    expect(without(same, await inLatin(page))).toEqual([]);
 });
 
 /** A site may word these texts itself: markup in one is shown as it is written. */

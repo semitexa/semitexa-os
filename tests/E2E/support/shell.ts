@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 /** What the shell specs share: signing in, a clean window list, the assistant's state. */
-const EMAIL = process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test';
+export const EMAIL = process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test';
 const PASSWORD = process.env.CMS_E2E_PASSWORD ?? 'walkthrough-2026';
 
 export async function signIn(page: Page): Promise<void> {

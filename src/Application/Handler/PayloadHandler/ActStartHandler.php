@@ -14,8 +14,10 @@ use Semitexa\Os\Application\Payload\Request\ActEnterPayload;
 use Semitexa\Os\Application\Payload\Request\ActStartPayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsSiteAddress;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\Platform\User\Domain\Exception\ActRefusedException;
 
 /** Starts acting as a user and answers where the desktop goes on as them: the one-time link on their site. */
@@ -39,20 +41,19 @@ final class ActStartHandler implements TypedHandlerInterface
 
     public function handle(ActStartPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        $words = OsWords::ofConsole();
         $session = isset($this->session) ? $this->session : null;
         $owner = $this->admins->current($session);
         $user = $payload->getUserId() === '' ? null : $this->users->findById($payload->getUserId());
         if ($owner === null || $user === null) {
-            return self::refused($resource, $owner === null ? 'Sign in to the console first.' : 'There is no such user.');
+            return self::refused($resource, $owner === null ? $words->say('os.users.said.sign-in-first') : $words->why(AccountRefusal::NoSuchUser));
         }
         $site = $this->sites->of($user->getTenantId());
-        if ($site === null && ActingAsUser::refusal($owner, $user) === null) {
-            return self::refused($resource, 'The address of the site ' . $user->getTenantId() . ' is not known here: set its TENANT_…_DOMAIN, or open Users on that site.');
+        if ($site === null && ActingAsUser::whyNot($owner, $user) === null) {
+            return self::refused($resource, $words->say('os.users.said.unknown-site', ['site' => $user->getTenantId()]));
         }
         if ($site !== null && $site !== '' && $this->sites->hereFromElsewhere() === null) {
-            $here = $this->sites->here();
-
-            return self::refused($resource, 'There would be no way back: the address of this console is not known. Set ' . ($here === '' ? 'APP_URL' : 'its TENANT_…_DOMAIN') . '.');
+            return self::refused($resource, $words->say($this->sites->here() === '' ? 'os.users.said.no-way-back' : 'os.users.said.no-way-back-to-site'));
         }
         try {
             $started = $this->acts->start(
@@ -65,7 +66,7 @@ final class ActStartHandler implements TypedHandlerInterface
                 new \DateTimeImmutable(),
             );
         } catch (ActRefusedException $e) {
-            return self::refused($resource, $e->getMessage());
+            return self::refused($resource, $words->why($e->why, $e->params));
         }
 
         return OsJsonAnswer::of($resource, 201, [

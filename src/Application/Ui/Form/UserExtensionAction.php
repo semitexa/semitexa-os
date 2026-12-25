@@ -10,10 +10,12 @@ use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
 use Semitexa\PlatformUi\Attribute\AsFormSubmitAction;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
@@ -22,7 +24,8 @@ use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionResult;
 /**
  * The button of a module's card action (UserCardActionInterface): which user
  * and which action are the form's signed props. The visitor must see the user
- * and be offered the action again here; the action's run() decides the rest.
+ * and be offered the action again here; the action's run() decides the rest,
+ * and answers in the console's language, as the request speaks it meanwhile.
  */
 #[AsService]
 #[ExecutionScoped]
@@ -45,8 +48,9 @@ final class UserExtensionAction implements UiFormSubmitActionInterface
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        $words = OsWords::ofConsole();
         if (!$this->access->opens(UsersAppPayload::class)) {
-            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.closed'));
         }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
@@ -54,22 +58,19 @@ final class UserExtensionAction implements UiFormSubmitActionInterface
         $name = is_string($context->props['userAction'] ?? null) ? $context->props['userAction'] : '';
         $user = $id !== '' ? $this->users->findById($id) : null;
         if ($visitor === null || $user === null || !UserAdministration::maySee($visitor, $user->getRole()->value, $user->getTenantId())) {
-            return UiFormSubmitActionResult::rejected('There is no such user.');
+            return UiFormSubmitActionResult::rejected($words->why(AccountRefusal::NoSuchUser));
         }
         $action = UsersExtensions::action($name);
         if ($action === null) {
-            return UiFormSubmitActionResult::rejected('This action is no longer here: reopen the card.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.action-gone'));
         }
         try {
-            if (!$action->offers($user, $visitor)) {
-                return UiFormSubmitActionResult::rejected('This action is not open to you for this user.');
-            }
-
-            return $action->run($user, $visitor);
+            return $words->during(static fn (): ?UiFormSubmitActionResult => $action->offers($user, $visitor) ? $action->run($user, $visitor) : null)
+                ?? UiFormSubmitActionResult::rejected($words->say('os.users.said.action-closed'));
         } catch (\Throwable $e) {
             UsersExtensions::failed($action, $e);
 
-            return UiFormSubmitActionResult::rejected('The action failed; the log says why.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.action-failed'));
         }
     }
 }

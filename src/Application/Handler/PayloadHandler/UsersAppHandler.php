@@ -14,6 +14,7 @@ use Semitexa\Os\Application\Resource\Response\UsersAppResource;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -24,6 +25,11 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  * The Users window. Without a ref, the page is the grid (rows from UsersFeed).
  * With one, it is that user's card, for someone who may see them; anyone else
  * is told there is no such user (404), so ids of other sites are not confirmed.
+ *
+ * @phpstan-type Step array{at: string, action: string}
+ * @phpstan-type Past array{line: string, done: list<Step>}
+ * @phpstan-type Agent array{id: string, name: string, line: string, live: bool, revoke: string, done: list<Step>}
+ * @phpstan-type Acts array{refusal: ?string, past: list<Past>, agents: list<Agent>, failed: bool}
  */
 #[AsPayloadHandler(payload: UsersAppPayload::class, resource: UsersAppResource::class)]
 final class UsersAppHandler implements TypedHandlerInterface
@@ -41,22 +47,24 @@ final class UsersAppHandler implements TypedHandlerInterface
 
     public function handle(UsersAppPayload $payload, UsersAppResource $resource): UsersAppResource
     {
+        $words = OsWords::ofConsole()->throughoutThePage();
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         if ($payload->getRef() === '') {
-            return $resource->asList($visitor !== null);
+            return $resource->asList($words, $visitor !== null);
         }
 
         $user = $this->users->findById($payload->getRef());
         if ($user === null || !UserAdministration::maySee($visitor, $user->getRole()->value, $user->getTenantId())) {
             $resource->setStatusCode(404);
 
-            return $resource->asMissing($payload->getRef());
+            return $resource->asMissing($words, $payload->getRef());
         }
 
-        $utc = new \DateTimeZone('UTC');
+        $lastLogin = $user->getLastLoginAt();
 
         return $resource->asCard(
+            $words,
             [
                 'id' => $user->getId(),
                 'email' => $user->getEmail(),
@@ -64,38 +72,37 @@ final class UsersAppHandler implements TypedHandlerInterface
                 'role' => $user->getRole()->value,
                 'status' => $user->getStatus()->value,
                 'site' => $user->getTenantId(),
-                'createdAt' => $user->getCreatedAt()->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
-                'lastLoginAt' => $user->getLastLoginAt()?->setTimezone($utc)->format('Y-m-d H:i') . ($user->getLastLoginAt() !== null ? ' UTC' : ''),
+                'createdAt' => $words->when($user->getCreatedAt()),
+                'lastLoginAt' => $lastLogin === null ? '' : $words->when($lastLogin),
                 'self' => $visitor !== null && $visitor->getId() === $user->getId(),
             ],
             ['displayName' => $user->getDisplayName(), 'email' => $user->getEmail(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value],
             UserAdministration::mayManage($visitor),
-            $visitor === null ? [] : self::sections($user, $visitor),
+            $visitor === null ? [] : self::sections($user, $visitor, $words),
             $visitor === null ? [] : self::actions($user, $visitor),
-        )->withActs($visitor?->isOwner() === true && !$user->isOwner() ? $this->acts($visitor->user, $user) : null);
+        )->withActs($visitor?->isOwner() === true && !$user->isOwner() ? $this->acts($visitor->user, $user, $words) : null);
     }
 
     /**
      * For an owner: whether they may sign in as this user, and the times one did.
      *
-     * @return array{refusal: ?string, past: list<array{who: string, reason: string, from: string, until: string, live: bool, done: list<array{at: string, action: string}>}>, failed: bool}|null
+     * @return Acts|null
      */
-    private function acts(PlatformUser $owner, PlatformUser $user): ?array
+    private function acts(PlatformUser $owner, PlatformUser $user, OsWords $words): ?array
     {
         if (!isset($this->acts)) {
             return null;
         }
         $utc = new \DateTimeZone('UTC');
         $now = new \DateTimeImmutable();
+        $who = fn (string $id): string => $id === $owner->getId() ? $words->say('os.users.you') : ($this->users->findById($id)?->getEmail() ?? $words->say('os.users.deleted-account'));
         $past = $agents = [];
         try {
             foreach ($this->acts->acts($user->getId(), 20, forAgents: false) as $act) {
                 $past[] = [
-                    'who' => $act->actorId === $owner->getId() ? 'You' : ($this->users->findById($act->actorId)?->getEmail() ?? 'A deleted account'),
-                    'reason' => $act->reason,
-                    'from' => $act->startedAt->setTimezone($utc)->format('Y-m-d H:i'),
-                    'until' => ($act->endedAt ?? $act->endsAt)->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
-                    'live' => !$act->isOver($now),
+                    'line' => $words->say($act->isOver($now) ? 'os.users.act-over' : 'os.users.act-now', [
+                        'who' => $who($act->actorId), 'span' => $words->span($act->startedAt, $act->endedAt ?? $act->endsAt), 'reason' => $act->reason,
+                    ]),
                     'done' => array_map(static fn (array $d): array => ['at' => $d['at']->setTimezone($utc)->format('H:i:s'), 'action' => $d['action']], $this->acts->done($act->id, 200)),
                 ];
             }
@@ -110,10 +117,12 @@ final class UsersAppHandler implements TypedHandlerInterface
                 $agents[] = [
                     'id' => $token->getId(),
                     'name' => $token->getClientName(),
-                    'who' => $act->actorId === $owner->getId() ? 'You' : ($this->users->findById($act->actorId)?->getEmail() ?? 'A deleted account'),
-                    'until' => ($act->endedAt ?? $act->endsAt)->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
-                    'used' => $used === null ? null : $used->setTimezone($utc)->format('Y-m-d H:i') . ' UTC',
+                    'line' => $words->say($live ? 'os.users.agent-works' : 'os.users.agent-ended', [
+                        'who' => $who($act->actorId), 'until' => $words->when($act->endedAt ?? $act->endsAt),
+                        'used' => $used === null ? $words->say('os.users.never-used') : $words->say('os.users.last-used', ['at' => $words->when($used)]),
+                    ]),
                     'live' => $live,
+                    'revoke' => $words->say('os.users.revoke-of', ['agent' => $token->getClientName()]),
                     'done' => array_map(static fn (array $d): array => ['at' => $d['at']->setTimezone($utc)->format('Y-m-d H:i:s'), 'action' => $d['action']], $this->acts->done($act->id, 100, latest: true)),
                 ];
             }
@@ -123,7 +132,9 @@ final class UsersAppHandler implements TypedHandlerInterface
             return ['refusal' => null, 'past' => [], 'agents' => [], 'failed' => true];
         }
 
-        return ['refusal' => ActingAsUser::refusal($owner, $user), 'past' => $past, 'agents' => $agents, 'failed' => false];
+        $refusal = ActingAsUser::whyNot($owner, $user);
+
+        return ['refusal' => $refusal === null ? null : $words->why($refusal), 'past' => $past, 'agents' => $agents, 'failed' => false];
     }
 
     /**
@@ -132,7 +143,7 @@ final class UsersAppHandler implements TypedHandlerInterface
      *
      * @return list<array{title: string, html: ?string, failed: bool}>
      */
-    private static function sections(PlatformUser $user, UserPrincipal $visitor): array
+    private static function sections(PlatformUser $user, UserPrincipal $visitor, OsWords $words): array
     {
         $out = [];
         foreach (UsersExtensions::sections() as $section) {
@@ -143,7 +154,7 @@ final class UsersAppHandler implements TypedHandlerInterface
                 }
             } catch (\Throwable $e) {
                 UsersExtensions::failed($section, $e);
-                $out[] = ['title' => self::titleOf($section), 'html' => null, 'failed' => true];
+                $out[] = ['title' => self::titleOf($section, $words), 'html' => null, 'failed' => true];
             }
         }
 
@@ -167,12 +178,12 @@ final class UsersAppHandler implements TypedHandlerInterface
         return $out;
     }
 
-    private static function titleOf(UserCardSectionInterface $section): string
+    private static function titleOf(UserCardSectionInterface $section, OsWords $words): string
     {
         try {
             return $section->title();
         } catch (\Throwable) {
-            return 'A section';
+            return $words->say('os.users.section');
         }
     }
 }

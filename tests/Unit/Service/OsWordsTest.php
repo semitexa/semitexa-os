@@ -116,6 +116,10 @@ final class OsWordsTest extends TestCase
         self::assertMatchesRegularExpression("/^1 {$december} 2026$/u", $words->day($at));
         self::assertSame(['1 Dec 2026, 23:04 UTC', '1 Dec 2026'], [new OsWords()->when($at), new OsWords()->day($at)]);
         self::assertSame('1 Dec 2026, 23:04 UTC', new OsWords('pl')->when($at), 'beside English words, an English date');
+
+        // A day is a day in UTC too: these two are one day in Kyiv.
+        self::assertSame('1 Dec 2026, 23:04 – 23:59 UTC', new OsWords()->span($at, $at->modify('+55 minutes')));
+        self::assertSame('1 Dec 2026, 23:04 – 2 Dec 2026, 00:04 UTC', new OsWords()->span($at, $at->modify('+1 hour')));
     }
 
     /** Without ext-intl they go by their bytes: Latin, then most of Cyrillic, "Ґ" last and "І" first. */
