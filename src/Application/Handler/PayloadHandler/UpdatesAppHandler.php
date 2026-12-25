@@ -10,6 +10,7 @@ use Semitexa\Core\Http\CspNonce;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\UpdatesAppPayload;
 use Semitexa\Os\Application\Service\OsAppHead;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\UpdatesReport;
 
 /**
@@ -18,100 +19,20 @@ use Semitexa\Os\Application\Service\UpdatesReport;
  * the run history. Standalone theme-aware HTML, same surface contract as
  * {@see SettingsAppHandler} (web-mode iframe or OS-mode native window).
  * Everything is server-rendered read-only — there is nothing to submit.
+ *
+ * What it says is in the language of the console. The names of packages and
+ * stages stay, and so do the release notes, which their packages write in English.
+ *
+ * @phpstan-import-type Run from UpdatesReport
+ * @phpstan-import-type Report from UpdatesReport
  */
 #[AsPayloadHandler(payload: UpdatesAppPayload::class, resource: ResourceResponse::class)]
 final class UpdatesAppHandler implements TypedHandlerInterface
 {
-    public function handle(UpdatesAppPayload $payload, ResourceResponse $resource): ResourceResponse
-    {
-        $report = (new UpdatesReport())->build(historyLimit: 12);
-        $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-
-        $body = $report['available'] === true
-            ? $this->renderReport($report, $e)
-            : '<p class="empty">The update system (semitexa/update) is not installed on this OS build.</p>';
-
-        $html = $this->page($body);
-
-        $resource->setContent(CspNonce::stamp($html));
-        $resource->setHeader('Content-Type', 'text/html; charset=utf-8');
-        return $resource;
-    }
-
-    /**
-     * @param array<string, mixed> $report
-     * @param callable(string): string $e
-     */
-    private function renderReport(array $report, callable $e): string
-    {
-        $updater = (string) ($report['updater_version'] ?? '') ?: 'dev workspace';
-        $releaseSet = (string) ($report['release_set'] ?? '') ?: 'n/a';
-        $packages = (int) $report['packages'];
-
-        $lastRun = 'never recorded';
-        if (is_array($report['last_run'])) {
-            $run = $report['last_run'];
-            $lastRun = sprintf(
-                '%s — %s%s (%s)',
-                substr((string) $run['started_at'], 0, 19),
-                (string) $run['outcome'],
-                $run['failed_stage'] !== null ? ' @ ' . (string) $run['failed_stage'] : '',
-                (string) $run['kind'],
-            );
-        }
-
-        $head = '<div class="cards">'
-            . '<div class="card"><div class="k">Updater</div><div class="v">' . $e($updater) . '</div></div>'
-            . '<div class="card"><div class="k">Release set</div><div class="v">' . $e($releaseSet) . '</div>'
-            . '<div class="k2">' . $packages . ' packages</div></div>'
-            . '<div class="card"><div class="k">Last update run</div><div class="v">' . $e($lastRun) . '</div></div>'
-            . '</div>';
-
-        $notesHtml = '';
-        foreach (array_slice((array) $report['notes'], 0, 6) as $note) {
-            $notesHtml .= '<div class="note"><div class="note-head">' . $e((string) $note['package'])
-                . ' <span class="ver">' . $e((string) $note['version']) . '</span>'
-                . ($note['date'] !== null ? ' <span class="date">' . $e((string) $note['date']) . '</span>' : '')
-                . '</div><pre>' . $e((string) $note['body']) . '</pre></div>';
-        }
-        if ($notesHtml === '') {
-            $notesHtml = '<p class="empty">No release notes recorded yet — they appear after the first update that changes package versions.</p>';
-        }
-
-        $changesHtml = '';
-        foreach (array_slice((array) $report['changes'], 0, 12) as $change) {
-            $changesHtml .= '<tr><td>' . $e(substr((string) $change['at'], 0, 10)) . '</td>'
-                . '<td>' . $e((string) $change['package']) . '</td>'
-                . '<td>' . $e((string) ($change['from'] ?? '—')) . ' → ' . $e((string) $change['to']) . '</td></tr>';
-        }
-
-        $runsHtml = '';
-        foreach ((array) $report['runs'] as $run) {
-            $outcome = (string) $run['outcome'];
-            $runsHtml .= '<tr><td>' . $e(substr((string) $run['started_at'], 0, 19)) . '</td>'
-                . '<td>' . $e((string) $run['kind']) . '</td>'
-                . '<td><span class="pill ' . $e($outcome) . '">' . $e($outcome)
-                . ($run['failed_stage'] !== null ? ' @ ' . $e((string) $run['failed_stage']) : '') . '</span></td>'
-                . '<td>' . (int) $run['deltas'] . '</td>'
-                . '<td>' . ($run['duration_ms'] !== null ? (int) $run['duration_ms'] . 'ms' : '—') . '</td></tr>';
-        }
-        if ($runsHtml === '') {
-            $runsHtml = '<tr><td colspan="5" class="empty">No update runs recorded yet.</td></tr>';
-        }
-
-        return $head
-            . '<h3>What&#8217;s new</h3>' . $notesHtml
-            . ($changesHtml !== '' ? '<h3>Version changes</h3><table><thead><tr><th>When</th><th>Package</th><th>Change</th></tr></thead><tbody>' . $changesHtml . '</tbody></table>' : '')
-            . '<h3>Update history</h3><table><thead><tr><th>Started (UTC)</th><th>Kind</th><th>Outcome</th><th>Pkg Δ</th><th>Duration</th></tr></thead><tbody>'
-            . $runsHtml . '</tbody></table>';
-    }
-
-    private function page(string $body): string
-    {
-        $shell = <<<'HTML'
+    private const string PAGE = <<<'HTML'
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Updates</title>
+<html lang="__LANG__"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
 __APP_HEAD__
 <style>
   .cards{display:flex;gap:14px;flex-wrap:wrap}
@@ -131,17 +52,113 @@ __APP_HEAD__
 </style>
 </head>
 <body class="os-app">
-  <h2>Updates</h2>
-  <div class="sub">What changed on this system — release notes and update history.</div>
-  __BODY__
+  <h2>__TITLE__</h2>
+  <div class="sub">{{lead}}</div>
+  <div class="cards">
+    <div class="card"><div class="k">{{updater}}</div><div class="v">%UPDATER%</div></div>
+    <div class="card"><div class="k">{{release-set}}</div><div class="v">%RELEASES%</div><div class="k2">%PACKAGES%</div></div>
+    <div class="card"><div class="k">{{last-run}}</div><div class="v">%LAST_RUN%</div></div>
+  </div>
+  <h3>{{news}}</h3>%NOTES%
+  %CHANGES%
+  <h3>{{history}}</h3><div class="wide"><table><thead><tr><th>{{started}}</th><th>{{kind}}</th><th>{{outcome}}</th><th>{{changed}}</th><th>{{duration}}</th></tr></thead><tbody>%RUNS%</tbody></table></div>
 </body></html>
 HTML;
 
-        // strtr, one pass: the body is release-note content and must not be
-        // scanned for the asset placeholder.
-        return strtr($shell, [
-            '__BODY__' => $body,
+    private const string CHANGES = '<h3>{{changes}}</h3><div class="wide"><table><thead><tr><th>{{when}}</th><th>{{package}}</th><th>{{change}}</th></tr></thead><tbody>%ROWS%</tbody></table></div>';
+
+    public function handle(UpdatesAppPayload $payload, ResourceResponse $resource): ResourceResponse
+    {
+        return $resource
+            ->setContent(CspNonce::stamp(self::page((new UpdatesReport())->build(historyLimit: 12), OsWords::ofConsole())))
+            ->setHeader('Content-Type', 'text/html; charset=utf-8');
+    }
+
+    /** @param Report $report */
+    public static function page(array $report, OsWords $words): string
+    {
+        return $words->fill(self::PAGE, 'os.updates.', self::parts($report, $words) + [
+            '__LANG__' => $words->lang(),
+            '__TITLE__' => $words->html('os.skills.updates.title'),
             '__APP_HEAD__' => OsAppHead::html(),
         ]);
+    }
+
+    /**
+     * @param Report $report
+     * @return array<string, string> markup by the mark of its place in {@see PAGE}
+     */
+    private static function parts(array $report, OsWords $words): array
+    {
+        $e = OsWords::escaped(...);
+
+        $notes = '';
+        foreach (array_slice($report['notes'], 0, 6) as $note) {
+            $notes .= '<div class="note"><div class="note-head">' . $e($note['package'])
+                . ' <span class="ver">' . $e($note['version']) . '</span>'
+                . ($note['date'] !== null ? ' <span class="date">' . $e($note['date']) . '</span>' : '')
+                . '</div><pre lang="en">' . $e($note['body']) . '</pre></div>';
+        }
+
+        $changes = '';
+        foreach (array_slice($report['changes'], 0, 12) as $change) {
+            $changes .= '<tr><td>' . $e(self::said($change['at'], $words->day(...))) . '</td>'
+                . '<td>' . $e($change['package']) . '</td>'
+                . '<td>' . $e(($change['from'] ?? '—') . ' → ' . $change['to']) . '</td></tr>';
+        }
+
+        $runs = '';
+        foreach ($report['runs'] as $run) {
+            $runs .= '<tr><td>' . $e(self::said($run['started_at'], $words->when(...))) . '</td>'
+                . '<td>' . $e(self::kind($run, $words)) . '</td>'
+                . '<td><span class="pill ' . $e($run['outcome']) . '">' . $e(self::outcome($run, $words)) . '</span></td>'
+                . '<td>' . $run['deltas'] . '</td>'
+                . '<td>' . ($run['duration_ms'] !== null ? $e($run['duration_ms'] . ' ' . $words->say('os.units.ms')) : '—') . '</td></tr>';
+        }
+
+        $last = $report['last_run'];
+        $dates = $report['release_dates'];
+
+        return [
+            '%UPDATER%' => $e($report['updater_version'] ?: $words->say('os.updates.workspace')),
+            '%RELEASES%' => $e(match (count($dates)) {
+                0 => $words->say('os.updates.unknown'),
+                1 => $dates[0],
+                default => $words->say('os.updates.mixed', ['dates' => implode(', ', $dates)]),
+            }),
+            '%PACKAGES%' => $words->html('os.updates.packages', ['count' => $report['packages']]),
+            '%LAST_RUN%' => $e($last === null
+                ? $words->say('os.updates.never')
+                : sprintf('%s — %s (%s)', self::said($last['started_at'], $words->when(...)), self::outcome($last, $words), self::kind($last, $words))),
+            '%NOTES%' => $notes !== '' ? $notes : '<p class="empty">' . $words->html('os.updates.no-notes') . '</p>',
+            '%CHANGES%' => $changes !== '' ? $words->fill(self::CHANGES, 'os.updates.', ['%ROWS%' => $changes]) : '',
+            '%RUNS%' => $runs !== '' ? $runs : '<tr><td colspan="5" class="empty">' . $words->html('os.updates.no-runs') . '</td></tr>',
+        ];
+    }
+
+    /** @param Run $run */
+    private static function outcome(array $run, OsWords $words): string
+    {
+        $outcome = $words->say('os.updates.outcomes.' . $run['outcome'], english: $run['outcome']);
+
+        return $run['failed_stage'] === null ? $outcome : $words->say('os.updates.at-stage', ['outcome' => $outcome, 'stage' => $run['failed_stage']]);
+    }
+
+    /** @param Run $run */
+    private static function kind(array $run, OsWords $words): string
+    {
+        return $words->say('os.updates.kinds.' . $run['kind'], english: $run['kind']);
+    }
+
+    /**
+     * The journal writes "2026-12-24T08:13:00.000000Z". What cannot be read as a moment is shown as it is written.
+     *
+     * @param \Closure(\DateTimeImmutable): string $say
+     */
+    private static function said(string $at, \Closure $say): string
+    {
+        $moment = $at === '' ? false : date_create_immutable($at);
+
+        return $moment === false ? $at : $say($moment);
     }
 }

@@ -29,7 +29,8 @@ final class OsWords
     #[WorkerState('The English texts this package ships, by key: read once per worker from its own file; holds no request data.')]
     private static ?array $shipped = null;
 
-    private ?\IntlDateFormatter $dates = null;
+    /** @var array<string, \IntlDateFormatter> by the pattern each writes */
+    private array $dates = [];
 
     /** @param string $language a bare one ('uk'); {@see ofConsole()} for the person's own, {@see ofVisitor()} before there is one */
     public function __construct(private readonly string $language = self::ENGLISH) {}
@@ -137,14 +138,26 @@ final class OsWords
     /** A moment, in UTC, as the language writes it: "24 Dec 2026, 15:04 UTC". */
     public function when(\DateTimeImmutable $at): string
     {
+        return $this->written($at, 'd MMM y, HH:mm', 'j M Y, H:i') . ' UTC';
+    }
+
+    /** Its day in UTC, where the hour does not matter: "24 Dec 2026". */
+    public function day(\DateTimeImmutable $at): string
+    {
+        return $this->written($at, 'd MMM y', 'j M Y');
+    }
+
+    /** @param string $english the same for date(), which knows no other language */
+    private function written(\DateTimeImmutable $at, string $pattern, string $english): string
+    {
         $at = $at->setTimezone(new \DateTimeZone('UTC'));
         $said = false;
         if ($this->lang() !== self::ENGLISH && class_exists(\IntlDateFormatter::class)) {
-            $this->dates ??= new \IntlDateFormatter($this->lang(), \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, 'UTC', null, 'd MMM y, HH:mm');
-            $said = $this->dates->format($at);
+            $this->dates[$pattern] ??= new \IntlDateFormatter($this->lang(), \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, 'UTC', null, $pattern);
+            $said = $this->dates[$pattern]->format($at);
         }
 
-        return ($said === false ? $at->format('j M Y, H:i') : $said) . ' UTC';
+        return $said === false ? $at->format($english) : $said;
     }
 
     /**

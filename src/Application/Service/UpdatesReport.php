@@ -6,6 +6,10 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Support\ProjectRoot;
 use Semitexa\Orm\Application\Service\Connection\ConnectionRegistry;
+use Semitexa\Update\Application\Service\Changelog\PackageChangelogReader;
+use Semitexa\Update\Application\Service\Packaging\Releases\Support\InstalledSemitexaPackageReader;
+use Semitexa\Update\Application\Service\RunJournalRepository;
+use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 
 /**
  * Read-only aggregation behind the OS "Updates / What's new" surface: current
@@ -13,36 +17,32 @@ use Semitexa\Orm\Application\Service\Connection\ConnectionRegistry;
  * their release notes. Data comes from the semitexa/update run journal and
  * per-package CHANGELOG.md files.
  *
- * semitexa/update is a soft dependency: when the package is not installed the
- * report degrades to `available: false` instead of failing — the OS shell
- * stays usable on stripped-down installs.
+ * It holds data, no sentences: the window says it in the language of the
+ * console, the skill in the assistant's.
+ *
+ * @phpstan-type Run array{id: string, started_at: string, kind: string, actor: ?string, outcome: string, failed_stage: ?string, deltas: int, patches: int, duration_ms: ?int}
+ * @phpstan-type Change array{at: string, package: string, from: ?string, to: string, outcome: string}
+ * @phpstan-type Note array{package: string, version: string, date: ?string, body: string}
+ * @phpstan-type Report array{updater_version: ?string, packages: int, release_dates: list<string>, last_run: ?Run, runs: list<Run>, changes: list<Change>, notes: list<Note>}
  */
 final class UpdatesReport
 {
-    /**
-     * @return array<string, mixed>
-     */
+    /** @return Report */
     public function build(int $historyLimit = 10): array
     {
-        if (!class_exists(\Semitexa\Update\Application\Service\RunJournalRepository::class)) {
-            return ['available' => false];
-        }
-
         $projectRoot = ProjectRoot::get();
 
         $report = [
-            'available'       => true,
-            'updater_version' => \Semitexa\Update\Application\Service\UpdateRunnerFactory::installedUpdaterVersion(),
+            'updater_version' => UpdateRunnerFactory::installedUpdaterVersion(),
             'packages'        => 0,
-            'release_set'     => null,
+            'release_dates'   => [], // of the releases the installed packages come from: one, unless they are mixed
             'last_run'        => null,
             'runs'            => [],
             'changes'         => [],
             'notes'           => [],
         ];
 
-        $installed = (new \Semitexa\Update\Application\Service\Packaging\Releases\Support\InstalledSemitexaPackageReader())
-            ->read($projectRoot);
+        $installed = (new InstalledSemitexaPackageReader())->read($projectRoot);
         $report['packages'] = count($installed);
         if ($installed !== []) {
             $dates = array_values(array_unique(array_map(
@@ -50,18 +50,18 @@ final class UpdatesReport
                 $installed,
             )));
             sort($dates);
-            $report['release_set'] = count($dates) === 1 ? $dates[0] : 'mixed: ' . implode(', ', $dates);
+            $report['release_dates'] = $dates;
         }
 
         try {
             $adapter = (new ConnectionRegistry())->manager('default')->getAdapter();
-            $journal = new \Semitexa\Update\Application\Service\RunJournalRepository($adapter);
+            $journal = new RunJournalRepository($adapter);
             $records = $journal->findRecent($historyLimit);
         } catch (\Throwable) {
             $records = [];
         }
 
-        $reader = new \Semitexa\Update\Application\Service\Changelog\PackageChangelogReader($projectRoot);
+        $reader = new PackageChangelogReader($projectRoot);
         $seenDelta = [];
         foreach ($records as $i => $run) {
             $row = [
