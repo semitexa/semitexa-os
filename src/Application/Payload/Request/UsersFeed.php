@@ -9,6 +9,7 @@ use Semitexa\Crud\Application\Payload\Request\CollectionFeed;
 use Semitexa\Crud\Attribute\AsProtectedFeed;
 use Semitexa\Crud\Domain\Model\FeedPaging;
 use Semitexa\Orm\Query\ResourceModelQuery;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Application\Ui\Form\UsersFields;
 use Semitexa\Os\Domain\Contract\OsStaffSurfaceInterface;
@@ -33,10 +34,14 @@ use Semitexa\PlatformUi\Domain\Model\Field\UiField;
 )]
 final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
 {
+    /** @var list<UiField>|null the account's own, for every row of the page */
+    private ?array $account = null;
+
     public function fields(): array
     {
-        $fields = self::accountFields();
-        foreach (UsersExtensions::columns() as [, $field]) {
+        $words = OsWords::ofConsole();
+        $fields = self::accountFields($words);
+        foreach ($words->during(UsersExtensions::columns(...)) as [, $field]) {
             // A module's column is shown, never sorted, filtered or searched: no column of
             // platform_user holds it, so the query could not.
             $fields[] = $field->readOnly()->sortable(false)->filterable(false)->searchable(false);
@@ -48,7 +53,7 @@ final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
     /** One account as one row: the columns platform_user holds; the modules' are added per page. */
     public function row(object $model, UiFieldSet $fields): array
     {
-        return parent::row($model, new UiFieldSet(self::accountFields()));
+        return parent::row($model, new UiFieldSet($this->account ??= self::accountFields(new OsWords())));
     }
 
     /** The modules' columns, one call per column for the whole page. */
@@ -58,14 +63,20 @@ final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
         foreach ($models as $model) {
             $ids[] = $model instanceof PlatformUserResourceModel ? $model->id : '';
         }
-        foreach (UsersExtensions::columns() as [$column, $field]) {
-            $name = $field->name;
-            try {
-                $values = $column->values(array_values(array_filter($ids, static fn (string $id): bool => $id !== '')));
-            } catch (\Throwable $e) {
-                UsersExtensions::failed($column, $e);
-                $values = [];
+        $added = OsWords::ofConsole()->during(static function () use ($ids): array {
+            $added = [];
+            foreach (UsersExtensions::columns() as [$column, $field]) {
+                try {
+                    $added[$field->name] = $column->values(array_values(array_filter($ids, static fn (string $id): bool => $id !== '')));
+                } catch (\Throwable $e) {
+                    UsersExtensions::failed($column, $e);
+                    $added[$field->name] = [];
+                }
             }
+
+            return $added;
+        });
+        foreach ($added as $name => $values) {
             foreach ($ids as $i => $id) {
                 $rows[$i][$name] = $values[$id] ?? null;
             }
@@ -75,17 +86,19 @@ final class UsersFeed extends CollectionFeed implements OsStaffSurfaceInterface
     }
 
     /** @return list<UiField> */
-    private static function accountFields(): array
+    private static function accountFields(OsWords $words): array
     {
+        $label = static fn (string $key): string => $words->say('os.users.' . $key);
+
         return [
             Field::id()->hideOnList(),
-            Field::email('email')->searchable()->sortable(),
-            Field::text('displayName')->label('Name')->searchable()->sortable(),
-            Field::choice('role', UsersFields::ROLES)->filterable()->sortable(),
-            Field::choice('status', UsersFields::SHOWN_STATUSES)->filterable()->sortable(),
-            Field::text('tenantId')->label('Site')->filterable()->sortable(),
-            Field::datetime('lastLoginAt')->label('Last sign-in')->sortable(),
-            Field::datetime('createdAt')->label('Created')->sortable(),
+            Field::email('email')->label($label('email'))->searchable()->sortable(),
+            Field::text('displayName')->label($label('name'))->searchable()->sortable(),
+            Field::choice('role', UsersFields::roles($words))->label($label('role'))->filterable()->sortable(),
+            Field::choice('status', UsersFields::shownStatuses($words))->label($label('status'))->filterable()->sortable(),
+            Field::text('tenantId')->label($label('site'))->filterable()->sortable(),
+            Field::datetime('lastLoginAt')->label($label('last-sign-in'))->sortable(),
+            Field::datetime('createdAt')->label($label('created'))->sortable(),
         ];
     }
 

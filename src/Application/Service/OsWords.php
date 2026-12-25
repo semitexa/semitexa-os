@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Locale\Context\LocaleContextStore;
+use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
 
 /**
@@ -129,6 +130,48 @@ final class OsWords
         return $texts;
     }
 
+    /**
+     * Why platform-user leaves an account as it is, or lets nobody work as its user.
+     *
+     * @param array<string, int|string> $params what the sentence names, as its exception carries it
+     */
+    public function why(AccountRefusal $refusal, array $params = []): string
+    {
+        return $this->say('os.users.refused.' . $refusal->value, $params, $refusal->message($params));
+    }
+
+    /**
+     * The whole page in this language, from here on: its components, and what modules put on it, speak
+     * the request's. Its addresses name no language, as none of the console's do: the site itself may
+     * not speak it (SEMITEXA_OS_LOCALE), and the console's own answers read this person's setting again.
+     */
+    public function throughoutThePage(): self
+    {
+        LocaleContextStore::setLocale($this->lang());
+        LocaleContextStore::setUrlPrefixEnabled(false);
+
+        return $this;
+    }
+
+    /**
+     * What $asked answers while the request speaks this language: a module says its column's name, or
+     * what its button did, in the request's.
+     *
+     * @template T
+     * @param \Closure(): T $asked
+     * @return T
+     */
+    public function during(\Closure $asked): mixed
+    {
+        $before = LocaleContextStore::getLocale();
+        LocaleContextStore::setLocale($this->lang());
+        try {
+            return $asked();
+        } finally {
+            LocaleContextStore::setLocale($before);
+        }
+    }
+
     /** For `<html lang>`: the language these texts are in, which is not the person's where the console has none in it. */
     public function lang(): string
     {
@@ -145,6 +188,16 @@ final class OsWords
     public function day(\DateTimeImmutable $at): string
     {
         return $this->written($at, 'd MMM y', 'j M Y');
+    }
+
+    /** From one moment to another, in UTC: "24 Dec 2026, 15:04 – 16:04 UTC", with the second day where it is another. */
+    public function span(\DateTimeImmutable $from, \DateTimeImmutable $until): string
+    {
+        $end = $this->day($from) === $this->day($until)
+            ? $until->setTimezone(new \DateTimeZone('UTC'))->format('H:i') . ' UTC'
+            : $this->when($until);
+
+        return substr($this->when($from), 0, -strlen(' UTC')) . ' – ' . $end;
     }
 
     /** @param string $english the same for date(), which knows no other language */

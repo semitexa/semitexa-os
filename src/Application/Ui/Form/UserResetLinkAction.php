@@ -10,10 +10,12 @@ use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\PasswordResetService;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\PlatformUi\Application\Service\Submit\UiFormSubmitActionInterface;
 use Semitexa\PlatformUi\Attribute\AsFormSubmitAction;
 use Semitexa\PlatformUi\Domain\Model\Event\UiFormSubmitActionContext;
@@ -49,35 +51,36 @@ final class UserResetLinkAction implements UiFormSubmitActionInterface
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        $words = OsWords::ofConsole();
         if (!$this->access->opens(UsersAppPayload::class)) {
-            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.closed'));
         }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';
         $user = $id !== '' ? $this->users->findById($id) : null;
         if ($user === null || !UserAdministration::maySee($visitor, $user->getRole()->value, $user->getTenantId())) {
-            return UiFormSubmitActionResult::rejected('There is no such user.');
+            return UiFormSubmitActionResult::rejected($words->why(AccountRefusal::NoSuchUser));
         }
-        $refusal = UserAdministration::refusal(
+        $refusal = UserAdministration::whyNot(
             $visitor,
             ['id' => $user->getId(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value, 'tenantId' => $user->getTenantId()],
             null,
             null,
         );
         if ($refusal !== []) {
-            return UiFormSubmitActionResult::rejected(reset($refusal));
+            return UiFormSubmitActionResult::rejected($words->why(reset($refusal)));
         }
         // The service answers alike for every address, sent or not: what the card shows can be said here.
         if (!$user->getStatus()->canAuthenticate()) {
-            return UiFormSubmitActionResult::rejected('No link is sent to an account that cannot sign in: make it active first.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.link-for-active'));
         }
         try {
             $this->resets->request($user->getEmail(), $user->getTenantId());
         } catch (\LogicException) {
-            return UiFormSubmitActionResult::rejected('Password reset has no mailer: set PLATFORM_USER_RESET_URL.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.link-no-mailer'));
         }
 
-        return UiFormSubmitActionResult::accepted('Reset link requested. None is sent past the limit of links per account, or while mail is down; the log names a mail failure.');
+        return UiFormSubmitActionResult::accepted($words->say('os.users.said.link-requested'));
     }
 }

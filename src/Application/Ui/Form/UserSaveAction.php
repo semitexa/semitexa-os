@@ -11,6 +11,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
@@ -19,6 +20,7 @@ use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
 use Semitexa\Platform\User\Domain\Exception\EmailChangeRefusedException;
@@ -70,28 +72,31 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
 
     public function fields(): array
     {
+        $words = OsWords::ofConsole();
+
         return [
-            Field::text('displayName')->label('Name')->rule(['maxLength', 255]),
-            Field::email('email')->label('Email')->rule(['maxLength', 255])
-                ->help('What they sign in with. Reset links sent to the old address stop working.'),
-            Field::choice('role', UsersFields::ROLES)->required(),
+            Field::text('displayName')->label($words->say('os.users.name'))->rule(['maxLength', 255]),
+            Field::email('email')->label($words->say('os.users.email'))->rule(['maxLength', 255])
+                ->help($words->say('os.users.email-help')),
+            Field::choice('role', UsersFields::roles($words))->label($words->say('os.users.role'))->required(),
             // Not required: an account whose email is not confirmed is neither, and stays so until one is chosen.
-            Field::choice('status', UsersFields::STATUSES)
-                ->help('A disabled account cannot sign in; it is signed out everywhere.'),
+            Field::choice('status', UsersFields::statuses($words))->label($words->say('os.users.status'))
+                ->help($words->say('os.users.status-help')),
         ];
     }
 
     public function handle(UiFormSubmitActionContext $context): UiFormSubmitActionResult
     {
+        $words = OsWords::ofConsole();
         if (!$this->access->opens(UsersAppPayload::class)) {
-            return UiFormSubmitActionResult::rejected('Users is not open to your account.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.closed'));
         }
         $visitor = AuthContextStore::getUser();
         $visitor = $visitor instanceof UserPrincipal ? $visitor : null;
         $id = is_string($context->props['userId'] ?? null) ? $context->props['userId'] : '';
         $user = $id !== '' ? $this->users->findById($id) : null;
         if ($user === null || !UserAdministration::maySee($visitor, $user->getRole()->value, $user->getTenantId())) {
-            return UiFormSubmitActionResult::rejected('There is no such user.');
+            return UiFormSubmitActionResult::rejected($words->why(AccountRefusal::NoSuchUser));
         }
 
         $values = (new UiFieldSet($this->fields()))->cast($context->values);
@@ -102,26 +107,24 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
 
         // The card may be old: what it shows of an email, a role or a status someone changed since is not a request to change it back.
         if ($email !== $user->getEmail() && ($context->props['shownEmail'] ?? null) !== $user->getEmail()) {
-            return UiFormSubmitActionResult::rejected('Not saved: the email was changed since this card was opened. Reopen the card and try again.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.email-changed'));
         }
         if (($role !== $user->getRole() && ($context->props['shownRole'] ?? null) !== $user->getRole()->value)
             || ($status !== $user->getStatus() && ($context->props['shownStatus'] ?? null) !== $user->getStatus()->value)) {
-            return UiFormSubmitActionResult::rejected('Not saved: the role or status was changed since this card was opened. Reopen the card and try again.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.role-changed'));
         }
 
-        $refusal = UserAdministration::refusal(
+        $refusal = UserAdministration::whyNot(
             $visitor,
             ['id' => $user->getId(), 'role' => $user->getRole()->value, 'status' => $user->getStatus()->value, 'tenantId' => $user->getTenantId()],
             $role->value,
             $status->value,
         );
-        if ($refusal !== []) {
-            return UiFormSubmitActionResult::rejected('Not saved.')->withFieldErrors($refusal);
+        if ($email !== $user->getEmail() && $refusal === [] && ($why = AccountEmail::whyNot($visitor, $user)) !== null) {
+            $refusal = ['email' => $why];
         }
-
-        $refusal = $email === $user->getEmail() ? null : AccountEmail::refusal($visitor, $user);
-        if ($refusal !== null) {
-            return UiFormSubmitActionResult::rejected('Not saved.')->withFieldErrors(['email' => $refusal]);
+        if ($refusal !== []) {
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.not-saved'))->withFieldErrors(array_map($words->why(...), $refusal));
         }
 
         $changed = $user;
@@ -132,7 +135,7 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             $changed = $changed->withRole($role);
         }
         if ($changed === $user && $status === $user->getStatus() && $email === $user->getEmail()) {
-            return UiFormSubmitActionResult::accepted('Nothing to change.');
+            return UiFormSubmitActionResult::accepted($words->say('os.users.said.nothing-to-change'));
         }
         try {
             // Before letting the account back in: no request need have come while it was off to end them.
@@ -154,12 +157,12 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
                 $this->endAllOf($user);
             }
         } catch (EmailChangeRefusedException $e) {
-            return UiFormSubmitActionResult::rejected('Not saved.')->withFieldErrors(['email' => $e->getMessage()]);
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.not-saved'))->withFieldErrors(['email' => $words->why($e->why)]);
         } catch (StaleAggregateException) {
-            return UiFormSubmitActionResult::rejected('Someone changed this user meanwhile: reopen the card and try again.');
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.changed-meanwhile'));
         }
 
-        $saved = UiFormSubmitActionResult::accepted('Saved.');
+        $saved = UiFormSubmitActionResult::accepted($words->say('os.users.said.saved'));
 
         // The card names the email, role and status it shows, so a page showing the old ones is loaded again.
         return $email === $user->getEmail() && $role === $user->getRole() && $status === $user->getStatus()

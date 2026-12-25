@@ -12,7 +12,8 @@ use Semitexa\Core\Attribute\Capability;
  * more of UsersColumnInterface (a column of the grid), UserCardSectionInterface
  * (a section of a user's card) and UserCardActionInterface (a button on the
  * card); it is resolved per request, so its injections are the visitor's.
- * Lower order comes first.
+ * Lower order comes first. It is asked for its texts while the request speaks
+ * the language of the visitor's console, so what it translates is in that.
  *
  *     #[AsService]
  *     #[AsUsersExtension(order: 10)]

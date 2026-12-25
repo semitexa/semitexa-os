@@ -148,7 +148,9 @@ class OsPersonalTokens
             }
 
             return $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name, $days === null ? null : new \DateTimeImmutable('+' . $days . ' days'));
-        } catch (\InvalidArgumentException|ActRefusedException $e) {
+        } catch (ActRefusedException $e) {
+            throw new \RuntimeException(OsWords::ofConsole()->why($e->why, $e->params), 0, $e);
+        } catch (\InvalidArgumentException $e) {
             throw new \RuntimeException($e->getMessage(), 0, $e);
         }
     }
