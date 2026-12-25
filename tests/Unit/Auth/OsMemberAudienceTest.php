@@ -27,6 +27,9 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Core\Pipeline\Exception\AccessDeniedException;
 use Semitexa\Core\Pipeline\RequestPipelineContext;
+use Semitexa\Core\Tool\AppCatalog;
+use Semitexa\Core\Tool\AppWindow;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolAudience;
 use Semitexa\Os\Application\Payload\Request\ApproveSkillPayload;
@@ -44,6 +47,7 @@ use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
@@ -239,6 +243,43 @@ final class OsMemberAudienceTest extends TestCase
         $payload = new OpenDialogPayload();
         $payload->setHref('https://elsewhere.test/os/app/settings?ref=1');
         self::assertArrayHasKey('href', $payload->validate());
+    }
+
+    /**
+     * A link may name a window its app declares (#[AppWindow]), with a record or without one, and the
+     * window's page is told which it is. `window` of any other page means what it meant there.
+     */
+    #[Test]
+    public function a_link_to_a_window_an_app_declares_opens_that_window(): void
+    {
+        $catalog = (new \ReflectionProperty(CurrentAppAccess::class, 'catalog'))->getValue();
+        CurrentAppAccess::useCatalog(new AppCatalog(classes: [OsAudienceFixtureSettingsWithWindows::class]));
+        try {
+            $this->signIn(UserRole::Admin, 'a1');
+            $handler = $this->dialogOpener(new PlatformUser(id: 'a1', email: 'a1@example.test', passwordHash: 'x', tenantId: 'museum', role: UserRole::Admin));
+            (new \ReflectionProperty($handler, 'graph'))->setValue($handler, $this->createMock(\Semitexa\Weave\Domain\Contract\GraphStoreInterface::class));
+
+            $opened = [];
+            foreach (['?ref=42&window=quick', '?window=quick', '?ref=42&window=30d', '?window=30d', '?window[]=quick', '?window='] as $asked) {
+                $payload = new OpenDialogPayload();
+                $payload->setHref('/os/app/settings' . $asked);
+                $answer = $handler->handle($payload, new ResourceResponse());
+                $said = json_decode((string) $answer->getContent(), true);
+                self::assertIsArray($said);
+                $opened[$asked] = is_array($said['dialog'] ?? null) ? $said['dialog']['entry'] : $answer->getStatusCode();
+            }
+        } finally {
+            CurrentAppAccess::useCatalog($catalog instanceof AppCatalog ? $catalog : null);
+        }
+
+        self::assertSame([
+            '?ref=42&window=quick' => '/os/app/settings?ref=42&window=quick',
+            '?window=quick' => '/os/app/settings?window=quick',
+            '?ref=42&window=30d' => '/os/app/settings?ref=42',
+            '?window=30d' => 422,
+            '?window[]=quick' => 422,
+            '?window=' => 422,
+        ], $opened);
     }
 
     private function dialogOpener(PlatformUser $user): OpenDialogHandler
@@ -542,5 +583,12 @@ final class OsMemberAudienceTest extends TestCase
 
 #[AsTool(name: 'audience-member-tool', audience: ToolAudience::Members)]
 final class OsAudienceFixtureMemberTool
+{
+}
+
+/** Settings as it is, with one window more. */
+#[AsApp(name: 'Settings', title: 'Settings', entry: '/os/app/settings')]
+#[AppWindow('quick', buttons: ['save'])]
+final class OsAudienceFixtureSettingsWithWindows
 {
 }

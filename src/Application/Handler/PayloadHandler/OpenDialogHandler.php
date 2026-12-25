@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Payload\Request\OpenDialogPayload;
 use Semitexa\Os\Application\Service\OpenDialogStore;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 
 /**
@@ -52,9 +53,10 @@ final class OpenDialogHandler implements TypedHandlerInterface
             ? SkillManifest::emptyFor(['ui'])
             : $this->skills->manifestFor($scope, ['ui']);
         $ref = $payload->getRef();
+        $window = '';
         $link = trim($skill) === '' && $payload->getHref() !== '';
         if ($link) {
-            [$skill, $ref] = self::fromHref($manifest->skills(), $payload->getHref());
+            [$skill, $ref, $window] = self::fromHref($manifest->skills(), $payload->getHref());
         }
         $entry = $manifest->findSkill($skill);
         $staff = !isset($this->access) || $this->access->isStaff();
@@ -106,6 +108,11 @@ final class OpenDialogHandler implements TypedHandlerInterface
             }
         }
 
+        // Which window of the app it is: its page asks how that one behaves (#[AppWindow]).
+        if ($window !== '') {
+            $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'window=' . rawurlencode($window);
+        }
+
         $path = trim($payload->getPath());
         if ($path !== '') {
             $entryUrl .= (str_contains($entryUrl, '?') ? '&' : '?') . 'path=' . rawurlencode($path);
@@ -133,27 +140,32 @@ final class OpenDialogHandler implements TypedHandlerInterface
     }
 
     /**
-     * The app a link belongs to and the record it names: the UI app whose entry
-     * is the link's path, and its `ref`. Only a link carrying a ref opens a
-     * window this way; anything else answers no app.
+     * The app a link belongs to, the record it names and the window: the UI app
+     * whose entry is the link's path, its `ref`, and its `window` where the app
+     * declares one of that name (another page's `?window=30d` is its own affair).
+     * Only a link carrying one of the two opens a window this way; anything else
+     * answers no app.
      *
      * @param list<\Semitexa\Assistant\Domain\Model\SkillEntry> $skills
-     * @return array{0: string, 1: string}
+     * @return array{0: string, 1: string, 2: string}
      */
     private static function fromHref(array $skills, string $href): array
     {
         $path = (string) parse_url($href, PHP_URL_PATH);
         parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
         $ref = is_string($query['ref'] ?? null) ? trim($query['ref']) : '';
-        if ($path === '' || $ref === '') {
-            return ['', ''];
+        $window = is_string($query['window'] ?? null) ? $query['window'] : '';
+        if ($path === '' || ($ref === '' && $window === '')) {
+            return ['', '', ''];
         }
         foreach ($skills as $skill) {
             if ($skill->isUi() && is_string($skill->entry) && (string) parse_url($skill->entry, PHP_URL_PATH) === $path) {
-                return [$skill->name, $ref];
+                $window = CurrentAppAccess::catalog()->window($skill->name, $window)->name;
+
+                return $ref === '' && $window === '' ? ['', '', ''] : [$skill->name, $ref, $window];
             }
         }
 
-        return ['', ''];
+        return ['', '', ''];
     }
 }

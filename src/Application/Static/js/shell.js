@@ -1754,14 +1754,50 @@
             post('/os/preferences', { chill_activity: activity, chill_skill: skill || '' });
         }
         async function dialogState(id, state) { await post('/os/dialog/state', { id, state }); await fetchDialogs(); render(); }
+        /** The window and every one opened from it, and from those: they close together, here as on the server. */
+        function withOpened(id) {
+            const all = [id];
+            for (let i = 0; i < all.length; i++) S.dialogs.forEach((d) => { if (d.parentId === all[i] && !all.includes(d.id)) all.push(d.id); });
+            return all;
+        }
+        // A window's page says on its root that it holds changes nobody saved (app-window-unsaved.js).
+        // A frame taken off the page is asked nothing by the browser, so the shell asks.
+        function holdsUnsaved(id) {
+            const frame = wmLayer.querySelector('.os-win[data-id="' + id + '"] iframe');
+            try { return frame.contentDocument.documentElement.hasAttribute('data-unsaved'); } catch (err) { return false; } // another origin (a web app)
+        }
+        /** The cross of a window, or Cancel on its page: asked about first when it, or one it opened, holds unsaved changes. */
+        async function closeWindow(id) {
+            const unsaved = withOpened(id).filter(holdsUnsaved);
+            if (unsaved.length === 0 || await mayLose(unsaved)) { await dialogClose(id); return; }
+            const d = S.dialogs.find((x) => x.id === unsaved[0]);
+            if (d && d.state === 'minimized') await dialogState(d.id, 'normal');
+            focusDialog(unsaved[0]);
+        }
+        /** Resolves to whether these windows may go with what was typed in them. */
+        function mayLose(ids) {
+            return new Promise((answer) => {
+                const ask = document.createElement('dialog');
+                ask.className = 'os-ask';
+                ask.setAttribute('aria-labelledby', 'os-unsaved-title');
+                ask.innerHTML = '<h2 id="os-unsaved-title">' + esc(t('unsaved_title', 'Close without saving?')) + '</h2>'
+                    + '<p>' + esc(t('unsaved_lead', 'There are unsaved changes:')) + '</p>'
+                    + '<ul>' + S.dialogs.filter((d) => ids.includes(d.id)).map((d) => '<li>' + esc(titleOf(d)) + '</li>').join('') + '</ul>'
+                    + '<form method="dialog" class="os-ask__actions">'
+                    + '<button value="close">' + esc(t('unsaved_close', 'Close without saving')) + '</button>'
+                    + '<button class="is-primary" autofocus>' + esc(t('unsaved_stay', 'Stay')) + '</button></form>';
+                ask.addEventListener('close', () => { ask.remove(); answer(ask.returnValue === 'close'); });
+                document.body.appendChild(ask);
+                ask.showModal();
+            });
+        }
         async function dialogClose(id) {
             delete S.pos[id]; delete winZ[id]; delete S.titles[id];
             const r = await post('/os/dialog/close', { id });
             if (r && r.ok === true) {
                 // Off screen from the answer itself, with all it opened, as the server closed them: the
                 // list may be slow or fail, and a window it opened may still be on its way.
-                const closed = [id];
-                for (let i = 0; i < closed.length; i++) S.dialogs.forEach((d) => { if (d.parentId === closed[i] && !closed.includes(d.id)) closed.push(d.id); });
+                const closed = withOpened(id);
                 S.dialogs = S.dialogs.filter((d) => !closed.includes(d.id));
                 dialogsKnown = ++dialogsAsked;
                 render();
@@ -1799,9 +1835,9 @@
                 + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(dir => '<div class="os-win__rs" data-dir="' + dir + '"></div>').join('');
             node.addEventListener('mousedown', () => focusDialog(d.id));
             watchClosedApp(node.querySelector('iframe'));
-            // A window opened at a record (?ref=) is named after the record: its
-            // page's own <title>, so five open user cards are told apart.
-            if (typeof d.entry === 'string' && /[?&]ref=/.test(d.entry)) {
+            // A window opened at a record (?ref=), or one of an app's own (?window=), is named after
+            // it: its page's own <title>, so five open user cards are told apart.
+            if (typeof d.entry === 'string' && /[?&](ref|window)=/.test(d.entry)) {
                 const frame = node.querySelector('iframe');
                 frame.addEventListener('load', () => {
                     let title = '';
@@ -2035,7 +2071,7 @@
             if (t.dataset.act === 'dlg-min') dialogState(id, 'minimized');
             else if (t.dataset.act === 'dlg-max') dialogState(id, 'maximized');
             else if (t.dataset.act === 'dlg-restore') dialogState(id, 'normal');
-            else if (t.dataset.act === 'dlg-close') dialogClose(id);
+            else if (t.dataset.act === 'dlg-close') closeWindow(id);
         });
 
         // ---------- events ----------
@@ -2156,18 +2192,18 @@
                 if (m.locale) refreshPrefs(); // another language: the server is asked which, and the page is loaded again
                 render();
             }
-            // A window asks to open a record of an app (a link with ?ref=, see
-            // app-window-links.js) as its own child window. Only a window of
-            // this shell, from this origin, may ask; one the server cannot map
-            // to an app is followed by the page that asked, which knows whether the
-            // person has gone elsewhere since.
-            if (m && m.type === 'os:open-dialog' && e.origin === window.location.origin && typeof m.href === 'string') {
-                let parentId = null, ours = false;
-                wmLayer.querySelectorAll('.os-win').forEach((w) => {
-                    const f = w.querySelector('iframe');
-                    if (f && f.contentWindow === e.source) { parentId = w.dataset.id || null; ours = true; }
-                });
-                if (!ours) return;
+            // Only a window of this shell, from this origin, may ask for what follows.
+            const from = e.origin === window.location.origin
+                ? Array.from(wmLayer.querySelectorAll('.os-win')).find((w) => w.querySelector('iframe').contentWindow === e.source) : null;
+            if (!m || !from) return;
+            const parentId = from.dataset.id;
+            // Cancel in a form that fills the window (app-window-unsaved.js).
+            if (m.type === 'os:close-dialog') closeWindow(parentId);
+            // A record of an app, or a window it names (a link with ?ref= or ?window=, see
+            // app-window-links.js), as a child window of the one that asks. A link the server cannot
+            // map to an app is followed by the page that asked, which knows whether the person has
+            // gone elsewhere since.
+            if (m.type === 'os:open-dialog' && typeof m.href === 'string') {
                 let to;
                 try { to = new URL(m.href, window.location.href); } catch (err) { return; }
                 if (to.origin !== window.location.origin) return;
@@ -2235,8 +2271,8 @@
             const tabs = new BroadcastChannel('semitexa-os-acting');
             tabs.onmessage = (e) => {
                 if (e.data === actsAs()) return;
-                // It goes now: whose desktop this is comes before a new token some window shows.
-                wmLayer.querySelectorAll('iframe').forEach((f) => { try { f.contentDocument.documentElement.removeAttribute('data-keep'); } catch (err) {} }); // a page of another origin
+                // It goes now: whose desktop this is comes before a new token some window shows, or a text nobody saved.
+                wmLayer.querySelectorAll('iframe').forEach((f) => { try { ['data-keep', 'data-unsaved'].forEach((held) => f.contentDocument.documentElement.removeAttribute(held)); } catch (err) {} }); // a page of another origin
                 window.location.reload();
             };
             const tell = () => tabs.postMessage(actsAs());

@@ -34,6 +34,7 @@ use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSiteAddress;
+use Semitexa\Os\Application\Service\OsWindowTwigExtension;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Application\Ui\Form\UserAgentRevokeAction;
@@ -595,11 +596,12 @@ final class UsersLanguageTest extends TestCase
         $loader = new FilesystemLoader();
         $loader->addPath(self::VIEW . '/templates', 'project-layouts-Os');
         $twig = new Environment($loader, ['strict_variables' => true, 'cache' => false]);
-        foreach (['ui_page_sse_session_meta', 'semantic_head', 'asset_head', 'asset_body', 'inject_scripts', 'theme_skin_css', 'asset'] as $function) {
+        foreach (['ui_page_sse_session_meta', 'semantic_head', 'asset_head', 'asset_body', 'asset_require', 'inject_scripts', 'theme_skin_css', 'asset'] as $function) {
             $twig->addFunction(new TwigFunction($function, static fn (): string => ''));
         }
         $twig->addFunction(new TwigFunction('theme_info', static fn (): array => []));
         $twig->addFunction(new TwigFunction('locale', LocaleContextStore::getLocale(...)));
+        $twig->addFunction(new TwigFunction('os_window', new OsWindowTwigExtension()->window(...)));
         $twig->addFunction(new TwigFunction('ui_form_fields', static fn (string $action): array => $action === UserSaveAction::NAME ? new UserSaveAction()->fields() : []));
         $twig->addFunction(new TwigFunction('ui_field_props', static fn (UiField $field): array => ['label' => $field->label, 'help' => $field->help, 'options' => $field->options]));
         $twig->addFunction(new TwigFunction('component', self::component(...), ['is_safe' => ['html']]));

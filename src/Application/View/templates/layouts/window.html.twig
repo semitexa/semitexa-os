@@ -6,13 +6,21 @@
  #   {% extends '@project-layouts-Os/layouts/window.html.twig' %}
  #   {% block main %}{{ component('platform.grid', {endpoint: '/os/app/notes/items'}) }}{% endblock %}
  #
- # Blocks: title, head_extra, main.
+ # Blocks: title, head_extra, main, and top and bottom, which stay in place while main scrolls.
  #
- # A link to a record of an app (an href with ?ref=) opens that record in its
- # own child window of the shell (js/app-window-links.js).
+ # A table or a form alone in main fills the window by itself: filters and pages, a title and
+ # buttons stay at its edges and only rows or fields scroll (platform-ui, css/zones.css). With
+ # anything more in main the window scrolls as any page, unless one form says `main: true`.
+ #
+ # Which buttons such a form has, and whether the window asks before it closes over changes nobody
+ # saved, is declared on the app's class with #[AppWindow]; js/app-window-unsaved.js does the rest.
+ #
+ # A link to a record of an app (an href with ?ref=), or to a window it names (?window=), opens
+ # in its own child window of the shell (js/app-window-links.js).
  #}
+{% set _window = os_window() %}
 <!doctype html>
-<html lang="{{ locale()|default('en')|e('html_attr') }}" data-theme="{{ theme_info().theme|default('') }}" data-skin="{{ theme_info().skin|default('') }}">
+<html lang="{{ locale()|default('en')|e('html_attr') }}" data-theme="{{ theme_info().theme|default('') }}" data-skin="{{ theme_info().skin|default('') }}"{{ _window.asksUnsaved ? ' data-asks-unsaved' }}>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,12 +34,32 @@
     <link rel="stylesheet" href="{{ asset('css/app.css', 'os') }}">
     <script src="{{ asset('js/app-theme-sync.js', 'os') }}"></script>
     <script src="{{ asset('js/app-window-links.js', 'os') }}" defer></script>
+    <script src="{{ asset('js/app-window-unsaved.js', 'os') }}" defer></script>
     {{ inject_scripts('head') }}
     {% block head_extra %}{% endblock %}
 </head>
+{% set _top %}{% block top %}{% endblock %}{% endset %}
+{% set _bottom %}{% block bottom %}{% endblock %}{% endset %}
+{% set _framed = _top|trim is not empty or _bottom|trim is not empty %}
+{% set _buttons %}
+    {%- if _window.reset %} ui-form-reset="{{ _window.reset }}"{% endif -%}
+    {%- if _window.cancel %} ui-form-cancel="{{ _window.cancel }}"{% endif -%}
+    {%- if not _window.saves %} ui-form-save="none"{% endif -%}
+{% endset %}
 <body{{ __ssr_handle_attr|default('')|raw }} style="margin:0;padding:var(--ui-space-6);background:var(--ui-surface-page);color:var(--ui-text-primary);font-family:var(--ui-font-sans);">
-    <main sx-layout="stack" sx-gap="4">
+    <main class="os-window" ui-fill sx-layout="stack" sx-gap="4"{{ _framed ? '' : _buttons }}>
+        {% if _framed %}
+        {{ asset_require('platform-ui:css:zones') }}
+        <div ui-zones>
+            {% if _top|trim is not empty %}<div ui-zone="top">{{ _top }}</div>{% endif %}
+            <div ui-zone="middle" ui-fill sx-padding="4" sx-layout="stack" sx-gap="4"{{ _buttons }}>
+        {% endif %}
         {% block main %}{{ main|default(content|default(''))|raw }}{% endblock %}
+        {% if _framed %}
+            </div>
+            {% if _bottom|trim is not empty %}<div ui-zone="bottom">{{ _bottom }}</div>{% endif %}
+        </div>
+        {% endif %}
     </main>
     {{ asset_body() }}
     {{ inject_scripts('body') }}

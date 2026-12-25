@@ -86,10 +86,10 @@ final class OpenDialogPayload implements ValidatablePayloadInterface, OsContentS
     }
 
     /**
-     * A link inside a window to a record of an app (`/os/app/users?ref=7`): the
-     * app is the one whose entry is this path, the record its `ref`. Used when
-     * no skill is named; a link no app claims is refused, and the window that
-     * asked follows it itself.
+     * A link inside a window to a record of an app (`/os/app/users?ref=7`), or to
+     * a window the app names (`?window=quick`, #[AppWindow]): the app is the one
+     * whose entry is this path. Used when no skill is named; a link no app claims
+     * is refused, and the window that asked follows it itself.
      */
     public function getHref(): string
     {

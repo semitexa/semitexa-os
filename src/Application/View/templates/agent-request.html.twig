@@ -1,11 +1,11 @@
 {# An application asks to work as this person (OsAgentConnection). Its name is its own word: the
    address the answer goes to is shown in full beside it. Its texts are os.agent.* of the language packs. #}
 {% set w = asked.words %}
-<dialog class="os-agent" data-agent-request aria-labelledby="os-agent-title">
+<dialog class="os-ask" data-agent-request aria-labelledby="os-agent-title">
     {% if asked.refusal %}
         <h2 id="os-agent-title">{{ w['not-connected'] }}</h2>
         <p>{{ asked.refusal }}</p>
-        <form method="dialog" class="os-agent__actions"><button autofocus>{{ w.ok }}</button></form>
+        <form method="dialog" class="os-ask__actions"><button autofocus>{{ w.ok }}</button></form>
     {% else %}
         <h2 id="os-agent-title">{{ asked.client ? w.connect : w['connect-unnamed'] }}</h2>
         {% if asked.whyNot %}
@@ -16,15 +16,15 @@
         {% endif %}
         <p>{{ asked.whyNot ? w['is-at'] : w['answer-goes-to'] }} <b>{{ asked.goesTo }}</b></p>
         {% if not asked.verified %}
-            <p class="os-agent__warn">{{ w.unknown }}{% if not asked.whyNot %} {{ w['unknown-care'] }}{% endif %}</p>
+            <p class="os-ask__warn">{{ w.unknown }}{% if not asked.whyNot %} {{ w['unknown-care'] }}{% endif %}</p>
         {% endif %}
         {% if asked.whyNot %}
-        <form method="dialog" class="os-agent__actions">
+        <form method="dialog" class="os-ask__actions">
             <a href="{{ asked.back }}" rel="noreferrer">{{ w.back }}</a>
             <button autofocus>{{ w.close }}</button>
         </form>
         {% else %}
-        <form method="post" action="/os/agent" class="os-agent__actions">
+        <form method="post" action="/os/agent" class="os-ask__actions">
             {{ csrf_field() }}
             <input type="hidden" name="asked" value="{{ asked.id }}">
             <button name="answer" value="deny" data-agent-deny autofocus>{{ w.deny }}</button>

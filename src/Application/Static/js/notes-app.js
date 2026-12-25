@@ -26,13 +26,17 @@ function flash(text,ok,stays){
   s.textContent=text;s.classList.toggle('bad',!ok);s.classList.add('show');
   clearTimeout(tm);if(!stays) tm=setTimeout(function(){s.classList.remove('show')},ok?900:4000);
 }
+// keepalive outlives the page, so closing the window does not stop the last save. Such requests may carry
+// 64 KiB in all (bytes, not characters: a Cyrillic letter is two), so no other save asks for it, and a
+// longer note goes as a plain one.
+function outlives(text){return new TextEncoder().encode(JSON.stringify(text)).length<59000;}
+// What would go with the window: words that could not be saved, and a note that no closing page can send, until it
+// is saved. The desktop asks before it closes a window whose page says so (app-window-unsaved.js).
+function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==stored&&!outlives(t.value)));}
 function post(save){
   // `account` is whose page this is: the cookies are of whoever is signed in by now.
   var body=JSON.stringify({text:save.text,adopt:save.adopt,account:D.account,page:page,turn:++turn});
-  // keepalive outlives the page, so closing the window does not stop the last save. Such requests may carry
-  // 64 KiB in all (bytes, not characters: a Cyrillic letter is two), so no other save asks for it, and a
-  // longer note goes as a plain one.
-  return fetch('/os/notes',{method:'POST',keepalive:save.last&&new TextEncoder().encode(body).length<60000,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body});
+  return fetch('/os/notes',{method:'POST',keepalive:save.last&&outlives(save.text),headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body});
 }
 async function send(text,last){
   var save=going={text:text,adopt:adopts,last:!!last}, status=0, b={};
@@ -62,11 +66,12 @@ async function send(text,last){
     stored=null;
     flash(status===401?say('signed-out'):b.error||say(status?'not-saved':'offline',{status:status}),false,waits);
     if(!waits) rt=setTimeout(pump,5000);
+    mark();
     return;
   }
   pump();
 }
-function pump(){if(!going&&wanted!==stored) send(wanted);}
+function pump(){mark();if(!going&&wanted!==stored) send(wanted);}
 // Another window of theirs that was closed meanwhile may have left its last words there: they wait for the next page.
 function forget(){
   try{if(localStorage.getItem(K)===copy){localStorage.removeItem(K);localStorage.removeItem(K+'-for');}}catch(e){}
@@ -92,7 +97,7 @@ if(local&&(local===stored||(taker?taker===D.account:D.adoptDeviceNote))){
   else t.value=wanted=local;
   pump();
 }
-t.addEventListener('input',function(){clearTimeout(st);st=setTimeout(function(){wanted=t.value;pump();},500);});
+t.addEventListener('input',function(){mark();clearTimeout(st);st=setTimeout(function(){wanted=t.value;pump();},500);});
 // Closing the window within the half second, or while an earlier save is on
 // its way, would lose the last edit: it goes at once. An earlier save that was
 // not itself such a last one ends with the page, so its text goes again too.

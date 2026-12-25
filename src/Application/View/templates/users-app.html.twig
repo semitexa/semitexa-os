@@ -46,6 +46,7 @@
             {% endset %}
             {{ component('platform.form', {
                 title: words.account,
+                main: true,
                 showStatus: true,
                 showSubmit: true,
                 statusInitialMessage: card.self ? words['own-account'] : '',
