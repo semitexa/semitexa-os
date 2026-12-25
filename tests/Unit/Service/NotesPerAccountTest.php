@@ -220,6 +220,48 @@ final class NotesPerAccountTest extends TestCase
         self::assertNull($this->notes->read());
     }
 
+    /**
+     * CodeRabbit on os#91: the page sends what was typed after the old text while it does not know yet
+     * what became of that one: the word about it got lost, or the window closes before it comes.
+     */
+    #[Test]
+    public function what_became_of_the_old_note_goes_over_no_note_but_its_own_page_s(): void
+    {
+        $this->signIn('olena', UserRole::Owner);
+        $adopts = fn (string $text, int $turn): array => $this->answer($this->payload($text, adopt: true, page: 'desk', turn: $turn));
+        self::assertSame([200, ['ok' => true]], $adopts('the old one', 1));
+        self::assertSame([200, ['ok' => true]], $adopts('the old one, edited', 3));
+        self::assertSame('the old one, edited', $this->notes->read());
+        self::assertSame([200, ['ok' => true]], $adopts('the old one, ed', 2), 'overtaken by the later one of its page');
+        self::assertSame('the old one, edited', $this->notes->read());
+
+        $this->answer($this->payload('on the phone', page: 'phone', turn: 1));
+        self::assertSame([409, ['ok' => false, 'text' => 'on the phone']], $adopts('the old one, edited again', 4));
+        self::assertSame('on the phone', $this->notes->read());
+
+        // A page whose id has a digest of digits alone, which PHP keeps as a number: it knows its own note too.
+        $page = 'page 1';
+        for ($i = 2; preg_match('/^[1-9]\d{15}/', hash('sha256', $page)) !== 1; $i++) {
+            $page = "page {$i}";
+        }
+        $this->nobodyHasANote();
+        self::assertNull($this->notes->adopt('the old one', $page, 1));
+        self::assertNull($this->notes->adopt('the old one, edited', $page, 2));
+        self::assertSame('the old one, edited', $this->notes->read());
+
+        // Kept by an older version, which numbers no saves.
+        $this->nobodyHasANote();
+        $this->settings->setForUser('os', 'notes', 'before the update', 'olena');
+        self::assertSame([409, ['ok' => false, 'text' => 'before the update']], $adopts('the old one', 1));
+        self::assertSame('before the update', $this->notes->read());
+
+        // Kept already by a save that has not come to writing the note itself yet.
+        $this->signIn('ivan', UserRole::Admin);
+        $this->settings->setForUser('os', 'notes_last_save', ['text' => 'on the phone', 'turns' => ['0123456789abcdef' => 1]], 'ivan');
+        self::assertSame([409, ['ok' => false, 'text' => 'on the phone']], $adopts('the old one', 1));
+        self::assertNull($this->notes->read());
+    }
+
     #[Test]
     public function a_note_longer_than_the_cap_is_refused_and_the_saved_one_is_kept(): void
     {
@@ -300,19 +342,19 @@ final class NotesPerAccountTest extends TestCase
     public function the_numbers_of_the_pages_that_saved_last_are_kept(): void
     {
         $this->signIn('anna');
-        foreach (range(1, 12) as $page) {
+        foreach (range(1, 68) as $page) {
             $this->notes->write("from page {$page}", "page {$page}", 5);
         }
         $this->notes->write('a late one', 'page 5', 4);
-        self::assertSame('from page 12', $this->notes->read(), 'the eighth from the last');
+        self::assertSame('from page 68', $this->notes->read(), 'the 64th from the last');
         $this->notes->write('from page 5 again', 'page 5', 6);
         $this->notes->write('a late one', 'page 6', 4);
         self::assertSame('from page 5 again', $this->notes->read(), 'a page that saves again takes no other\'s place');
 
         $kept = $this->settings->getForUser('os', 'notes_last_save', 'anna');
         self::assertIsArray($kept);
-        self::assertSame([6, 5, 5, 5, 5, 5, 5, 5], array_values($kept['turns']));
-        self::assertSame(array_fill(0, 8, 16), array_map(static fn (int|string $page): int => strlen((string) $page), array_keys($kept['turns'])), 'however long a page\'s name for itself is');
+        self::assertSame([6, ...array_fill(0, 63, 5)], array_values($kept['turns']));
+        self::assertSame(array_fill(0, 64, 16), array_map(static fn (int|string $page): int => strlen((string) $page), array_keys($kept['turns'])), 'however long a page\'s name for itself is');
     }
 
     /** Both are written at once, and each waits for the database between its steps: every order of them is tried. */
@@ -322,15 +364,62 @@ final class NotesPerAccountTest extends TestCase
     public function however_the_steps_of_two_saves_fall_the_one_sent_later_stays(string $page, ?string $stays): void
     {
         $this->signIn('anna');
+        $tried = $this->inEveryOrder(
+            fn () => $this->notes->write('before'),
+            fn () => $this->notes->write('the last wo', 'desk', 1),
+            fn () => $this->notes->write('the last words', $page, 2),
+            function (array $answers, string $steps) use ($stays): void {
+                $last = $this->settings->getForUser('os', 'notes_last_save', 'anna');
+                self::assertIsArray($last);
+                self::assertContains($last['text'], ['the last wo', 'the last words']); // of two pages' either may be the last
+                self::assertSame($stays ?? $last['text'], $this->notes->read(), $steps);
+            },
+        );
+        self::assertGreaterThan(500, $tried);
+    }
+
+    /** The old text and what became of it, both on their way at once, with a note of another page between them or without. */
+    #[Test]
+    public function however_the_steps_fall_the_old_note_stays_over_no_other_page_s(): void
+    {
+        $this->signIn('olena', UserRole::Owner);
+        $old = fn (): ?string => $this->notes->adopt('the old one', 'desk', 1);
+        $nothing = static fn () => null;
+
+        $tried = $this->inEveryOrder($nothing, $old, fn (): ?string => $this->notes->adopt('the old one, edited', 'desk', 2), function (array $answers, string $steps): void {
+            self::assertSame([null, null], $answers, $steps);
+            self::assertSame('the old one, edited', $this->notes->read(), $steps);
+        });
+        self::assertGreaterThan(500, $tried);
+
+        $refused = 0;
+        $this->inEveryOrder($nothing, $old, fn () => $this->notes->write('on the phone', 'phone', 1), function (array $answers, string $steps) use (&$refused): void {
+            self::assertContains($answers[0], [null, 'on the phone'], $steps);
+            $refused += $answers[0] === null ? 0 : 1;
+            self::assertSame('on the phone', $this->notes->read(), $steps);
+        });
+        self::assertGreaterThan(100, $refused);
+
+        // Two windows opened at once have the same old text: one of them keeps it, and the other hears of it.
+        $this->inEveryOrder($nothing, $old, fn (): ?string => $this->notes->adopt('the old one, edited', 'another window', 1), function (array $answers, string $steps): void {
+            $note = $this->notes->read();
+            self::assertSame($note === 'the old one' ? [null, 'the old one'] : ['the old one, edited', null], $answers, $steps);
+        });
+    }
+
+    /**
+     * Two requests at once, once for every order their steps can fall in, each time from the start.
+     *
+     * @param \Closure(array{mixed, mixed} $answers, string $steps): void $after
+     */
+    private function inEveryOrder(\Closure $before, \Closure $one, \Closure $other, \Closure $after): int
+    {
         $orders = [[]];
         $tried = 0;
         while (($order = array_pop($orders)) !== null) {
             $this->nobodyHasANote();
-            $this->notes->write('before');
-            $saves = [
-                new \Fiber(fn () => $this->notes->write('the last wo', 'desk', 1)),
-                new \Fiber(fn () => $this->notes->write('the last words', $page, 2)),
-            ];
+            $before();
+            $saves = [new \Fiber($one), new \Fiber($other)];
             $went = [];
             while (($open = array_keys(array_filter($saves, static fn (\Fiber $save): bool => !$save->isTerminated()))) !== []) {
                 $next = $order[count($went)] ?? null;
@@ -343,29 +432,38 @@ final class NotesPerAccountTest extends TestCase
                 $went[] = $next;
                 $saves[$next]->isStarted() ? $saves[$next]->resume() : $saves[$next]->start();
             }
-            $last = $this->settings->getForUser('os', 'notes_last_save', 'anna');
-            self::assertIsArray($last);
-            self::assertContains($last['text'], ['the last wo', 'the last words']); // of two pages' either may be the last
-            self::assertSame($stays ?? $last['text'], $this->notes->read(), 'steps: ' . implode(' ', $went));
+            $after([$saves[0]->getReturn(), $saves[1]->getReturn()], 'steps: ' . implode(' ', $went));
             $tried++;
         }
-        self::assertGreaterThan(500, $tried);
+
+        return $tried;
     }
 
+    /** Wherever between its steps the account goes. */
     #[Test]
     public function a_save_whose_account_goes_meanwhile_leaves_nothing_behind(): void
     {
         $this->signIn('anna');
-        $save = new \Fiber(fn () => $this->notes->write('anna\'s plans', 'desk', 1));
-        $save->start();
-        while ($this->settings->getForUser('os', 'notes_last_save', 'anna') === null) {
-            $save->resume();
+        for ($steps = 0, $ended = false; !$ended; $steps++) {
+            $this->nobodyHasANote();
+            $save = new \Fiber(fn () => $this->notes->write('anna\'s plans', 'desk', 1));
+            $save->start();
+            while ($this->settings->getForUser('os', 'notes_last_save', 'anna') === null) {
+                $save->resume();
+            }
+            for ($step = 0; $step < $steps && !$save->isTerminated(); $step++) {
+                $save->resume();
+            }
+            $ended = $save->isTerminated();
+            $this->settings->removeForUser('os', 'notes', 'anna');
+            $this->settings->removeForUser('os', 'notes_last_save', 'anna');
+            while (!$save->isTerminated()) {
+                $save->resume();
+            }
+            self::assertNull($this->settings->getForUser('os', 'notes', 'anna'), "after step {$steps}");
+            self::assertNull($this->settings->getForUser('os', 'notes_last_save', 'anna'), "after step {$steps}");
         }
-        $this->settings->removeForUser('os', 'notes_last_save', 'anna');
-        while (!$save->isTerminated()) {
-            $save->resume();
-        }
-        self::assertNull($this->notes->read());
+        self::assertSame(4, $steps, 'before and after each of the three steps that follow');
     }
 
     #[Test]
@@ -491,9 +589,10 @@ final class NotesPerAccountTest extends TestCase
                 }
             }
 
+            /** Without waiting: neither of two saves at once writes the site's. */
             public function get(string $moduleKey, string $key): mixed
             {
-                return $this->getForUser($moduleKey, $key, '');
+                return $this->data["{$moduleKey}/{$key}@"] ?? null;
             }
 
             public function getForUser(string $moduleKey, string $key, string $userId): mixed

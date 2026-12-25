@@ -32,7 +32,7 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
     /** Whom the page was made for: {@see NotesStore::mark()}. */
     private string $account = '';
 
-    /** The text is the one an older version left in the browser: it is kept only where there is no note. */
+    /** The page has the text an older version left in the browser: {@see NotesStore::adopt()}. */
     private bool $adopt = false;
 
     /** Which page sends it, and which of its saves it is: {@see NotesStore::write()}. */

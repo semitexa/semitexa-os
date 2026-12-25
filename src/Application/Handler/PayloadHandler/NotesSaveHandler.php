@@ -30,9 +30,9 @@ final class NotesSaveHandler implements TypedHandlerInterface
         try {
             if (!$payload->isAdopt()) {
                 $this->notes->write($payload->getText(), $payload->getPage(), $payload->getTurn());
-            } elseif (!$this->notes->adopt($payload->getText())) {
+            } elseif (($note = $this->notes->adopt($payload->getText(), $payload->getPage(), $payload->getTurn())) !== null) {
                 // The page shows the note there is by now.
-                return self::json($resource, 409, ['ok' => false, 'text' => $this->notes->read() ?? '']);
+                return self::json($resource, 409, ['ok' => false, 'text' => $note]);
             }
         } catch (\InvalidArgumentException $e) {
             return self::json($resource, 422, ['ok' => false, 'error' => $e->getMessage()]);
