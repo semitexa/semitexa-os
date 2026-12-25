@@ -1,6 +1,7 @@
 /*
  * Inside a Semitexa OS window: a link to a record of an app (a same-origin
- * href carrying ?ref=) opens that record in its own child window, the way a
+ * href carrying ?ref=), or to a window the app names (?window=, #[AppWindow]),
+ * opens in its own child window, the way a
  * desktop opens a document, instead of replacing this window's page. The
  * shell asks the server which app the link belongs to; a link no app claims
  * is followed here as before. Outside the shell (no parent frame) nothing
@@ -15,7 +16,7 @@
         if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
         var url;
         try { url = new URL(a.getAttribute('href'), window.location.href); } catch (err) { return; }
-        if (url.origin !== window.location.origin || !url.searchParams.get('ref')) return;
+        if (url.origin !== window.location.origin || !(url.searchParams.get('ref') || url.searchParams.get('window'))) return;
         // As a path alone, //name/... is another host: no app's record, and the browser follows it right.
         if (url.pathname.indexOf('//') === 0) return;
         e.preventDefault();

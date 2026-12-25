@@ -57,6 +57,7 @@ __APP_HEAD__
 <script type="application/json" id="notes-data">__NOTES_DATA__</script>
 __SCRIPT_WORDS__
 <script src="__NOTES_APP_JS__"></script>
+<script src="__UNSAVED_JS__"></script>
 </body></html>
 HTML;
 
@@ -67,6 +68,7 @@ HTML;
                 '__APP_HEAD__' => OsAppHead::html(),
                 '__SCRIPT_WORDS__' => OsAppHead::words($words, 'os.notes.script.'),
                 '__NOTES_APP_JS__' => AssetManager::getUrl('js/notes-app.js', 'os'),
+                '__UNSAVED_JS__' => AssetManager::getUrl('js/app-window-unsaved.js', 'os'),
                 '__NOTES_DATA__' => $data,
             ])))
             ->setHeader('Content-Type', 'text/html; charset=utf-8')

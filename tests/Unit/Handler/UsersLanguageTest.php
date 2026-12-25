@@ -18,6 +18,7 @@ use Semitexa\Core\Tenant\DefaultTenantContextStore;
 use Semitexa\Core\Tenant\Layer\OrganizationValue;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Core\Tool\AppCatalog;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\Exception\StaleAggregateException;
@@ -34,6 +35,7 @@ use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSiteAddress;
+use Semitexa\Os\Application\Service\OsWindowTwigExtension;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Application\Ui\Form\UserAgentRevokeAction;
@@ -49,6 +51,7 @@ use Semitexa\Platform\Settings\Domain\Model\Setting;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Application\Service\PasswordResetService;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UnconfiguredPasswordResetMailer;
@@ -92,6 +95,7 @@ final class UsersLanguageTest extends TestCase
     private ?AuthenticatableInterface $userBefore = null;
 
     private mixed $extensionsBefore = null;
+    private mixed $catalogBefore = null;
 
     private string $site = '';
 
@@ -113,6 +117,7 @@ final class UsersLanguageTest extends TestCase
         $this->localesBefore = [LocaleContextStore::getLocale(), LocaleContextStore::getSupportedLocales(), LocaleContextStore::isUrlPrefixEnabled()];
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
+        $this->catalogBefore = (new \ReflectionProperty(CurrentAppAccess::class, 'catalog'))->getValue();
         $this->site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
         $read = new SettingsReadCache();
         $this->readBefore = [$read->knows($this->site, 'os', 'locale', null), $read->read($this->site, 'os', 'locale', null), $read->isWarm($this->site, 'os', null)];
@@ -170,6 +175,7 @@ final class UsersLanguageTest extends TestCase
             $read->rememberModule($this->site, 'os', null, []);
         }
         (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
+        CurrentAppAccess::useCatalog($this->catalogBefore instanceof AppCatalog ? $this->catalogBefore : null);
         AuthContextStore::setUser($this->userBefore);
         Translator::reset();
         foreach ($this->translatorBefore as $property => $value) {
@@ -595,11 +601,12 @@ final class UsersLanguageTest extends TestCase
         $loader = new FilesystemLoader();
         $loader->addPath(self::VIEW . '/templates', 'project-layouts-Os');
         $twig = new Environment($loader, ['strict_variables' => true, 'cache' => false]);
-        foreach (['ui_page_sse_session_meta', 'semantic_head', 'asset_head', 'asset_body', 'inject_scripts', 'theme_skin_css', 'asset'] as $function) {
+        foreach (['ui_page_sse_session_meta', 'semantic_head', 'asset_head', 'asset_body', 'asset_require', 'inject_scripts', 'theme_skin_css', 'asset'] as $function) {
             $twig->addFunction(new TwigFunction($function, static fn (): string => ''));
         }
         $twig->addFunction(new TwigFunction('theme_info', static fn (): array => []));
         $twig->addFunction(new TwigFunction('locale', LocaleContextStore::getLocale(...)));
+        $twig->addFunction(new TwigFunction('os_window', new OsWindowTwigExtension()->window(...)));
         $twig->addFunction(new TwigFunction('ui_form_fields', static fn (string $action): array => $action === UserSaveAction::NAME ? new UserSaveAction()->fields() : []));
         $twig->addFunction(new TwigFunction('ui_field_props', static fn (UiField $field): array => ['label' => $field->label, 'help' => $field->help, 'options' => $field->options]));
         $twig->addFunction(new TwigFunction('component', self::component(...), ['is_safe' => ['html']]));

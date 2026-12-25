@@ -16,7 +16,7 @@ final class OsWordsTest extends TestCase
     private const string SRC = __DIR__ . '/../../../src/Application';
 
     /** What the code names by its key; the desktop's own texts and the assistant's are read by their scripts. */
-    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts|updates|queues|users|units';
+    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|buttons|notes|terminal|prompts|updates|queues|users|units';
 
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];

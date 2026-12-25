@@ -160,7 +160,8 @@ final class OsAccountIsolationCoverageTest extends TestCase
 
         foreach ($discovery->getRoutes() as $route) {
             $class = is_string($route['class'] ?? null) ? $route['class'] : '';
-            if ($class !== '' && class_exists($class) && is_subclass_of($class, OsSurfacePayloadInterface::class)) {
+            // A project's own pages (App\…) are its own to answer for.
+            if (str_starts_with($class, 'Semitexa\\') && class_exists($class) && is_subclass_of($class, OsSurfacePayloadInterface::class)) {
                 $this->surfaces[$class] = (is_string($route['path'] ?? null) ? $route['path'] : '?');
             }
         }
