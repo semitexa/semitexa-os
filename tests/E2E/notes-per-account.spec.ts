@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import { signIn } from './support/shell';
 
 /**
@@ -10,33 +10,228 @@ import { signIn } from './support/shell';
  */
 test('the owner takes the device note once, and the note then lives with the account', async ({ page }) => {
     await signIn(page);
+    const note = page.locator('#n');
+    const copy = () => page.evaluate(() => [localStorage.getItem('semitexa-os-notes'), localStorage.getItem('semitexa-os-notes-for')]);
+    const left = (whose: string | null) => page.evaluate((mark) => {
+        localStorage.setItem('semitexa-os-notes', 'left by an older version');
+        if (mark === null) localStorage.removeItem('semitexa-os-notes-for');
+        else localStorage.setItem('semitexa-os-notes-for', mark);
+    }, whose);
+    const saves: { text: string; adopt: boolean }[] = [];
+    page.on('request', (r) => { if (r.url().endsWith('/os/notes') && r.method() === 'POST') saves.push(r.postDataJSON()); });
+    /** The next save is answered with this and reaches no server. */
+    const answer = (status: number, json: object) => page.route('**/os/notes', (route) => route.fulfill({ status, json }), { times: 1 });
     await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => localStorage.setItem('semitexa-os-notes', 'left by an older version'));
+
+    // It is another account's from the moment that one took it, whether its save arrived or not.
+    await left('of another account');
+    await page.reload({ waitUntil: 'load' });
+    await expect(note).toHaveValue('');
+    expect(await copy()).toEqual(['left by an older version', 'of another account']);
 
     // First visit with no note of their own: the device's text is taken and saved, and its copy
     // goes with the save, not with the word about it: here the window's words do not arrive.
+    await left(null);
     let withoutWords = 0;
     await page.route('**/js/app-words.js*', (route) => { withoutWords++; return route.abort(); }, { times: 1 });
-    const saved = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().method() === 'POST');
+    await answer(200, { ok: true });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    expect((await saved).status()).toBe(200);
-    await expect(page.locator('#n')).toHaveValue('left by an older version');
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('semitexa-os-notes'))).toBeNull();
+    await expect(note).toHaveValue('left by an older version');
+    await expect.poll(copy).toEqual([null, null]);
     expect(withoutWords).toBe(1);
 
+    // Saved elsewhere since the page was made: that note is shown, and nothing goes over it.
+    await left(null);
+    await answer(409, { ok: false, text: 'written on the phone' });
+    await page.reload({ waitUntil: 'load' });
+    await expect(note).toHaveValue('written on the phone');
+    expect(await copy()).toEqual(['left by an older version', await page.evaluate(() => JSON.parse(document.getElementById('notes-data')!.textContent!).account)]);
+    expect(saves.splice(0)).toEqual(Array(2).fill(expect.objectContaining({ text: 'left by an older version', adopt: true })));
+
+    // What was typed while the old text was on its way stays, under that note.
+    let arrive: () => void = () => {};
+    const way = new Promise<void>((resolve) => { arrive = resolve; });
+    await page.route('**/os/notes', async (route) => { await way; await route.fulfill({ status: 409, json: { ok: false, text: 'written on the phone' } }); }, { times: 1 });
+    await page.reload({ waitUntil: 'load' });
+    await expect.poll(() => saves.length).toBe(1);
+    await answer(200, { ok: true });
+    await note.fill('left by an older version, and more');
+    arrive();
+    await expect(note).toHaveValue('written on the phone\n\nleft by an older version, and more');
+    await expect.poll(() => saves.slice(1)).toEqual([expect.objectContaining({ text: 'written on the phone\n\nleft by an older version, and more', adopt: false })]);
+
+    // No word comes about it, and it is edited: the edit goes as any text does, the old one may be the note by now.
+    await left(null);
+    await page.route('**/os/notes', (route) => route.abort('connectionreset'), { times: 1 });
+    await page.reload({ waitUntil: 'load' });
+    await expect(page.locator('#saved')).toHaveClass(/\bbad\b/);
+    await answer(200, { ok: true });
+    await note.fill('left by an older version, edited');
+    await expect.poll(copy).toEqual([null, null]);
+    expect(saves.at(-1)).toEqual(expect.objectContaining({ text: 'left by an older version, edited', adopt: false }));
+
+    // The server keeps it, and the word about it gets lost: it is asked again, and what it has is the same text.
+    await left(null);
+    await page.route('**/os/notes', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });
+    await page.reload({ waitUntil: 'load' });
+    await expect(page.locator('#saved')).toHaveClass(/\bbad\b/);
+    expect((await copy())[0]).toBe('left by an older version');
+    await expect.poll(copy, { timeout: 10_000 }).toEqual([null, null]);
+    await expect(note).toHaveValue('left by an older version');
+
+    // Or it is not asked again, because the window was closed: the next visit sees that it is there.
+    await left('of another account');
+    await page.reload({ waitUntil: 'load' });
+    await expect(note).toHaveValue('left by an older version');
+    expect(await copy()).toEqual([null, null]);
+
     // What they type is kept on the server: a reload with an empty browser shows it.
-    await page.reload({ waitUntil: 'domcontentloaded' });
     const typed = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.request().postDataJSON()?.text === 'kept with the account');
-    await page.locator('#n').fill('kept with the account');
+    await note.fill('kept with the account');
     expect((await typed).status()).toBe(200);
     await page.evaluate(() => localStorage.clear());
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#n')).toHaveValue('kept with the account');
+    await expect(note).toHaveValue('kept with the account');
 
     // With a note of their own, a device text is never taken again.
     await page.evaluate(() => localStorage.setItem('semitexa-os-notes', 'somebody else on this device'));
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#n')).toHaveValue('kept with the account');
+    await expect(note).toHaveValue('kept with the account');
+    expect((await copy())[0]).toBe('somebody else on this device');
+});
+
+/**
+ * CodeRabbit on os#56: a page saves with the cookies the browser has by then. Somebody else may have
+ * signed in in another tab, or nobody is any more: the text stays in the box, and the page says why.
+ */
+test('a page whose account is gone saves nothing, keeps the text and says why', async ({ page, context }) => {
+    await signIn(page);
+    const note = page.locator('#n');
+    const word = page.locator('#saved');
+    const run = Date.now().toString(36);
+    const onServer = async () => (await page.request.get('/os/app/notes')).text();
+    const shownAgain = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    const shownAsBad = /^saved (bad show|show bad)$/; // the word before it may be there still
+    /** So much later that it would have asked again by itself, and stopped saying why. */
+    const later = async () => {
+        await page.clock.fastForward(6_000);
+        await page.waitForTimeout(500);
+    };
+    await page.clock.install();
+    const saves: number[] = [];
+    page.on('response', (r) => { if (r.url().endsWith('/os/notes')) saves.push(r.status()); });
+    await page.goto('/os/app/notes', { waitUntil: 'load' });
+    await note.fill(`A-${run}`);
+    await expect.poll(() => saves).toEqual([200]);
+
+    // As another account's page would ask: the server knows by the mark that it is not this one's.
+    const ofAnother = (route: Route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), account: 'another' }) });
+    await page.route('**/os/notes', ofAnother);
+    const refused = page.waitForResponse((r) => r.url().endsWith('/os/notes') && r.status() === 409);
+    await note.fill(`B-${run}`);
+    const { error: why } = await (await refused).json() as { error: string };
+    await expect(word).toHaveText(why);
+    await expect(word).toHaveClass(shownAsBad);
+    expect(await onServer()).toContain(`"text":"A-${run}"`);
+
+    // It does not ask again and again, and it does not stop saying so.
+    await later();
+    expect(saves).toEqual([200, 409]);
+    await expect(word).toHaveClass(shownAsBad);
+    await expect(word).toHaveText(why);
+    await expect(note).toHaveValue(`B-${run}`);
+
+    // Its account is back in the browser.
+    await page.unroute('**/os/notes', ofAnother);
+    await shownAgain();
+    await expect.poll(onServer).toContain(`"text":"B-${run}"`);
+    await expect(word).toHaveClass(/^saved( show)?$/);
+
+    // Signed out in another tab, and in again.
+    const signedIn = await context.cookies();
+    await context.clearCookies();
+    await note.fill(`C-${run}`);
+    const signedOut = await page.locator('#app-words').evaluate((words) => JSON.parse(words.textContent!)['signed-out'] as string);
+    await expect(word).toHaveText(signedOut);
+    await later();
+    expect(saves).toEqual([200, 409, 200, 401]);
+    await expect(word).toHaveClass(shownAsBad);
+    await expect(note).toHaveValue(`C-${run}`);
+    await context.addCookies(signedIn);
+    await shownAgain();
+    await expect.poll(onServer).toContain(`"text":"C-${run}"`);
+    expect(saves).toEqual([200, 409, 200, 401, 200]);
+
+    // Typed back after a refusal it goes again: a save before may have been written, its answer not heard.
+    await page.route('**/os/notes', ofAnother);
+    await note.fill(`D-${run}`);
+    await expect.poll(() => saves.length).toBe(6);
+    await page.unroute('**/os/notes', ofAnother);
+    await note.fill(`C-${run}`);
+    await expect.poll(() => saves).toEqual([200, 409, 200, 401, 200, 409, 200]);
+    await expect(word).toHaveClass(/^saved( show)?$/);
+});
+
+/**
+ * CodeRabbit on os#56: what was typed while an earlier save was on its way went with the window. Now it
+ * goes beside that save, and the server keeps the one the page sent later, whichever comes first.
+ */
+test('the last words go with the closing of the window, also while a save is on its way', async ({ page }) => {
+    await signIn(page);
+    const run = Date.now().toString(36);
+    const onServer = async () => (await page.request.get('/os/app/notes')).text();
+    // The page keeps the first save of a window, for as long as the test wants: a request that Playwright
+    // holds would keep the browser from sending the window's last one.
+    type Desktop = { saves: RequestInit[]; keepsTheFirst: boolean };
+    await page.addInitScript(() => {
+        const send = window.fetch;
+        window.fetch = (input, init) => {
+            const { saves, keepsTheFirst } = window.top as unknown as Desktop;
+            if (input !== '/os/notes' || !saves) return send(input, init);
+
+            return saves.push(init!) === 1 && keepsTheFirst ? new Promise(() => {}) : send(input, init);
+        };
+    });
+    const open = async (keepsTheFirst: boolean) => {
+        await page.goto('/os/app/settings', { waitUntil: 'load' });
+        await page.evaluate((desktop) => {
+            Object.assign(window, desktop);
+            document.body.innerHTML = '<iframe id="window" src="/os/app/notes" style="width:600px;height:400px"></iframe>';
+        }, { saves: [], keepsTheFirst });
+
+        return page.frameLocator('#window').locator('#n');
+    };
+    /** The saves of the window, and whether each outlives it. */
+    const saves = () => page.evaluate(() => (window as unknown as Desktop).saves.map((save) => [JSON.parse(save.body as string).text, save.keepalive]));
+    // As the desktop closes one.
+    const close = () => page.evaluate(() => { document.getElementById('window')!.remove(); });
+
+    // Within the half second.
+    let note = await open(false);
+    await note.fill(`A-${run}`);
+    await close();
+    await expect.poll(onServer).toContain(`"text":"A-${run}"`);
+    expect(await saves()).toEqual([[`A-${run}`, true]]);
+
+    // While the one before is on its way, which comes after it. Requests that outlive their page may carry
+    // 64 KiB in all, and all of it is for the last one.
+    note = await open(true);
+    await note.fill(`B-${run}`);
+    await expect.poll(saves).toEqual([[`B-${run}`, false]]);
+    await note.fill(`C-${run}`);
+    await close();
+    await expect.poll(onServer).toContain(`"text":"C-${run}"`);
+    expect(await saves()).toEqual([[`B-${run}`, false], [`C-${run}`, true]]);
+    expect(await page.evaluate(async () => (await fetch('/os/notes', (window as unknown as Desktop).saves[0])).status)).toBe(200);
+    expect(await onServer()).toContain(`"text":"C-${run}"`);
+
+    // And when that one, which ends with the window, carries the very same words.
+    note = await open(true);
+    await note.fill(`D-${run}`);
+    await expect.poll(saves).toEqual([[`D-${run}`, false]]);
+    await close();
+    await expect.poll(onServer).toContain(`"text":"D-${run}"`);
+    expect(await saves()).toEqual([[`D-${run}`, false], [`D-${run}`, true]]);
 });
 
 /**
@@ -58,6 +253,8 @@ test('a text typed back is saved, whether the other save was on its way or its a
     const run = Date.now().toString(36);
     const [A, B, C] = ['A', 'B', 'C'].map((x) => `${x}-${run}`);
     await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
+    const posts: string[] = [];
+    page.on('request', (r) => { if (r.url().endsWith('/os/notes') && r.method() === 'POST') posts.push(r.postDataJSON().text); });
     let saved = posted();
     await note.fill(A);
     await saved;
@@ -65,33 +262,31 @@ test('a text typed back is saved, whether the other save was on its way or its a
     // B's save is held on the wire; meanwhile the person types A back.
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
+    let first: string | undefined;
+    let late: number | undefined;
     await page.route('**/os/notes', async (route) => {
+        first = route.request().postDataJSON().text;
         await held;
-        await route.continue();
+        const answer = await route.fetch();
+        late = answer.status();
+        await route.fulfill({ response: answer });
     }, { times: 1 });
     await note.fill(B);
-    await page.waitForTimeout(700);
+    await expect.poll(() => first).toBe(B);
     // Typed back and the page hidden at once, inside the half second, while B
-    // is on its way: the close-time save waits (none goes beside B), and the
-    // edit must not be dropped because it equals what was stored before.
+    // is on its way: the edit must not be dropped because it equals what was
+    // stored before. B comes after it, and is not kept.
     await note.fill(A);
+    saved = posted();
     await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         document.dispatchEvent(new Event('visibilitychange'));
     });
-    // Both answers are awaited from before the release: A's may come quickly.
-    const both = new Promise<void>((resolve) => {
-        let seen = 0;
-        const onResponse = (r: import('@playwright/test').Response) => {
-            if (r.url().endsWith('/os/notes') && r.request().method() === 'POST' && ++seen === 2) {
-                page.off('response', onResponse);
-                resolve();
-            }
-        };
-        page.on('response', onResponse);
-    });
+    expect((await saved).request().postDataJSON().text).toBe(A);
     release();
-    await both; // B lands, and A follows it
+    await expect.poll(() => late).toBe(200);
+    await page.waitForTimeout(300);
+    expect(posts, 'the late answer starts nothing again').toEqual([A, B, A]);
     expect(await serverText()).toBe(A);
 
     // C is written by the server but its answer never reaches the page.
@@ -140,6 +335,7 @@ test('a save sent on hide holds the queue until it lands', async ({ page }) => {
     });
     await note.fill(B);
     await setVisibility('hidden'); // B goes at once, held on the wire
+    await page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); }); // as when the tab is closed: one save is enough
     await setVisibility('visible');
     await note.fill(C);
     await page.waitForTimeout(800); // the debounce has fired: C must still wait for B

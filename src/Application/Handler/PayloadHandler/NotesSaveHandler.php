@@ -10,9 +10,10 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
 use Semitexa\Os\Application\Service\NotesStore;
+use Semitexa\Os\Application\Service\OsWords;
 
 /**
- * Keep the note the Notes app sends as the signed-in person's own.
+ * Keep the note the Notes app sends as the signed-in person's own, if its page was made for them.
  */
 #[AsPayloadHandler(payload: NotesSavePayload::class, resource: ResourceResponse::class)]
 final class NotesSaveHandler implements TypedHandlerInterface
@@ -22,15 +23,29 @@ final class NotesSaveHandler implements TypedHandlerInterface
 
     public function handle(NotesSavePayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        if ($payload->getAccount() !== $this->notes->mark()) {
+            // Somebody else signed in on this browser since: their note stays, and so does the text in the page.
+            return self::json($resource, 409, ['ok' => false, 'error' => OsWords::ofConsole()->say('os.notes.refused.another-account')]);
+        }
         try {
-            $this->notes->write($payload->getText());
-            $body = ['ok' => true];
+            if (!$payload->isAdopt()) {
+                $this->notes->write($payload->getText(), $payload->getPage(), $payload->getTurn());
+            } elseif (!$this->notes->adopt($payload->getText())) {
+                // The page shows the note there is by now.
+                return self::json($resource, 409, ['ok' => false, 'text' => $this->notes->read() ?? '']);
+            }
         } catch (\InvalidArgumentException $e) {
-            $resource->setStatusCode(422);
-            $body = ['ok' => false, 'error' => $e->getMessage()];
+            return self::json($resource, 422, ['ok' => false, 'error' => $e->getMessage()]);
         }
 
+        return self::json($resource, 200, ['ok' => true]);
+    }
+
+    /** @param array<string, bool|string> $body */
+    private static function json(ResourceResponse $resource, int $status, array $body): ResourceResponse
+    {
         return $resource
+            ->setStatusCode($status)
             ->setContent((string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
             ->setHeader('Content-Type', 'application/json');
     }

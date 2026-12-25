@@ -215,7 +215,7 @@ final class OsWordsTest extends TestCase
             preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
             preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $keys);
             foreach ($keys[1] as $key) {
-                $said[] = \array_key_exists("window.{$key}", $en) ? "window.{$key}" : "{$window}.script.{$key}";
+                $said[] = \array_key_exists("{$window}.script.{$key}", $en) ? "{$window}.script.{$key}" : "window.{$key}"; // its own first, as OsAppHead::words() has it
             }
         }
         self::assertEqualsCanonicalizing(

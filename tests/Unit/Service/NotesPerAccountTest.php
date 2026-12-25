@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Tests\Unit\Service;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
@@ -15,6 +16,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\NotesSaveHandler;
 use Semitexa\Os\Application\Payload\Request\NotesAppPayload;
 use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
 use Semitexa\Os\Application\Service\NotesStore;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -33,12 +35,24 @@ final class NotesPerAccountTest extends TestCase
 
     private NotesStore $notes;
 
+    private SettingsStoreInterface&PersonalSettingClaimsInterface $settings;
+
+    /** What somebody else does between a look at the note and the write that follows it. */
+    private ?\Closure $meanwhile = null;
+
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
         $this->resultBefore = AuthContextStore::getResult();
+        $this->nobodyHasANote();
+    }
+
+    private function nobodyHasANote(): void
+    {
         $this->notes = new NotesStore();
-        (new \ReflectionProperty($this->notes, 'settings'))->setValue($this->notes, self::settings());
+        $this->settings = $this->settings();
+        (new \ReflectionProperty($this->notes, 'settings'))->setValue($this->notes, $this->settings);
+        (new \ReflectionProperty($this->notes, 'claims'))->setValue($this->notes, $this->settings);
     }
 
     protected function tearDown(): void
@@ -67,6 +81,50 @@ final class NotesPerAccountTest extends TestCase
         $this->signIn('anna');
         self::assertSame('anna\'s plans', $this->notes->read());
         self::assertStringContainsString('anna\'s plans', $this->page());
+    }
+
+    /** An open page saves with the cookies the browser has by then (CodeRabbit on os#56). */
+    #[Test]
+    public function a_page_made_for_one_account_writes_into_no_other(): void
+    {
+        $this->signIn('anna');
+        $annas = $this->pageData()['account'];
+        $this->signIn('bohdan');
+        $bohdans = $this->pageData()['account'];
+        AuthContextStore::clear();
+        $desktops = $this->pageData()['account'];
+        $this->save('the desktop\'s');
+        self::assertCount(3, array_unique([$annas, $bohdans, $desktops]));
+
+        // Somebody else has signed in in another tab; '' is a page from before they said whose they are.
+        $this->signIn('bohdan');
+        $this->save('bohdan\'s list');
+        foreach ([$annas, $desktops, ''] as $account) {
+            self::assertSame([409, ['ok' => false, 'error' => 'Not saved: this window was opened for another account. Copy the text and open Notes again.']], $this->answer($this->payload('anna\'s plans', $account)));
+        }
+        self::assertSame('bohdan\'s list', $this->notes->read());
+
+        // And out again.
+        AuthContextStore::clear();
+        self::assertSame(409, $this->answer($this->payload('bohdan\'s list', $bohdans))[0]);
+        self::assertSame('the desktop\'s', $this->notes->read());
+
+        // With its own account back, the same page saves.
+        $this->signIn('anna');
+        self::assertSame([200, ['ok' => true]], $this->answer($this->payload('anna\'s plans', $annas)));
+        self::assertSame('anna\'s plans', $this->notes->read());
+    }
+
+    #[Test]
+    public function a_page_does_not_say_which_account_it_was_made_for(): void
+    {
+        $this->signIn('01a2ac34-3455-753c-b8ec-00c32d2e97c2');
+
+        $mark = $this->pageData()['account'];
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', $mark);
+        $page = $this->page();
+        self::assertStringContainsString($mark, $page);
+        self::assertStringNotContainsString('01a2ac34', $page);
     }
 
     #[Test]
@@ -133,16 +191,48 @@ final class NotesPerAccountTest extends TestCase
         self::assertTrue($this->notes->mayAdoptDeviceNote(), 'the desktop takes its own browser\'s note');
     }
 
+    /** The page was told it may take it when it was made; what counts is whether there is a note when it comes. */
+    #[Test]
+    public function the_device_s_old_note_never_goes_over_a_note(): void
+    {
+        foreach (['written on the phone meanwhile', ''] as $note) { // one that was cleared is a note too
+            $this->signIn('olena-' . strlen($note), UserRole::Owner);
+            self::assertTrue($this->pageData()['adoptDeviceNote']);
+            $this->save($note);
+
+            self::assertSame([409, ['ok' => false, 'text' => $note]], $this->answer($this->payload('the old one', adopt: true)));
+            self::assertSame($note, $this->notes->read());
+        }
+
+        // Saved between the look and the write.
+        $this->signIn('ivan', UserRole::Admin);
+        $this->meanwhile = fn () => $this->notes->write('in the same moment');
+        self::assertSame([409, ['ok' => false, 'text' => 'in the same moment']], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertSame('in the same moment', $this->notes->read());
+
+        $this->signIn('petro', UserRole::Admin);
+        self::assertSame([200, ['ok' => true]], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertSame('the old one', $this->notes->read());
+
+        // Nor to anybody it is not offered to, whatever their page asks for.
+        $this->signIn('anna');
+        self::assertSame([409, ['ok' => false, 'text' => '']], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertNull($this->notes->read());
+    }
+
     #[Test]
     public function a_note_longer_than_the_cap_is_refused_and_the_saved_one_is_kept(): void
     {
+        $tooLong = str_repeat('x', NotesStore::MAX_BYTES + 1);
+        $refused = [422, ['ok' => false, 'error' => 'A note holds at most 64 KiB.']];
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame($refused, $this->answer($this->payload($tooLong, adopt: true)));
+        self::assertNull($this->notes->read());
+
         $this->signIn('anna');
         $this->save('kept');
-
-        $resource = $this->saveHandler()->handle(self::payload(str_repeat('x', NotesStore::MAX_BYTES + 1)), new ResourceResponse());
-
-        self::assertSame(422, $resource->getStatusCode());
-        self::assertFalse(self::body($resource)['ok']);
+        self::assertSame($refused, $this->answer($this->payload($tooLong)));
         self::assertSame('kept', $this->notes->read());
     }
 
@@ -162,13 +252,140 @@ final class NotesPerAccountTest extends TestCase
         self::assertSame('', $this->notes->read(), 'cleared, and not null: the note was written empty');
     }
 
-    // verify:accept-test-change the four save-number tests went with the save numbers: saves no longer overlap (the close-time save waits for none in flight), proved in tests/E2E/notes-per-account.spec.ts
+    /** The last words of a closing window go beside a save on its way, and may come before it. */
+    #[Test]
+    public function of_one_page_s_saves_the_one_sent_later_stays(): void
+    {
+        $this->signIn('anna');
+        $save = fn (string $text, string $page, int $turn): array => $this->answer($this->payload($text, page: $page, turn: $turn));
+        $save('the last words', 'desk', 12);
+        self::assertSame([200, ['ok' => true]], $save('the last wo', 'desk', 9), 'nothing for the page to say or to send again');
+        self::assertSame('the last words', $this->notes->read());
+        $save('typed back', 'desk', 13);
+        self::assertSame('typed back', $this->notes->read());
+        $save('sent again by the browser', 'desk', 13);
+        self::assertSame('sent again by the browser', $this->notes->read());
+
+        // Another page numbers its own, and a page of an older version none.
+        $save('on the phone', 'phone', 1);
+        self::assertSame('on the phone', $this->notes->read());
+        $save('the last wor', 'desk', 12);
+        self::assertSame('on the phone', $this->notes->read(), 'late, and over what another page saved meanwhile');
+        $save('at the desk again', 'desk', 14);
+        self::assertSame('at the desk again', $this->notes->read());
+        $this->save('from a window open since before');
+        self::assertSame('from a window open since before', $this->notes->read());
+        $save('', 'desk', 15);
+        self::assertSame('', $this->notes->read());
+
+        // The number is one person's as well: the next one's page may have the same.
+        $this->signIn('bohdan');
+        $save('bohdan\'s list', 'desk', 1);
+        self::assertSame('bohdan\'s list', $this->notes->read());
+
+        // And the desktop's, with nobody signed in.
+        AuthContextStore::clear();
+        $save('the desktop\'s', 'desk', 2);
+        $save('the desk', 'desk', 1);
+        self::assertSame('the desktop\'s', $this->notes->read());
+
+        // Whoever manages the site reads the desktop's note until they have their own; its saves are not theirs.
+        $this->signIn('olena', UserRole::Owner);
+        $save('olena\'s own', 'desk', 1);
+        self::assertSame('olena\'s own', $this->notes->read());
+    }
+
+    /** Every open page has its own number, and nobody has hundreds of them open. */
+    #[Test]
+    public function the_numbers_of_the_pages_that_saved_last_are_kept(): void
+    {
+        $this->signIn('anna');
+        foreach (range(1, 12) as $page) {
+            $this->notes->write("from page {$page}", "page {$page}", 5);
+        }
+        $this->notes->write('a late one', 'page 5', 4);
+        self::assertSame('from page 12', $this->notes->read(), 'the eighth from the last');
+        $this->notes->write('from page 5 again', 'page 5', 6);
+        $this->notes->write('a late one', 'page 6', 4);
+        self::assertSame('from page 5 again', $this->notes->read(), 'a page that saves again takes no other\'s place');
+
+        $kept = $this->settings->getForUser('os', 'notes_last_save', 'anna');
+        self::assertIsArray($kept);
+        self::assertSame([6, 5, 5, 5, 5, 5, 5, 5], array_values($kept['turns']));
+        self::assertSame(array_fill(0, 8, 16), array_map(static fn (int|string $page): int => strlen((string) $page), array_keys($kept['turns'])), 'however long a page\'s name for itself is');
+    }
+
+    /** Both are written at once, and each waits for the database between its steps: every order of them is tried. */
+    #[Test]
+    #[TestWith(['desk', 'the last words'])]
+    #[TestWith(['phone', null])]
+    public function however_the_steps_of_two_saves_fall_the_one_sent_later_stays(string $page, ?string $stays): void
+    {
+        $this->signIn('anna');
+        $orders = [[]];
+        $tried = 0;
+        while (($order = array_pop($orders)) !== null) {
+            $this->nobodyHasANote();
+            $this->notes->write('before');
+            $saves = [
+                new \Fiber(fn () => $this->notes->write('the last wo', 'desk', 1)),
+                new \Fiber(fn () => $this->notes->write('the last words', $page, 2)),
+            ];
+            $went = [];
+            while (($open = array_keys(array_filter($saves, static fn (\Fiber $save): bool => !$save->isTerminated()))) !== []) {
+                $next = $order[count($went)] ?? null;
+                if ($next === null) {
+                    $next = $open[0];
+                    if (isset($open[1])) {
+                        $orders[] = [...$went, $open[1]];
+                    }
+                }
+                $went[] = $next;
+                $saves[$next]->isStarted() ? $saves[$next]->resume() : $saves[$next]->start();
+            }
+            $last = $this->settings->getForUser('os', 'notes_last_save', 'anna');
+            self::assertIsArray($last);
+            self::assertContains($last['text'], ['the last wo', 'the last words']); // of two pages' either may be the last
+            self::assertSame($stays ?? $last['text'], $this->notes->read(), 'steps: ' . implode(' ', $went));
+            $tried++;
+        }
+        self::assertGreaterThan(500, $tried);
+    }
+
+    #[Test]
+    public function a_save_whose_account_goes_meanwhile_leaves_nothing_behind(): void
+    {
+        $this->signIn('anna');
+        $save = new \Fiber(fn () => $this->notes->write('anna\'s plans', 'desk', 1));
+        $save->start();
+        while ($this->settings->getForUser('os', 'notes_last_save', 'anna') === null) {
+            $save->resume();
+        }
+        $this->settings->removeForUser('os', 'notes_last_save', 'anna');
+        while (!$save->isTerminated()) {
+            $save->resume();
+        }
+        self::assertNull($this->notes->read());
+    }
+
+    #[Test]
+    public function a_save_that_never_gets_its_turn_ends(): void
+    {
+        $this->signIn('anna');
+        $refuses = $this->createStub(PersonalSettingClaimsInterface::class);
+        $refuses->method('claimForUser')->willReturn(false);
+        (new \ReflectionProperty($this->notes, 'claims'))->setValue($this->notes, $refuses);
+
+        $this->expectExceptionMessage('The note was not kept');
+        $this->notes->write('anna\'s plans', 'desk', 1);
+    }
+
     /** A request with no text must not wipe the note; "" is how it is cleared. */
     #[Test]
     public function a_save_that_names_no_text_is_refused(): void
     {
         self::assertArrayHasKey('text', (new NotesSavePayload())->validate());
-        self::assertSame([], self::payload('')->validate());
+        self::assertSame([], $this->payload('')->validate());
     }
 
     #[Test]
@@ -195,18 +412,22 @@ final class NotesPerAccountTest extends TestCase
         self::assertSame('</script><script>alert(1)</script>', $this->pageData()['text']);
     }
 
+    /** A page made just now, and the text saved from it. */
     private function save(string $text): void
     {
-        $resource = $this->saveHandler()->handle(self::payload($text), new ResourceResponse());
-        self::assertTrue(self::body($resource)['ok'], 'saved');
+        self::assertSame([200, ['ok' => true]], $this->answer($this->payload($text)));
     }
 
-    private function saveHandler(): NotesSaveHandler
+    /** @return array{int, array<string, mixed>} */
+    private function answer(NotesSavePayload $payload): array
     {
         $handler = new NotesSaveHandler();
         (new \ReflectionProperty($handler, 'notes'))->setValue($handler, $this->notes);
+        $resource = $handler->handle($payload, new ResourceResponse());
+        /** @var array<string, mixed> $body */
+        $body = json_decode($resource->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
-        return $handler;
+        return [$resource->getStatusCode(), $body];
     }
 
     private function page(): string
@@ -217,29 +438,24 @@ final class NotesPerAccountTest extends TestCase
         return $handler->handle(new NotesAppPayload(), new ResourceResponse())->getContent();
     }
 
-    /** @return array{text: string, adoptDeviceNote: bool} */
+    /** @return array{text: string, account: string, adoptDeviceNote: bool} */
     private function pageData(): array
     {
         self::assertSame(1, preg_match('~<script type="application/json" id="notes-data"[^>]*>(.*?)</script>~s', $this->page(), $m));
-        /** @var array{text: string, adoptDeviceNote: bool} $data */
+        /** @var array{text: string, account: string, adoptDeviceNote: bool} $data */
         $data = json_decode($m[1], true, flags: JSON_THROW_ON_ERROR);
 
         return $data;
     }
 
-    /** @return array{ok: bool, error?: string} */
-    private static function body(ResourceResponse $resource): array
-    {
-        /** @var array{ok: bool, error?: string} $body */
-        $body = json_decode($resource->getContent(), true, flags: JSON_THROW_ON_ERROR);
-
-        return $body;
-    }
-
-    private static function payload(string $text): NotesSavePayload
+    private function payload(string $text, ?string $account = null, bool $adopt = false, string $page = '', int $turn = 0): NotesSavePayload
     {
         $payload = new NotesSavePayload();
         $payload->setText($text);
+        $payload->setAccount($account ?? $this->pageData()['account']);
+        $payload->setAdopt($adopt);
+        $payload->setPage($page);
+        $payload->setTurn($turn);
 
         return $payload;
     }
@@ -249,35 +465,70 @@ final class NotesPerAccountTest extends TestCase
         AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $role === UserRole::Owner ? '' : 'museum', role: $role)));
     }
 
-    private static function settings(): SettingsStoreInterface
+    private function settings(): SettingsStoreInterface&PersonalSettingClaimsInterface
     {
-        return new class implements SettingsStoreInterface {
+        $meanwhile = function (): void {
+            $happens = $this->meanwhile;
+            $this->meanwhile = null;
+            if ($happens !== null) {
+                $happens();
+            }
+        };
+
+        return new class($meanwhile) implements SettingsStoreInterface, PersonalSettingClaimsInterface {
             /** @var array<string, mixed> */
             private array $data = [];
 
+            public function __construct(private readonly \Closure $meanwhile)
+            {
+            }
+
+            /** Another save may be written while this one waits for the database. */
+            private function waits(): void
+            {
+                if (\Fiber::getCurrent() !== null) {
+                    \Fiber::suspend();
+                }
+            }
+
             public function get(string $moduleKey, string $key): mixed
             {
-                return $this->data["{$moduleKey}/{$key}"] ?? null;
+                return $this->getForUser($moduleKey, $key, '');
             }
 
             public function getForUser(string $moduleKey, string $key, string $userId): mixed
             {
+                $this->waits();
+
                 return $this->data["{$moduleKey}/{$key}@{$userId}"] ?? null;
             }
 
             public function set(string $moduleKey, string $key, mixed $value): void
             {
-                $this->data["{$moduleKey}/{$key}"] = $value;
+                $this->setForUser($moduleKey, $key, $value, '');
             }
 
             public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
             {
+                $this->waits();
                 $this->data["{$moduleKey}/{$key}@{$userId}"] = $value;
             }
 
             public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
             {
-                return false;
+                return $this->claimForUser($moduleKey, $key, $expected, $next, '');
+            }
+
+            public function claimForUser(string $moduleKey, string $key, mixed $expected, mixed $next, string $userId): bool
+            {
+                ($this->meanwhile)();
+                $this->waits();
+                if (($this->data["{$moduleKey}/{$key}@{$userId}"] ?? null) !== $expected) {
+                    return false;
+                }
+                $this->data["{$moduleKey}/{$key}@{$userId}"] = $next;
+
+                return true;
             }
 
             /** @return array<string, mixed> */
@@ -298,6 +549,7 @@ final class NotesPerAccountTest extends TestCase
 
             public function removeForUser(string $moduleKey, string $key, string $userId): void
             {
+                unset($this->data["{$moduleKey}/{$key}@{$userId}"]);
             }
 
             public function has(string $moduleKey, string $key): bool
