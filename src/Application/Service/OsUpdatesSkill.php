@@ -16,6 +16,8 @@ use Semitexa\Core\Tool\ToolResult;
  * Chat-channel companion of the Updates UI-skill: a read-only text digest of
  * the update state — release set, last run, recent version changes and their
  * release notes. Answers "what's new?" inline without raising a dialog.
+ *
+ * @phpstan-import-type Report from UpdatesReport
  */
 #[PartOfApp(UpdatesSkill::class)]
 #[AsTool(
@@ -39,17 +41,17 @@ final class OsUpdatesSkill implements ToolInterface
     /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
-        $report = (new UpdatesReport())->build(historyLimit: 5);
+        return self::text((new UpdatesReport())->build(historyLimit: 5));
+    }
 
-        if (($report['available'] ?? false) !== true) {
-            return 'The update system (semitexa/update) is not installed here, so there is no update journal to report.';
-        }
-
+    /** @param Report $report */
+    public static function text(array $report): string
+    {
         $lines = ['Semitexa OS — updates'];
         $lines[] = '─────────────────────';
         $lines[] = 'Updater     : semitexa/update ' . ((string) ($report['updater_version'] ?? '') ?: '(dev workspace)');
-        $lines[] = 'Release set : ' . ((string) ($report['release_set'] ?? '') ?: 'n/a')
-            . ' (' . (int) $report['packages'] . ' packages)';
+        $lines[] = 'Release set : ' . (count($report['release_dates']) > 1 ? 'mixed: ' : '') . (implode(', ', $report['release_dates']) ?: 'n/a')
+            . ' (' . $report['packages'] . ' packages)';
 
         $lastRun = $report['last_run'];
         if (is_array($lastRun)) {

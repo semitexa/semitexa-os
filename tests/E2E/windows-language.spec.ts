@@ -4,7 +4,8 @@ import { signIn, speak } from './support/shell';
 /**
  * tk-os-everyday-windows-speak-the-console-language: Notes, Terminal, Prompts and Calendar as a
  * person whose console speaks Ukrainian uses them. The endpoints that would change the site are
- * answered here; the pages, their scripts and their words are the site's own.
+ * answered here; the pages, their scripts and their words are the site's own. Updates and Queues
+ * have no script: what they say is in WindowsLanguageTest, how it fits a phone is here.
  */
 const SIGNED_OUT = 'Ваш сеанс завершено: перезавантажте сторінку та увійдіть.';
 const NO_ANSWER = 'Сайт не відповів. Спробуйте ще раз.';
@@ -174,6 +175,19 @@ test('Calendar names its days, its month and its buttons in Ukrainian', async ({
     // An event is what a person named it.
     const titles = await calendar.locator('[class*="event"], [class*="ev-"]').allTextContents();
     expect((await inLatin(page)).filter((text) => !titles.some((title) => title.includes(text)))).toEqual([]);
+});
+
+test('Updates and Queues fit a phone in Ukrainian: a wide table moves in its own place', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ['/os/app/updates', '/os/app/queues']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('html')).toHaveAttribute('lang', 'uk');
+        const table = page.locator('table').last();
+        expect(await table.evaluate((wide) => wide.scrollWidth), `${path}: what is asked about is there`).toBeGreaterThan(390);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(390);
+        await table.locator('th').last().scrollIntoViewIfNeeded();
+        await expect(table.locator('th').last()).toBeInViewport({ ratio: 1 });
+    }
 });
 
 /** A site may word these texts itself: markup in one is shown as it is written. */

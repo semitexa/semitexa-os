@@ -70,6 +70,7 @@ html:has(> .os-app) { height: 100%; }
 
 .os-app .card { background: var(--os-card); border: 1px solid var(--os-hairline); border-radius: 14px; padding: 16px 18px; }
 .os-app table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.os-app .wide { overflow-x: auto; } /* around a table: on a phone it moves sideways, the page does not */
 .os-app th { padding: 10px 12px; text-align: left; font-weight: 500; color: var(--os-text-mute); border-bottom: 1px solid rgba(var(--os-line-rgb), .38); }
 .os-app td { padding: 12px; border-bottom: 1px solid var(--os-hairline); }
 .os-app .num { text-align: right; font-variant-numeric: tabular-nums; }

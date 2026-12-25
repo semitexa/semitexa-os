@@ -16,7 +16,7 @@ final class OsWordsTest extends TestCase
     private const string SRC = __DIR__ . '/../../../src/Application';
 
     /** What the code names by its key; the desktop's own texts and the assistant's are read by their scripts. */
-    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts';
+    private const string GROUPS = 'settings|preferences|refused|login|agent|act|window|notes|terminal|prompts|updates|queues|units';
 
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
@@ -110,8 +110,11 @@ final class OsWordsTest extends TestCase
         self::packs();
         $at = new \DateTimeImmutable('2026-12-02 01:04:00', new \DateTimeZone('Europe/Kyiv'));
 
-        self::assertSame('1 Dec 2026, 23:04 UTC', new OsWords()->when($at));
-        self::assertMatchesRegularExpression(\extension_loaded('intl') ? '/^1 груд\.? 2026, 23:04 UTC$/u' : '/^1 Dec 2026, 23:04 UTC$/', new OsWords('uk')->when($at));
+        $words = new OsWords('uk');
+        $december = \extension_loaded('intl') ? 'груд\.?' : 'Dec';
+        self::assertMatchesRegularExpression("/^1 {$december} 2026, 23:04 UTC$/u", $words->when($at));
+        self::assertMatchesRegularExpression("/^1 {$december} 2026$/u", $words->day($at));
+        self::assertSame(['1 Dec 2026, 23:04 UTC', '1 Dec 2026'], [new OsWords()->when($at), new OsWords()->day($at)]);
         self::assertSame('1 Dec 2026, 23:04 UTC', new OsWords('pl')->when($at), 'beside English words, an English date');
     }
 
@@ -167,14 +170,19 @@ final class OsWordsTest extends TestCase
     {
         $en = self::windowTexts('en');
         $asked = [];
+        $families = [];
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(self::SRC), \FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
                 $code = file_get_contents($file->getPathname());
                 self::assertIsString($code, "{$file->getPathname()} cannot be read");
                 preg_match_all('/\'os\.((?:' . self::GROUPS . ')\.[a-z0-9._-]*[a-z0-9])\'/', $code, $m);
                 $asked = [...$asked, ...$m[1]];
+                // A code that is said where there is a text for it: 'os.updates.outcomes.' . $outcome.
+                preg_match_all('/\'os\.((?:' . self::GROUPS . ')\.(?:[a-z0-9-]+\.)+)\' \. /', $code, $m);
+                $families = [...$families, ...$m[1]];
             }
         }
+        self::assertContains('updates.outcomes.', $families);
         self::assertContains('refused.sign-in-again', $asked, 'the scan reads the endpoints');
         self::assertContains('refused.owners-only', $asked, 'and the console\'s gate');
         foreach (['login.html.twig' => 'words', 'signup.html.twig' => 'words', 'agent-request.html.twig' => 'w'] as $page => $words) {
@@ -183,14 +191,14 @@ final class OsWordsTest extends TestCase
             self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z.-]+)'\\])/", $template, $m), "{$page} says something");
             $asked = [...$asked, ...array_map(static fn (string $key): string => ($words === 'w' ? 'agent.' : 'login.') . $key, array_filter([...$m[1], ...$m[2]]))];
         }
-        foreach (['notes' => 'Notes', 'terminal' => 'Terminal', 'prompts' => 'Prompts'] as $window => $class) {
+        foreach (['notes' => 'Notes', 'terminal' => 'Terminal', 'prompts' => 'Prompts', 'updates' => 'Updates', 'queues' => 'Queues'] as $window => $class) {
             $page = (string) file_get_contents(self::SRC . "/Handler/PayloadHandler/{$class}AppHandler.php");
             self::assertGreaterThan(0, preg_match_all('/\{\{([a-z-]+)\}\}/', $page, $m), "{$class} says something");
             $asked = [...$asked, ...array_map(static fn (string $key): string => "{$window}.{$key}", $m[1])];
         }
         self::assertSame([], array_values(array_diff($asked, array_keys($en))));
         $ofScripts = '/^(window|[a-z]+\.script)\./';
-        $unasked = array_diff(array_keys($en), $asked);
+        $unasked = array_filter(array_diff(array_keys($en), $asked), static fn (string $key): bool => !array_any($families, static fn (string $family): bool => str_starts_with($key, $family)));
         self::assertSame([], array_values(array_filter($unasked, static fn (string $key): bool => preg_match('/^(settings|preferences)\./', $key) !== 1 && preg_match($ofScripts, $key) !== 1)));
 
         $said = [];
@@ -244,7 +252,7 @@ final class OsWordsTest extends TestCase
     /** The Latin words of a Ukrainian text that are no name, no setting and no address. */
     private static function latin(string $text): string
     {
-        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|https|Claude Desktop|UTC|\bEnter\b/', '', $text);
+        $text = (string) preg_replace('/\{\{[a-z]+\}\}|\?token=\{token\}|PLATFORM_USER_VERIFY_URL|EVENTS_ASYNC=0|QUEUE_STATS_STORE=off|semitexa\/update|https|Claude Desktop|UTC|\bEnter\b|\bp95\b/', '', $text);
         preg_match_all('/[A-Za-z]+/', $text, $m);
 
         return implode(' ', $m[0]);
