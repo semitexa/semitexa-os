@@ -116,7 +116,7 @@ test.describe('what fills a window', () => {
 test.describe('unsaved changes', () => {
     const windows = (page: Page) => page.locator('#wm-layer .os-win');
     const cross = (win: Locator) => win.locator('[data-act="dlg-close"]');
-    const question = (page: Page) => page.locator('dialog.os-ask');
+    const question = (page: Page) => page.locator('dialog.os-question');
 
     /** The desktop with one window: this app's. */
     async function openApp(page: Page, name: string): Promise<Locator> {
@@ -275,9 +275,61 @@ test.describe('unsaved changes', () => {
         expect(await unsaved.count(), 'at once').toBe(1);
         come();
         await expect(root).not.toHaveAttribute('data-unsaved');
+
+        // Put back to what is saved while another text is on its way: that one may be what the server ends with.
+        arrive = new Promise((done) => { come = done; });
+        saves = 0;
+        await note.fill('Milk');
+        await expect.poll(() => saves).toBe(1);
+        await note.fill('Milk and honey');
+        expect(await unsaved.count(), 'a short one can still be sent').toBe(0);
+        await note.fill('я'.repeat(30_000));
+        expect(await unsaved.count(), 'put back').toBe(1);
+        come();
+        await expect(root).not.toHaveAttribute('data-unsaved');
+        expect(saves).toBe(2);
         await cross(win).click();
         await expect(windows(page)).toHaveCount(0);
         await expect(question(page)).toHaveCount(0);
+    });
+
+    test('a window on its way out takes nothing more, and one the server keeps does again', async ({ page }) => {
+        const list = await openDemo(page);
+        const record = await openFrom(page, list, 'Order 8');
+        const { customer } = order(record.frameLocator('iframe'));
+        const answers: Array<() => void> = [];
+        await page.route('**/os/dialog/close', async (route) => {
+            const first = answers.length === 0;
+            await new Promise<void>((done) => { answers.push(done); });
+            await (first ? route.fulfill({ status: 500, json: { ok: false } }) : route.continue());
+        });
+        // As somebody does who saw nothing happen: types on, then clicks into the field and types again.
+        const type = async (text: string) => {
+            await page.keyboard.type(text);
+            const { x, y } = (await customer.boundingBox())!;
+            await page.mouse.click(x + 8, y + 8);
+            await page.keyboard.type(text);
+        };
+        const close = () => order(list.frameLocator('iframe')).button('Cancel').evaluate((el: HTMLElement) => el.click());
+
+        await customer.click();
+        await close();
+        await expect.poll(() => answers.length).toBe(1);
+        await type('Ada');
+        await expect(customer).toHaveValue('');
+        answers[0]();
+        await expect(record).toHaveJSProperty('inert', false);
+        await customer.click();
+        await page.keyboard.type('Ada');
+        await expect(customer).toHaveValue('Ada');
+
+        await close();
+        await question(page).getByRole('button', { name: 'Close without saving' }).click();
+        await expect.poll(() => answers.length).toBe(2);
+        await type('Lin');
+        await expect(customer).toHaveValue('Ada');
+        answers[1]();
+        await expect(windows(page)).toHaveCount(0);
     });
 
     test('in a window of its own the browser asks', async ({ page }) => {

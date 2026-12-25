@@ -29,10 +29,11 @@ function flash(text,ok,stays){
 // keepalive outlives the page, so closing the window does not stop the last save. Such requests may carry
 // 64 KiB in all (bytes, not characters: a Cyrillic letter is two), so no other save asks for it, and a
 // longer note goes as a plain one.
-function outlives(text){return new TextEncoder().encode(JSON.stringify(text)).length<59000;}
+function outlives(text){return new TextEncoder().encode(JSON.stringify(text)).length<60000;}
 // What would go with the window: words that could not be saved, and a note that no closing page can send, until it
-// is saved. The desktop asks before it closes a window whose page says so (app-window-unsaved.js).
-function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==stored&&!outlives(t.value)));}
+// is saved and nothing else is on its way: what is stored now is not what the server ends with then. The desktop
+// asks before it closes a window whose page says so (app-window-unsaved.js).
+function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(!outlives(t.value)&&(t.value!==stored||going!==null)));}
 function post(save){
   // `account` is whose page this is: the cookies are of whoever is signed in by now.
   var body=JSON.stringify({text:save.text,adopt:save.adopt,account:D.account,page:page,turn:++turn});

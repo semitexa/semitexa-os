@@ -18,6 +18,7 @@ use Semitexa\Core\Tenant\DefaultTenantContextStore;
 use Semitexa\Core\Tenant\Layer\OrganizationValue;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Core\Tool\AppCatalog;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\Exception\StaleAggregateException;
@@ -50,6 +51,7 @@ use Semitexa\Platform\Settings\Domain\Model\Setting;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Application\Service\PasswordResetService;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UnconfiguredPasswordResetMailer;
@@ -93,6 +95,7 @@ final class UsersLanguageTest extends TestCase
     private ?AuthenticatableInterface $userBefore = null;
 
     private mixed $extensionsBefore = null;
+    private mixed $catalogBefore = null;
 
     private string $site = '';
 
@@ -114,6 +117,7 @@ final class UsersLanguageTest extends TestCase
         $this->localesBefore = [LocaleContextStore::getLocale(), LocaleContextStore::getSupportedLocales(), LocaleContextStore::isUrlPrefixEnabled()];
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
+        $this->catalogBefore = (new \ReflectionProperty(CurrentAppAccess::class, 'catalog'))->getValue();
         $this->site = TenantContextAccess::tenantIdOrDefault(new DefaultTenantContextStore()->tryGet());
         $read = new SettingsReadCache();
         $this->readBefore = [$read->knows($this->site, 'os', 'locale', null), $read->read($this->site, 'os', 'locale', null), $read->isWarm($this->site, 'os', null)];
@@ -171,6 +175,7 @@ final class UsersLanguageTest extends TestCase
             $read->rememberModule($this->site, 'os', null, []);
         }
         (new \ReflectionProperty(UsersExtensions::class, 'factories'))->setValue(null, $this->extensionsBefore);
+        CurrentAppAccess::useCatalog($this->catalogBefore instanceof AppCatalog ? $this->catalogBefore : null);
         AuthContextStore::setUser($this->userBefore);
         Translator::reset();
         foreach ($this->translatorBefore as $property => $value) {

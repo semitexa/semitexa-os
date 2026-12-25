@@ -1778,12 +1778,12 @@
         function mayLose(ids) {
             return new Promise((answer) => {
                 const ask = document.createElement('dialog');
-                ask.className = 'os-ask';
+                ask.className = 'os-question';
                 ask.setAttribute('aria-labelledby', 'os-unsaved-title');
                 ask.innerHTML = '<h2 id="os-unsaved-title">' + esc(t('unsaved_title', 'Close without saving?')) + '</h2>'
                     + '<p>' + esc(t('unsaved_lead', 'There are unsaved changes:')) + '</p>'
                     + '<ul>' + S.dialogs.filter((d) => ids.includes(d.id)).map((d) => '<li>' + esc(titleOf(d)) + '</li>').join('') + '</ul>'
-                    + '<form method="dialog" class="os-ask__actions">'
+                    + '<form method="dialog" class="os-question__actions">'
                     + '<button value="close">' + esc(t('unsaved_close', 'Close without saving')) + '</button>'
                     + '<button class="is-primary" autofocus>' + esc(t('unsaved_stay', 'Stay')) + '</button></form>';
                 ask.addEventListener('close', () => { ask.remove(); answer(ask.returnValue === 'close'); });
@@ -1793,6 +1793,12 @@
         }
         async function dialogClose(id) {
             delete S.pos[id]; delete winZ[id]; delete S.titles[id];
+            // They go. What somebody typed in them from now on, while the server is slow to answer, nobody would ask about.
+            const going = withOpened(id).map((one) => wmLayer.querySelector('.os-win[data-id="' + one + '"]')).filter(Boolean);
+            going.forEach((win) => {
+                win.inert = true;
+                if (win.contains(document.activeElement)) document.activeElement.blur(); // a frame keeps the keyboard all the same
+            });
             const r = await post('/os/dialog/close', { id });
             if (r && r.ok === true) {
                 // Off screen from the answer itself, with all it opened, as the server closed them: the
@@ -1803,6 +1809,7 @@
                 render();
             }
             await fetchDialogs(); render();
+            going.forEach((win) => { win.inert = false; }); // those the server could not close
         }
 
         function focusDialog(id) {
