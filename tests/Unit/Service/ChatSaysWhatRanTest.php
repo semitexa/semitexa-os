@@ -8,6 +8,7 @@ require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Assistant\Application\Service\PersonaRegistry;
 use Semitexa\Assistant\Application\Service\SkillExecutor;
@@ -23,12 +24,20 @@ use Semitexa\Assistant\Domain\Model\SkillScope;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Http\Client\FakeHttpClient;
 use Semitexa\Core\Http\Client\HttpResponse;
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Tool\ToolCall;
 use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolResult;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Os\Application\Handler\PayloadHandler\ApproveSkillHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\IntentHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\PipelineHandler;
+use Semitexa\Os\Application\Payload\Request\ApprovePipelinePayload;
+use Semitexa\Os\Application\Payload\Request\ApproveSkillPayload;
+use Semitexa\Os\Application\Payload\Request\IntentPayload;
 use Semitexa\Os\Application\Service\OpenDialogStore;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\SkillLoopRunner;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Model\IntentOutcome;
@@ -212,6 +221,46 @@ final class ChatSaysWhatRanTest extends TestCase
             ['assistant: I cannot reach my language model right now. Please try again in a minute.', 'user: hello'],
             $chat,
         );
+    }
+
+    /** A page whose request brought no answer looks for it in the conversation, by the mark it gave the message. */
+    #[Test]
+    public function a_message_and_what_came_of_it_carry_the_mark_its_page_gave_it(): void
+    {
+        $runner = $this->runner(reachable: false);
+        $asks = new IntentPayload();
+        $asks->setIntent('hello');
+        $asks->setRef('m-1');
+        $yes = new ApproveSkillPayload();
+        $yes->setSkill('os:status');
+        $yes->setRef('m-2');
+        $chain = new ApprovePipelinePayload();
+        $chain->setSteps([['skill' => 'os:status']]);
+        $chain->setRef('m-3');
+
+        $by = ['runner' => $runner, 'scopes' => new OsSkillScope()];
+        $this->createWithDependencies(IntentHandler::class, $by)->handle($asks, new ResourceResponse());
+        $this->createWithDependencies(ApproveSkillHandler::class, $by)->handle($yes, new ResourceResponse());
+        $this->createWithDependencies(PipelineHandler::class, $by)->handle($chain, new ResourceResponse());
+
+        $marks = array_map(static fn (array $turn): array => [$turn['role'], $turn['meta']['decision'] ?? null, $turn['meta']['ref']], $this->conversation->turns());
+        sort($marks); // the ids of one millisecond are in no order
+        self::assertSame([['assistant', 'error', 'm-1'], ['assistant', 'executed', 'm-2'], ['assistant', 'executed', 'm-3'], ['user', null, 'm-1']], $marks);
+    }
+
+    #[Test]
+    #[TestWith(['lz4x-0k9', 'lz4x-0k9'])]
+    #[TestWith(["lz4x\n", ''])]
+    #[TestWith(['<b>', ''])]
+    #[TestWith([''])]
+    public function a_mark_of_another_shape_marks_nothing(string $given, string $kept = ''): void
+    {
+        $payload = new IntentPayload();
+        $payload->setRef($given);
+        self::assertSame($kept, $payload->getRef());
+
+        $payload->setRef(str_repeat('a', 65));
+        self::assertSame('', $payload->getRef());
     }
 
     /**

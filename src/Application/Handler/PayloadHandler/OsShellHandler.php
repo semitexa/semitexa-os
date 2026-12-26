@@ -28,6 +28,7 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsHomeApp;
+use Semitexa\Os\Application\Service\OsPersonalSetting;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\ProviderHealthCache;
@@ -200,6 +201,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withFeatures($this->features($here))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
             ->withAssistantName($this->prefs->assistantName())
+            ->withAccount(OsPersonalSetting::mark('os/shell'))
             ->withUserName($staff ? $this->prefs->userName() : '')
             ->withLocale($language, $words->under('os.shell.'), $words->lang())
             ->withInputLayouts($this->inputLayouts->state())

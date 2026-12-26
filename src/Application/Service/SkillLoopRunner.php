@@ -125,9 +125,9 @@ final class SkillLoopRunner
      *
      * A skill whose {@see AiConfirmationMode} is not `Never` is NOT executed here;
      * it returns {@see IntentDecision::NeedsConfirmation} so the Observe surface can
-     * ask the user, then call {@see self::approveAndExecute()}.
+     * ask the user, then call {@see self::approveAndExecute()}. $ref is the page's own mark of the message.
      */
-    public function run(string $intent, SkillScope $scope): IntentOutcome
+    public function run(string $intent, SkillScope $scope, string $ref = ''): IntentOutcome
     {
         $intent = trim($intent);
         if ($intent === '') {
@@ -143,9 +143,8 @@ final class SkillLoopRunner
         // deadlock on the same Swoole worker) can never drop the user's message
         // from history. The assistant reply is still appended once the loop finishes.
         // The returned id (not just the text) is how plannerHistory() recognises
-        // THIS turn later — text-equality alone can't tell it apart from another
-        // same-tenant request that persisted its own turn in between.
-        $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent);
+        // THIS turn later: another request may have written the same words in between.
+        $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent, ['ref' => $ref]);
 
         if (!$this->provider()->healthCheck()) {
             return $this->reply(new IntentOutcome(
@@ -156,23 +155,24 @@ final class SkillLoopRunner
                     . '. Ensure Ollama (or your LLM runtime) is running.',
                 providerName: $this->provider()->name(),
                 providerModel: $this->provider()->model(),
-            ));
+            ), $ref);
         }
 
-        return $this->reply($this->orchestrate($intent, $this->manifest($scope), $currentTurnId));
+        return $this->reply($this->orchestrate($intent, $this->manifest($scope), $currentTurnId), $ref);
     }
 
     /**
      * Writes how a turn or an approval ended into the chat, which is all the shell shows of it: an ending that
      * is not written there is no answer at all. What the person asked for is there since {@see run()} began.
      */
-    private function reply(IntentOutcome $outcome): IntentOutcome
+    private function reply(IntentOutcome $outcome, string $ref): IntentOutcome
     {
         $this->session->record($outcome);
         $this->conversation->append(ConversationStore::ROLE_ASSISTANT, $outcome->displayText(), [
             'decision' => $outcome->decision->value,
             'skill' => $outcome->skill,
             'surface' => $outcome->surface()->value,
+            'ref' => $ref,
         ]);
 
         return $outcome;
@@ -236,9 +236,9 @@ final class SkillLoopRunner
      *
      * @param list<array{skill: string, arguments: array<string, mixed>}> $steps
      */
-    public function executePipeline(string $intent, array $steps, SkillScope $scope): IntentOutcome
+    public function executePipeline(string $intent, array $steps, SkillScope $scope, string $ref = ''): IntentOutcome
     {
-        return $this->reply($this->runChain($intent, $steps, $this->manifest($scope), new SkillTrail()));
+        return $this->reply($this->runChain($intent, $steps, $this->manifest($scope), new SkillTrail()), $ref);
     }
 
     /** @param list<array{skill: string, arguments: array<string, mixed>}> $steps */
@@ -287,7 +287,7 @@ final class SkillLoopRunner
      *
      * @param array<string, scalar|null> $arguments
      */
-    public function approveAndExecute(string $intent, string $skill, array $arguments, SkillScope $scope): IntentOutcome
+    public function approveAndExecute(string $intent, string $skill, array $arguments, SkillScope $scope, string $ref = ''): IntentOutcome
     {
         $manifest = $this->manifest($scope);
         $entry = $manifest->findSkill($skill);
@@ -300,7 +300,7 @@ final class SkillLoopRunner
                 arguments: $arguments,
                 error: "Unknown skill '{$skill}' — rejected.",
             )
-            : $this->executed($intent, $this->runSkill($skill, $arguments, $manifest, new SkillTrail()), riskLevel: $entry->riskLevel->value));
+            : $this->executed($intent, $this->runSkill($skill, $arguments, $manifest, new SkillTrail()), riskLevel: $entry->riskLevel->value), $ref);
     }
 
     /**
