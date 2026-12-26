@@ -442,6 +442,8 @@
   "notes.only-you": "Only you see this note",
   "notes.placeholder": "Write something…",
   "notes.script.saved": "saved",
+  "notes.refused.too-long-together": "Not saved: the note was changed elsewhere meanwhile, and the two together are longer than {{size}} KiB. Copy your text, then load this page again.",
+  "notes.script.under": "Changed elsewhere meanwhile: what you typed is now at the end.",
   "notes.script.not-saved": "not saved ({{status}})",
   "notes.script.offline": "not saved: offline",
   "notes.script.signed-out": "Not saved: you are signed out. Copy the text, then load this page again and sign in.",

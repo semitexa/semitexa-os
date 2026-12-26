@@ -30,9 +30,10 @@ final class NotesAppHandler implements TypedHandlerInterface
 
     public function handle(NotesAppPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        $note = $this->notes->read();
         // JSON_HEX_TAG: a note holding "</script>" must not end the data block.
         $data = (string) json_encode(
-            ['text' => $this->notes->read() ?? '', 'account' => $this->notes->mark(), 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
+            ['text' => $note ?? '', 'version' => NotesStore::version($note), 'account' => $this->notes->mark(), 'adoptDeviceNote' => $this->notes->mayAdoptDeviceNote()],
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE,
         );
         $words = OsWords::ofConsole();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Service;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -111,7 +112,7 @@ final class NotesPerAccountTest extends TestCase
 
         // With its own account back, the same page saves.
         $this->signIn('anna');
-        self::assertSame([200, ['ok' => true]], $this->answer($this->payload('anna\'s plans', $annas)));
+        self::assertSame(self::kept('anna\'s plans'), $this->answer($this->payload('anna\'s plans', $annas)));
         self::assertSame('anna\'s plans', $this->notes->read());
     }
 
@@ -200,23 +201,23 @@ final class NotesPerAccountTest extends TestCase
             self::assertTrue($this->pageData()['adoptDeviceNote']);
             $this->save($note);
 
-            self::assertSame([409, ['ok' => false, 'text' => $note]], $this->answer($this->payload('the old one', adopt: true)));
+            self::assertSame(self::another($note), $this->answer($this->payload('the old one', adopt: true)));
             self::assertSame($note, $this->notes->read());
         }
 
         // Saved between the look and the write.
         $this->signIn('ivan', UserRole::Admin);
         $this->meanwhile = fn () => $this->notes->write('in the same moment');
-        self::assertSame([409, ['ok' => false, 'text' => 'in the same moment']], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertSame(self::another('in the same moment'), $this->answer($this->payload('the old one', adopt: true)));
         self::assertSame('in the same moment', $this->notes->read());
 
         $this->signIn('petro', UserRole::Admin);
-        self::assertSame([200, ['ok' => true]], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertSame(self::kept('the old one'), $this->answer($this->payload('the old one', adopt: true)));
         self::assertSame('the old one', $this->notes->read());
 
         // Nor to anybody it is not offered to, whatever their page asks for.
         $this->signIn('anna');
-        self::assertSame([409, ['ok' => false, 'text' => '']], $this->answer($this->payload('the old one', adopt: true)));
+        self::assertSame(self::another(''), $this->answer($this->payload('the old one', adopt: true)));
         self::assertNull($this->notes->read());
     }
 
@@ -229,14 +230,14 @@ final class NotesPerAccountTest extends TestCase
     {
         $this->signIn('olena', UserRole::Owner);
         $adopts = fn (string $text, int $turn): array => $this->answer($this->payload($text, adopt: true, page: 'desk', turn: $turn));
-        self::assertSame([200, ['ok' => true]], $adopts('the old one', 1));
-        self::assertSame([200, ['ok' => true]], $adopts('the old one, edited', 3));
+        self::assertSame(self::kept('the old one'), $adopts('the old one', 1));
+        self::assertSame(self::kept('the old one, edited'), $adopts('the old one, edited', 3));
         self::assertSame('the old one, edited', $this->notes->read());
-        self::assertSame([200, ['ok' => true]], $adopts('the old one, ed', 2), 'overtaken by the later one of its page');
+        self::assertSame(self::kept('the old one, ed'), $adopts('the old one, ed', 2), 'overtaken by the later one of its page');
         self::assertSame('the old one, edited', $this->notes->read());
 
         $this->answer($this->payload('on the phone', page: 'phone', turn: 1));
-        self::assertSame([409, ['ok' => false, 'text' => 'on the phone']], $adopts('the old one, edited again', 4));
+        self::assertSame(self::another('on the phone'), $adopts('the old one, edited again', 4));
         self::assertSame('on the phone', $this->notes->read());
 
         // A page whose id has a digest of digits alone, which PHP keeps as a number: it knows its own note too.
@@ -252,14 +253,198 @@ final class NotesPerAccountTest extends TestCase
         // Kept by an older version, which numbers no saves.
         $this->nobodyHasANote();
         $this->settings->setForUser('os', 'notes', 'before the update', 'olena');
-        self::assertSame([409, ['ok' => false, 'text' => 'before the update']], $adopts('the old one', 1));
+        self::assertSame(self::another('before the update'), $adopts('the old one', 1));
         self::assertSame('before the update', $this->notes->read());
 
         // Kept already by a save that has not come to writing the note itself yet.
         $this->signIn('ivan', UserRole::Admin);
         $this->settings->setForUser('os', 'notes_last_save', ['text' => 'on the phone', 'turns' => ['0123456789abcdef' => 1]], 'ivan');
-        self::assertSame([409, ['ok' => false, 'text' => 'on the phone']], $adopts('the old one', 1));
+        self::assertSame(self::another('on the phone'), $adopts('the old one', 1));
         self::assertNull($this->notes->read());
+    }
+
+    /**
+     * A window left open at the desk, and the note written on the phone meanwhile: the desk's next save went
+     * over it whole. A page says which note it changed and what it wrote there, and that goes under the newer one.
+     */
+    #[Test]
+    public function what_was_typed_on_an_older_page_goes_under_the_newer_note(): void
+    {
+        $this->signIn('anna');
+        $this->save("plans\nmilk");
+        $atTheDesk = $this->pageData()['version'];
+        $save = fn (string $text, int $turn, string $over, ?string $typed = null, string $page = 'desk', int $heard = 0): array => $this->answer($this->payload($text, page: $page, turn: $turn, over: $over, typed: $typed, heard: $heard));
+        $under = static fn (string $note, string $typed): array => [200, ['ok' => true, 'under' => $note, 'version' => NotesStore::version("{$note}\n\n{$typed}")]];
+
+        // With no other device it is as it was, also when the page has not heard yet what became of its last save.
+        self::assertSame(self::kept("plans\nmilk\nbread"), $save("plans\nmilk\nbread", 1, $atTheDesk, 'bread'));
+        self::assertSame(self::kept("plans\nmilk\nbread, salt"), $save("plans\nmilk\nbread, salt", 2, $atTheDesk, 'bread, salt'));
+        self::assertSame("plans\nmilk\nbread, salt", $this->notes->read());
+        $atTheDesk = $this->pageData()['version'];
+
+        $onThePhone = "plans\nmilk\nbread, salt\nподзвонити мамі";
+        self::assertSame(self::kept($onThePhone), $save($onThePhone, 1, $atTheDesk, 'подзвонити мамі', 'phone'));
+        self::assertSame($under($onThePhone, 'tea'), $save("plans\nmilk\nbread, salt\ntea", 3, $atTheDesk, 'tea', heard: 2));
+        self::assertSame("{$onThePhone}\n\ntea", $this->notes->read());
+
+        // The word about that has not come to the page: its next ones go in the place of that one, not under it.
+        foreach ([4 => 'tea, sugar', 5 => 'tea, honey'] as $turn => $typed) {
+            self::assertSame($under($onThePhone, $typed), $save("plans\nmilk\nbread, salt\n{$typed}", $turn, $atTheDesk, $typed, heard: 2));
+            self::assertSame("{$onThePhone}\n\n{$typed}", $this->notes->read());
+        }
+
+        // It has: from here on that is the note this page changes, and any line of it.
+        $both = "{$onThePhone}\n\ntea, honey";
+        self::assertSame(self::kept('tea, honey'), $save('tea, honey', 6, NotesStore::version($both), '', heard: 5));
+        self::assertSame('tea, honey', $this->notes->read());
+
+        // Without a word of what was typed it is all of it.
+        self::assertSame($under('tea, honey', "plans\nmilk"), $save("plans\nmilk", 1, $atTheDesk, page: 'tablet'));
+        self::assertSame("tea, honey\n\nplans\nmilk", $this->notes->read());
+
+        // A page of the version before does not say what it changed, and is taken at its word.
+        $this->save('from a window open since before the update');
+        self::assertSame('from a window open since before the update', $this->notes->read());
+    }
+
+    /** What went under another note may be, word for word, the note the page was opened with: it is what the page has heard that counts. */
+    #[Test]
+    public function a_page_that_has_heard_of_the_other_note_changes_any_line_of_it(): void
+    {
+        $this->signIn('anna');
+        $this->save("head\n\nkeep");
+        $atTheDesk = $this->pageData()['version'];
+        $this->save('head');
+        $save = fn (string $text, int $turn, string $typed, int $heard): array => $this->answer($this->payload($text, page: 'desk', turn: $turn, over: $atTheDesk, typed: $typed, heard: $heard));
+
+        self::assertSame([200, ['ok' => true, 'under' => 'head', 'version' => $atTheDesk]], $save("head\n\nkeep\nkeep", 1, 'keep', 0));
+        self::assertSame("head\n\nkeep", $this->notes->read());
+
+        self::assertSame(self::kept("new head\n\nkeep"), $save("new head\n\nkeep", 2, 'new head', 1));
+        self::assertSame("new head\n\nkeep", $this->notes->read());
+    }
+
+    /** A line like it may stand elsewhere in the newer note, and is another one. */
+    #[Test]
+    public function what_an_older_page_typed_is_there_whatever_the_newer_note_says_and_nothing_typed_changes_nothing(): void
+    {
+        $this->signIn('anna');
+        $newer = "Monday\nmilk\nTuesday";
+        $this->save($newer);
+        $save = fn (string $text, int $turn, string $typed): array => $this->answer($this->payload($text, page: 'desk', turn: $turn, over: 'another', typed: $typed));
+        $under = static fn (string $note, string $both): array => [200, ['ok' => true, 'under' => $note, 'version' => NotesStore::version($both)]];
+
+        self::assertSame($under($newer, $newer), $save('Tuesday', 1, ''));
+        self::assertSame($newer, $this->notes->read());
+        self::assertSame($under($newer, "{$newer}\n\nmilk"), $save("Monday\nTuesday\nmilk", 2, 'milk'));
+        self::assertSame("{$newer}\n\nmilk", $this->notes->read());
+
+        // One that was emptied on the phone is a newer note too, and nothing goes above what was typed.
+        $this->save('');
+        self::assertSame($under('', 'tea'), $save("Monday\ntea", 3, 'tea'));
+        self::assertSame('tea', $this->notes->read());
+    }
+
+    /** @return iterable<string, array{list<mixed>|null, string}> */
+    public static function linesSaid(): iterable
+    {
+        yield 'nothing said: all of it' => [null, "plans\n\nmilk\nтея\n  end "];
+        yield 'none' => [[], ''];
+        yield 'one run' => [[2, 4], "milk\nтея"];
+        yield 'two of them' => [[0, 1, 3, 4], "plans\nтея"];
+        yield 'an empty line between' => [[0, 3], "plans\n\nmilk"];
+        yield 'empty lines around' => [[1, 3, 5, 7], 'milk'];
+        yield 'before the first is the first' => [[-7, 1], 'plans'];
+        yield 'after the last is the last' => [[4, 99], '  end '];
+        yield 'up to the end' => [[3], "тея\n  end "];
+        yield 'the wrong way round, and after the end' => [[4, 2, 99, 100], ''];
+        yield 'each line once' => [[0, 3, 2, 4, 0, 5], "plans\n\nmilk\nтея\n  end "];
+        yield 'numbers alone' => [['2', 2, null, 3], 'milk'];
+    }
+
+    /** @param list<mixed>|null $lines */
+    #[Test]
+    #[DataProvider('linesSaid')]
+    public function a_page_names_the_lines_it_wrote(?array $lines, string $typed): void
+    {
+        $payload = $this->payload("plans\n\nmilk\nтея\n  end \n\n");
+        if ($lines !== null) {
+            $payload->setLines($lines);
+        }
+
+        self::assertSame($typed, $payload->getTyped());
+    }
+
+    /** Whoever manages the site reads the desktop's note until they have their own, and a page may be opened before there is any. */
+    #[Test]
+    public function a_page_knows_the_note_it_shows_whoever_s_it_is_and_that_there_is_none(): void
+    {
+        $this->signIn('anna');
+        self::assertSame(['', ''], [$this->pageData()['text'], $none = $this->pageData()['version']]);
+        $this->save('on the phone');
+        self::assertSame([200, ['ok' => true, 'under' => 'on the phone', 'version' => NotesStore::version("on the phone\n\nat the desk")]], $this->answer($this->payload('at the desk', page: 'desk', turn: 1, over: $none)));
+        $this->save('');
+        self::assertSame(NotesStore::version(''), $this->pageData()['version']);
+        self::assertNotSame($none, NotesStore::version(''), 'one that was cleared is not one that never was');
+
+        AuthContextStore::clear();
+        $this->save('desktop note');
+        $this->signIn('olena', UserRole::Owner);
+        $version = $this->pageData()['version'];
+        self::assertSame(self::kept('olena\'s own'), $this->answer($this->payload('olena\'s own', page: 'desk', turn: 1, over: $version)));
+        self::assertSame('olena\'s own', $this->notes->read());
+
+        // Kept by an older version, which numbers no saves.
+        $this->signIn('ivan', UserRole::Admin);
+        $this->settings->setForUser('os', 'notes', 'before the update', 'ivan');
+        self::assertSame([200, ['ok' => true, 'under' => 'before the update', 'version' => NotesStore::version("before the update\n\nafter it")]], $this->answer($this->payload('after it', page: 'desk', turn: 1, over: $version)));
+        self::assertSame("before the update\n\nafter it", $this->notes->read());
+    }
+
+    /** The words of a window that has closed are nowhere else, and it hears of no refusal. */
+    #[Test]
+    public function two_notes_are_both_kept_however_long_they_are_together_and_no_third_goes_under_them(): void
+    {
+        $this->signIn('anna');
+        [$newer, $typed] = [str_repeat('x', NotesStore::MAX_BYTES), str_repeat('y', NotesStore::MAX_BYTES)];
+        $this->save($newer);
+
+        self::assertSame(200, $this->answer($this->payload($typed, page: 'desk', turn: 1, over: 'another'))[0]);
+        self::assertSame("{$newer}\n\n{$typed}", $both = $this->notes->read());
+
+        $refused = [422, ['ok' => false, 'error' => 'Not saved: the note was changed elsewhere meanwhile, and the two together are longer than 64 KiB. Copy your text, then load this page again.']];
+        self::assertSame($refused, $this->answer($this->payload('milk', page: 'tablet', turn: 1, over: 'another')));
+        // Nor does the page that has not heard of it bring more than one may be, though the two are longer.
+        self::assertSame($refused, $this->answer($this->payload("{$typed}!", page: 'desk', turn: 2, over: 'another')));
+        self::assertSame($both, $this->notes->read());
+        // Whoever sees them shortens them, a letter at a time if they like: as one note they are too long, and it does not grow.
+        self::assertSame(422, $this->answer($this->payload("{$both}!", page: 'desk', turn: 2, over: NotesStore::version($both), heard: 1))[0]);
+        self::assertSame($both, $this->notes->read());
+        foreach ([substr_replace($both, 'z', -1), substr($both, 1), 'short'] as $turn => $now) {
+            self::assertSame(self::kept($now), $this->answer($this->payload($now, page: 'desk', turn: 3 + $turn, over: NotesStore::version($both), typed: '', heard: 2 + $turn)));
+            self::assertSame($both = $now, $this->notes->read());
+        }
+    }
+
+    /** Two pages with the same note, both changed: whichever comes first, and wherever between its steps the other one does. */
+    #[Test]
+    public function however_the_steps_fall_what_two_pages_typed_is_both_in_the_note(): void
+    {
+        $this->signIn('anna');
+        $orders = [];
+        $tried = $this->inEveryOrder(
+            fn () => $this->notes->write('plans'),
+            fn (): ?string => $this->notes->write("plans\nmilk", 'desk', 1, NotesStore::version('plans'), 'milk'),
+            fn (): ?string => $this->notes->write("plans\ntea", 'phone', 1, NotesStore::version('plans'), 'tea'),
+            function (array $answers, string $steps) use (&$orders): void {
+                $note = $this->notes->read();
+                self::assertSame($note === "plans\nmilk\n\ntea" ? [null, "plans\nmilk"] : ["plans\ntea", null], $answers, $steps);
+                self::assertContains($note, ["plans\nmilk\n\ntea", "plans\ntea\n\nmilk"], $steps);
+                $orders[$note] = true;
+            },
+        );
+        self::assertGreaterThan(500, $tried);
+        self::assertCount(2, $orders);
     }
 
     #[Test]
@@ -301,7 +486,7 @@ final class NotesPerAccountTest extends TestCase
         $this->signIn('anna');
         $save = fn (string $text, string $page, int $turn): array => $this->answer($this->payload($text, page: $page, turn: $turn));
         $save('the last words', 'desk', 12);
-        self::assertSame([200, ['ok' => true]], $save('the last wo', 'desk', 9), 'nothing for the page to say or to send again');
+        self::assertSame(self::kept('the last wo'), $save('the last wo', 'desk', 9), 'nothing for the page to say or to send again');
         self::assertSame('the last words', $this->notes->read());
         $save('typed back', 'desk', 13);
         self::assertSame('typed back', $this->notes->read());
@@ -515,7 +700,19 @@ final class NotesPerAccountTest extends TestCase
     /** A page made just now, and the text saved from it. */
     private function save(string $text): void
     {
-        self::assertSame([200, ['ok' => true]], $this->answer($this->payload($text)));
+        self::assertSame(self::kept($text), $this->answer($this->payload($text)));
+    }
+
+    /** @return array{int, array<string, mixed>} what a page hears when its text is the note now */
+    private static function kept(string $text): array
+    {
+        return [200, ['ok' => true, 'version' => NotesStore::version($text)]];
+    }
+
+    /** @return array{int, array<string, mixed>} and one with the browser's old text, when there is a note by now */
+    private static function another(string $note): array
+    {
+        return [409, ['ok' => false, 'text' => $note, 'version' => NotesStore::version($note)]];
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -538,17 +735,17 @@ final class NotesPerAccountTest extends TestCase
         return $handler->handle(new NotesAppPayload(), new ResourceResponse())->getContent();
     }
 
-    /** @return array{text: string, account: string, adoptDeviceNote: bool} */
+    /** @return array{text: string, version: string, account: string, adoptDeviceNote: bool} */
     private function pageData(): array
     {
         self::assertSame(1, preg_match('~<script type="application/json" id="notes-data"[^>]*>(.*?)</script>~s', $this->page(), $m));
-        /** @var array{text: string, account: string, adoptDeviceNote: bool} $data */
+        /** @var array{text: string, version: string, account: string, adoptDeviceNote: bool} $data */
         $data = json_decode($m[1], true, flags: JSON_THROW_ON_ERROR);
 
         return $data;
     }
 
-    private function payload(string $text, ?string $account = null, bool $adopt = false, string $page = '', int $turn = 0): NotesSavePayload
+    private function payload(string $text, ?string $account = null, bool $adopt = false, string $page = '', int $turn = 0, ?string $over = null, ?string $typed = null, int $heard = 0): NotesSavePayload
     {
         $payload = new NotesSavePayload();
         $payload->setText($text);
@@ -556,6 +753,16 @@ final class NotesPerAccountTest extends TestCase
         $payload->setAdopt($adopt);
         $payload->setPage($page);
         $payload->setTurn($turn);
+        $payload->setHeard($heard);
+        if ($over !== null) {
+            $payload->setOver($over);
+        }
+        if ($typed !== null) {
+            // The page names the lines, by their numbers.
+            $from = substr_count(explode("\n{$typed}\n", "\n{$text}\n")[0], "\n");
+            $payload->setLines($typed === '' ? [] : [$from, $from + 1 + substr_count($typed, "\n")]);
+            self::assertSame($typed, $payload->getTyped());
+        }
 
         return $payload;
     }

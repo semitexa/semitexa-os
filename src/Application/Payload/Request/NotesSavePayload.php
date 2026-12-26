@@ -40,6 +40,20 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
 
     private int $turn = 0;
 
+    /** The last of its saves that the page has the answer to: {@see NotesStore::write()}. */
+    private int $heard = 0;
+
+    /** Which note the page changed: {@see NotesStore::write()}. */
+    private ?string $over = null;
+
+    /**
+     * The lines of the text that it wrote there, in pairs: the first of a run, and the one after its last.
+     * Null when it did not say: all of them.
+     *
+     * @var list<int>|null
+     */
+    private ?array $lines = null;
+
     /**
      * @return array<string, list<string>>
      */
@@ -96,5 +110,47 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
     public function setTurn(int $turn): void
     {
         $this->turn = $turn;
+    }
+
+    public function getOver(): ?string
+    {
+        return $this->over;
+    }
+
+    public function setOver(string $over): void
+    {
+        $this->over = $over;
+    }
+
+    public function getHeard(): int
+    {
+        return $this->heard;
+    }
+
+    public function setHeard(int $heard): void
+    {
+        $this->heard = $heard;
+    }
+
+    /** @param array<array-key, mixed> $lines */
+    public function setLines(array $lines): void
+    {
+        $this->lines = array_values(array_filter($lines, is_int(...)));
+    }
+
+    /** What the page wrote in the note it changed, without the lines that were there. */
+    public function getTyped(): string
+    {
+        $text = explode("\n", $this->getText());
+        $typed = [];
+        $at = 0;
+        foreach (array_chunk($this->lines ?? [0, count($text)], 2) as $run) {
+            // Forward only: no line is taken twice, whatever a request says.
+            $from = max($at, $run[0]);
+            $at = max($from, $run[1] ?? count($text));
+            array_push($typed, ...array_slice($text, $from, $at - $from));
+        }
+
+        return trim(implode("\n", $typed), "\n");
     }
 }
