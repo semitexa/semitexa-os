@@ -24,7 +24,7 @@ final class ProvidersAppResource extends HtmlResponse implements ResourceInterfa
     /**
      * @param list<Shown>|null $connections null = they are not this person's to see
      * @param list<LlmProviderType> $types
-     * @param list<array{route: string, title: string, setting: string}> $tasks that can have a model of their own
+     * @param list<array{route: string, title: string, setting: string, decided: bool}> $tasks that can have a model of their own
      */
     public function asWindow(OsWords $words, ?array $connections, array $types, array $tasks): static
     {

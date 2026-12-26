@@ -800,7 +800,7 @@ final class SkillLoopRunner
     {
         $provider = $this->plannerProvider();
         $response = $provider->complete($request);
-        if ($response->success) {
+        if ($response->success && ModelAtHand::firstAnswered($provider, $response)) {
             $this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()] = true;
         }
 

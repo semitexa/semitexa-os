@@ -39,7 +39,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  * The AI providers window and what it asks for: the server's owner alone, and a key goes in and never comes out.
  *
  * @phpstan-import-type Shown from ModelConnectionsView
- * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string}>}
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
  */
 final class ProvidersAppTest extends TestCase
 {
@@ -147,7 +147,7 @@ final class ProvidersAppTest extends TestCase
         $this->providersAgree();
         $form = ['name' => 'Main', 'provider' => 'gemini', 'models' => "one\ntwo", 'apiKey' => self::KEY];
 
-        self::assertSame([['route' => 'seo', 'title' => 'Texts for search engines', 'setting' => ''], ['route' => 'chat', 'title' => 'The chat', 'setting' => '']], $this->page('boss')['tasks'] ?? null);
+        self::assertSame([['route' => 'seo', 'title' => 'Texts for search engines', 'setting' => '', 'decided' => false], ['route' => 'chat', 'title' => 'The chat', 'setting' => '', 'decided' => false]], $this->page('boss')['tasks'] ?? null);
         $why = '“three” is chosen for a task and is not among the models of this connection.';
         self::assertSame([422, ['error' => $why, 'errors' => ['routes' => [$why]]]], $this->save(['routes' => ['seo' => 'three']] + $form, 'boss'));
 

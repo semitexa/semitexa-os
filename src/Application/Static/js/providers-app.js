@@ -7,7 +7,7 @@
     var html = document.documentElement, list = by('providers-list'), form = by('connection-form');
     var FIELDS = ['provider', 'name', 'apiKey', 'models', 'address'];
     var open = null, was = ''; // the connection in the form ({} = a new one), and its fields as the form was opened
-    var routes = {}; // and the model of its own each task has there, by its route
+    var routes = Object.create(null); // and the model of its own each task has there, by its route, whatever that is called
 
     // The double-submit CSRF token, as every window sends it.
     function csrfToken() { var m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/); return m ? decodeURIComponent(m[1]) : ''; }
@@ -33,7 +33,8 @@
     function takesKey(t) { return t.needsKey || t.keyIsOptional === true; }
 
     function fact(c) { return [c.title, c.models.join(', '), c.address].filter(Boolean).join(' · '); }
-    function ofTasks(c) { return data.tasks.filter(function (t) { return c.routes[t.route]; }).map(function (t) { return t.title + ': ' + c.routes[t.route]; }); }
+    // A task whose model the project names itself is not served by the one that is chosen for it.
+    function ofTasks(c) { return data.tasks.filter(function (t) { return !t.decided && Object.hasOwn(c.routes, t.route); }).map(function (t) { return t.title + ': ' + c.routes[t.route]; }); }
 
     function draw() {
         by('connections').replaceChildren.apply(by('connections'), data.connections.map(card)); // first: it alone could fail
@@ -83,7 +84,7 @@
         by('apiKey').value = '';
         by('models').value = (c.models || []).join('\n');
         by('address').value = c.address || '';
-        routes = Object.assign({}, c.routes);
+        routes = Object.assign(Object.create(null), c.routes);
         FIELDS.forEach(function (f) { by(f).removeAttribute('aria-invalid'); });
         told(by('form-hint')); tell(by('note'));
         was = typed(); suited();
@@ -121,7 +122,7 @@
             models.concat(lost ? own : []).forEach(function (m) { t.select.add(new Option(m, m)); });
             t.select.value = own;
             t.select.setAttribute('aria-invalid', String(lost));
-            told(t.hint, lost ? say('task-gone', { model: own }) : '', 'err');
+            told(t.hint, lost ? say('task-gone', { model: own }) : t.decided ? say('task-decided') : '', lost ? 'err' : '');
             return lost;
         });
         by('tasks').hidden = !tasks.length || (models.length < 2 && !gone.length);
@@ -140,7 +141,7 @@
         hint.id = 'task-' + i + '-hint'; select.setAttribute('aria-describedby', hint.id);
         select.addEventListener('input', function () { routes[t.route] = select.value; changed(); });
         row.append(label, select, hint); by('tasks').append(row);
-        return { route: t.route, setting: t.setting, select: select, hint: hint };
+        return { route: t.route, setting: t.setting, decided: t.decided, select: select, hint: hint };
     });
     data.types.forEach(function (t) { var o = el('option', '', t.title); o.value = t.name; by('provider').append(o); });
     by('add').addEventListener('click', function () { edit({}, 'provider'); });

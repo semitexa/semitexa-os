@@ -12,12 +12,15 @@ use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Http\Client\HttpTransportKind;
 use Semitexa\Core\Http\Exception\HttpTransportException;
+use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 use Semitexa\Os\Application\Service\ModelConnectionDesk;
 use Semitexa\Os\Application\Service\ModelConnections;
+use Semitexa\Os\Application\Service\ModelConnectionsView;
 use Semitexa\Os\Application\Service\ModelKeys;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Enum\ModelConnectionRefusal as Refusal;
 use Semitexa\Os\Domain\Exception\ModelConnectionRefusedException;
 use Semitexa\Os\Domain\Model\ModelConnection;
@@ -442,6 +445,43 @@ final class ModelConnectionsTest extends TestCase
             $said,
         ));
         self::assertSame([[], []], [$this->rows(), $this->http->recorded()], 'and nobody was asked about it');
+    }
+
+    /**
+     * An application's own rule goes before what is chosen here, and the window showed the choice as what serves the
+     * task (review, os#102). It is told by the same reading the resolver has: names it does not know count for nothing.
+     *
+     * @param list<string>|null $members
+     */
+    #[Test]
+    #[TestWith([['nobody', ' Anthropic : claude-opus-5-5 '], true, 'anthropic'])]
+    #[TestWith([['nobody:x', ''], false, 'gemini'])]
+    #[TestWith([[], false, 'gemini'])]
+    #[TestWith([null, false, 'gemini'])]
+    public function a_task_whose_model_the_project_names_is_told_apart(?array $members, bool $decided, string $serves): void
+    {
+        $rule = new class ($members) implements LlmRouteOverrideInterface {
+            /** @param list<string>|null $members */
+            public function __construct(private ?array $members) {}
+
+            public function members(string $route): ?array
+            {
+                return match ($route) {
+                    'chat' => $this->members,
+                    'seo' => throw new \RuntimeException('no answer'),
+                    default => null,
+                };
+            }
+        };
+        $this->set('LLM_ROUTE_CHAT', '');
+        $this->set('LLM_ROUTE_SEO', '');
+        $this->worker();
+        new \ReflectionProperty($this->models, 'routeOverride')->setValue($this->models, $rule);
+        $kinds = new \ReflectionProperty($this->models, 'providers')->getValue($this->models);
+        $view = $this->createWithDependencies(ModelConnectionsView::class, ['routes' => $this->routes(), 'kinds' => $kinds, 'routeOverride' => $rule]);
+
+        self::assertSame(['seo' => false, 'chat' => $decided], array_column($view->tasks(new OsWords('en')), 'decided', 'route'));
+        self::assertSame($serves, $this->models->route('chat')->name());
     }
 
     /** Neither does a page that was opened before there were tasks, nor a worker that cannot look for them. */

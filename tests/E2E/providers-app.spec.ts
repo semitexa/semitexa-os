@@ -428,6 +428,46 @@ test('a task that has a model in .env is said to be served by that one until ano
     await expect(first('Adding what was said to the workspace')).toHaveText('The main one: e2e-one');
 });
 
+test('a task whose model the project names itself says so, and what a task is called changes nothing', async ({ page }) => {
+    // What the server says of an application's own rule for the chat, before the page's script reads it.
+    await page.addInitScript(() => document.addEventListener('readystatechange', () => {
+        const data = document.readyState === 'interactive' && document.querySelector('#providers-data');
+        if (!data) return;
+        const said = JSON.parse(data.textContent!) as { tasks: { route: string; title: string; setting: string; decided: boolean }[] };
+        for (const task of said.tasks) task.decided = task.route === 'chat';
+        for (const [route, title] of [['__proto__', 'An odd one'], ['constructor', 'The other odd one']]) said.tasks.push({ route, title, setting: '', decided: false });
+        data.textContent = JSON.stringify(said);
+    }));
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, card, kind, name, key, models, address: where, save } = parts(at);
+    const chat = at.getByLabel('The chat');
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await name.fill('E2E Main');
+    await key.fill(KEY);
+    await where.fill(address);
+    await models.fill('e2e-one\ne2e-two');
+    const theirs = 'The project itself names the model for this task now, so a choice here is not used.';
+    await expect(chat).toHaveAccessibleDescription(theirs);
+    await expect(at.getByText(theirs, { exact: true })).toHaveClass('hint'); // once, and no error
+    await chat.selectOption('e2e-two');
+    await at.getByLabel('An odd one').selectOption('e2e-two');
+    await at.getByLabel('Adding what was said to the workspace').selectOption('e2e-two');
+    const sent = page.waitForRequest('**/os/app/providers/save');
+    await save.click();
+    const { routes } = JSON.parse((await sent).postData()!) as { routes: Record<string, string> };
+    expect(Object.entries(routes).filter(([, model]) => model !== '').map(([route]) => route).sort()).toEqual(['__proto__', 'chat', 'workspace']);
+
+    // It is kept for the day the rule goes, and is not shown as what serves the task.
+    await expect(note).toHaveText('“E2E Main” is connected.');
+    const facts = card('E2E Main').locator('.fact');
+    await expect(facts.filter({ hasText: 'e2e-two' })).toHaveText([/^Google Gemini · e2e-one, e2e-two · /, 'Adding what was said to the workspace: e2e-two']);
+    await expect(card('E2E Main')).not.toContainText('odd one');
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(chat).toHaveValue('e2e-two');
+    await expect(at.getByLabel('The other odd one')).toHaveValue('');
+});
+
 test('a task gets a model of its own, and one that is not in the list any more is told of', async ({ page }) => {
     const at = (await openApp(page)).frameLocator('iframe');
     const { note, add, card, kind, name, key, models, address: where, save, title } = parts(at);

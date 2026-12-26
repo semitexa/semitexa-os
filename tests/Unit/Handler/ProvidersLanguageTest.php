@@ -118,21 +118,24 @@ final class ProvidersLanguageTest extends TestCase
         $view = new ModelConnectionsView();
         (new \ReflectionProperty($view, 'routes'))->setValue($view, $routes);
 
-        $before = [getenv('LLM_ROUTE_SEO'), getenv('LLM_ROUTE_CHAT')];
+        $settings = ['LLM_ROUTE_SEO' => 'gemini:gemini-2.5-flash-lite', 'LLM_ROUTE_CHAT' => ' ', 'LLM_ROUTE_WORKSPACE' => '', 'LLM_ROUTE_LETTERS' => ''];
+        $before = array_map(static fn (string $name): string|false => getenv($name), array_combine(array_keys($settings), array_keys($settings)));
         try {
-            putenv('LLM_ROUTE_SEO=gemini:gemini-2.5-flash-lite');
-            putenv('LLM_ROUTE_CHAT= ');
+            foreach ($settings as $name => $value) {
+                putenv("{$name}={$value}");
+            }
             $tasks = $view->tasks(new OsWords('uk'));
         } finally {
-            putenv($before[0] === false ? 'LLM_ROUTE_SEO' : 'LLM_ROUTE_SEO=' . $before[0]);
-            putenv($before[1] === false ? 'LLM_ROUTE_CHAT' : 'LLM_ROUTE_CHAT=' . $before[1]);
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : "{$name}={$value}");
+            }
         }
 
         self::assertSame([
-            ['route' => 'letters', 'title' => 'Answers to letters', 'setting' => ''],
-            ['route' => 'workspace', 'title' => 'Перенесення сказаного до робочого простору', 'setting' => ''],
-            ['route' => 'seo', 'title' => 'Тексти для пошукових систем', 'setting' => 'LLM_ROUTE_SEO'],
-            ['route' => 'chat', 'title' => 'Чат', 'setting' => ''],
+            ['route' => 'letters', 'title' => 'Answers to letters', 'setting' => '', 'decided' => false],
+            ['route' => 'workspace', 'title' => 'Перенесення сказаного до робочого простору', 'setting' => '', 'decided' => false],
+            ['route' => 'seo', 'title' => 'Тексти для пошукових систем', 'setting' => 'LLM_ROUTE_SEO', 'decided' => false],
+            ['route' => 'chat', 'title' => 'Чат', 'setting' => '', 'decided' => false],
         ], $tasks);
     }
 
@@ -163,7 +166,7 @@ final class ProvidersLanguageTest extends TestCase
             'routes' => [], 'inUse' => true, 'hasKey' => true, 'key' => 'The key was set today.', 'broken' => false,
         ];
 
-        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)], [['route' => 'chat', 'title' => 'The chat', 'setting' => '']]);
+        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)], [['route' => 'chat', 'title' => 'The chat', 'setting' => '', 'decided' => false]]);
     }
 
     private static function rendered(ProvidersAppResource $page): string

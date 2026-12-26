@@ -54,4 +54,27 @@ final class PlannerTimeLimitTest extends TestCase
             array_map(static fn (HttpCallOptions $options): float => $options->timeout, $this->http->recordedOptions()),
         );
     }
+
+    /** The reserve answered, and the runtime that is asked first was cut off in the middle of its first reading (review, os#102). */
+    #[Test]
+    public function an_answer_of_a_reserve_leaves_the_first_one_its_long_limit(): void
+    {
+        $this->set('LLM_FALLBACK', 'gemini');
+        $this->stored->add(new ModelConnection('01a2b000-0000-7000-8000-000000000001', ModelConnections::PLATFORM, 'Main', 'remote_ollama', 'http://first:11434', ['small'], chosenAt: 1));
+        $runner = $this->createWithDependencies(SkillLoopRunner::class, ['providers' => $this->models]);
+        $own = HttpResponse::make(200, '{"message":{"content":"hi"}}');
+        $this->http->queue(HttpResponse::make(400, '{}'), HttpResponse::make(200, '{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}'), $own, $own);
+        $by = [];
+        for ($i = 0; $i < 3; $i++) {
+            /** @var LlmResponse $answer */
+            $answer = (new \ReflectionMethod($runner, 'completePlanner'))->invoke($runner, new LlmRequest('system', 'hello'));
+            $by[] = $answer->servedBy;
+        }
+
+        self::assertSame(['gemini:model-of-settings', 'remote_ollama:small', 'remote_ollama:small'], $by);
+        self::assertSame(
+            [300.0, 300.0, 300.0, 160.0],
+            array_map(static fn (HttpCallOptions $options): float => $options->timeout, $this->http->recordedOptions()),
+        );
+    }
 }

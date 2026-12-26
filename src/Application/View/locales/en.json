@@ -645,6 +645,7 @@
   "providers.script.task-main": "The main one: {{model}}",
   "providers.script.task-setting": "As {{setting}} says",
   "providers.script.task-gone": "“{{model}}” is not among the models above any more. Choose another one, or put it back.",
+  "providers.script.task-decided": "The project itself names the model for this task now, so a choice here is not used.",
   "providers.script.address-own": "Leave this empty for the provider’s own: {{address}}",
   "providers.script.address-needed": "The address this provider answers at.",
   "users.lead": "Everyone who can sign in here. Open one to change a name, a role or a status.",

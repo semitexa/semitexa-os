@@ -6,6 +6,9 @@ namespace Semitexa\Os\Tests\Unit\Asset;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
+use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
+use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Os\Application\Handler\PayloadHandler\OsShellHandler;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
@@ -135,6 +138,29 @@ final class ShellOffersOnlyWhatIsInstalledTest extends TestCase
         $this->assertTrue($handler->invoke(null, 'http://localhost:11434'));
         $this->assertFalse($handler->invoke(null, 'http://95.216.199.200:11434'), 'a remote Ollama is not local');
         $this->assertFalse($handler->invoke(null, 'https://generativelanguage.googleapis.com/v1beta'), 'Gemini is not local');
+    }
+
+    /** With a reserve elsewhere a person's words may go there, wherever the model is that is asked first (review, os#102). */
+    #[Test]
+    public function a_reserve_elsewhere_ends_that_claim(): void
+    {
+        $at = function (string $address): LlmProviderInterface {
+            $model = $this->createStub(LlmProviderInterface::class);
+            $model->method('baseUrl')->willReturn($address);
+
+            return $model;
+        };
+        [$here, $beside, $there] = [$at('http://127.0.0.1:11434'), $at('http://localhost:8080/v1'), $at('https://generativelanguage.googleapis.com/v1beta')];
+        $claims = new \ReflectionMethod(OsShellHandler::class, 'answersHere');
+
+        $this->assertSame([true, true, false, false], array_map(static fn (LlmProviderInterface $model): mixed => $claims->invoke(null, $model), [
+            $here,
+            new FailoverProvider([$here, $beside], new LlmProviderHealth()),
+            new FailoverProvider([$here, $there], new LlmProviderHealth()),
+            $there,
+        ]));
+        $handler = (string) file_get_contents((string) (new \ReflectionClass(OsShellHandler::class))->getFileName());
+        $this->assertStringContainsString('$healthy, $provider !== null && self::answersHere($provider))', $handler);
     }
 
     #[Test]

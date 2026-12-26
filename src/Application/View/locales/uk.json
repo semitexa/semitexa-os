@@ -645,6 +645,7 @@
   "providers.script.task-main": "Основна: {{model}}",
   "providers.script.task-setting": "Як задано в {{setting}}",
   "providers.script.task-gone": "Серед моделей вище «{{model}}» уже немає. Виберіть іншу або поверніть її.",
+  "providers.script.task-decided": "Модель для цієї задачі зараз називає сам проєкт, тож вибір тут не діє.",
   "providers.script.address-own": "Лишіть порожнім, якщо це адреса самого провайдера: {{address}}",
   "providers.script.address-needed": "Адреса, за якою відповідає цей провайдер.",
   "users.lead": "Усі, хто може тут увійти. Відкрийте картку, щоб змінити ім’я, роль чи статус.",

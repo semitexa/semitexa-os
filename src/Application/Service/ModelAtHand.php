@@ -25,10 +25,24 @@ use Semitexa\Os\Domain\Model\IntentOutcome;
  */
 final class ModelAtHand
 {
+    /** @return non-empty-list<LlmProviderInterface> whoever may answer: the one that is asked first, then its reserves */
+    public static function all(LlmProviderInterface $provider): array
+    {
+        return $provider instanceof FailoverProvider ? $provider->providers() : [$provider];
+    }
+
     /** The one that is asked first. */
     public static function first(LlmProviderInterface $provider): LlmProviderInterface
     {
-        return $provider instanceof FailoverProvider ? $provider->providers()[0] : $provider;
+        return self::all($provider)[0];
+    }
+
+    /** Whether the answer is of the one that is asked first, and not of a reserve. */
+    public static function firstAnswered(LlmProviderInterface $provider, LlmResponse $response): bool
+    {
+        $first = self::first($provider);
+
+        return $first === $provider || $response->servedBy === $first->name() . ':' . $first->model();
     }
 
     /** $provider with these limits and no reasoning trace, its reserves too; as it is when it takes no limits. */
@@ -43,7 +57,7 @@ final class ModelAtHand
     public static function takesSkills(LlmProviderInterface $provider): bool
     {
         return self::first($provider) instanceof GeminiProvider
-            && (!$provider instanceof FailoverProvider || array_all($provider->providers(), static fn (LlmProviderInterface $model): bool => $model instanceof SupportsToolCallingInterface));
+            && array_all(self::all($provider), static fn (LlmProviderInterface $model): bool => $model instanceof SupportsToolCallingInterface);
     }
 
     /** The answer to $intent when the model cannot be asked; null when it can. */

@@ -160,6 +160,25 @@ final class ModelAtHandTest extends TestCase
         self::assertSame([99, 99, 2000], [$sent[0]['generationConfig']['maxOutputTokens'] ?? null, $sent[1]['max_tokens'] ?? null, $sent[2]['max_tokens'] ?? null], 'Claude alone keeps its own');
     }
 
+    #[Test]
+    public function an_answer_of_the_first_choice_is_told_from_one_of_a_reserve(): void
+    {
+        $alone = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'anthropic');
+        $two = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'gemini:another');
+        $ofOneProvider = $this->models->route('chat');
+        [$hi, $no] = [HttpResponse::make(200, '{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}'), HttpResponse::make(400, '{}')];
+        $this->http->queue($hi, $hi, $no, HttpResponse::make(200, '{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}'), $no, $hi);
+        $whose = [];
+        foreach ([$alone, $two, $two, $ofOneProvider] as $model) {
+            $answer = $model->complete(new LlmRequest('', 'hello'));
+            $whose[] = [$answer->servedBy, $answer->success, ModelAtHand::firstAnswered($model, $answer)];
+        }
+
+        self::assertSame([[null, true, true], ['gemini:model-of-settings', true, true], ['anthropic:model-of-settings', true, false], ['gemini:another', true, false]], $whose);
+    }
+
     /** One that knows no connections says yes or no, and no more. */
     #[Test]
     public function a_provider_of_an_application_is_asked_as_before(): void
