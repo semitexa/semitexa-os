@@ -106,7 +106,7 @@ final class ConversationMemory
         }
         $told = self::told($waiting);
         // A message is folded with its answer: alone it would be remembered as what the person still asks for.
-        while ($waiting[$old - 1]['role'] === ConversationStore::ROLE_USER && count($told[$old - 1]) === 1) {
+        while (self::told(array_slice($waiting, 0, $old)) !== array_slice($told, 0, $old)) {
             $old++;
         }
 

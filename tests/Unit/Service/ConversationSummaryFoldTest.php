@@ -208,6 +208,30 @@ final class ConversationSummaryFoldTest extends TestCase
         self::assertSame('turn number 9', $history[1]['content']);
     }
 
+    /**
+     * The weaver, or an answer to another page, may stand between a message and its answer: wherever among them the
+     * eight newest turns begin, all of them are folded.
+     *
+     * @param list<string> $said
+     */
+    #[Test]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], "User: Speak Ukrainian\nAssistant: by itself\nAssistant: Done."])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant a: Done.', 'assistant b: Dark.'], "User: Speak Ukrainian\nUser: Make it dark\nAssistant: Done.\nAssistant: Dark."])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], "User: Speak Ukrainian\nUser: Make it dark\nAssistant: Dark.\nAssistant: Done."])]
+    public function a_message_is_folded_with_its_answer_wherever_that_stands(array $said, string $told): void
+    {
+        foreach (range(1, count($said)) as $old) {
+            $memory = $this->memory(turns: 6);
+            $this->append($said);
+            $this->saidBefore(array_map(static fn (int $i): string => 'later turn ' . $i, range(1, 8 - count($said) + $old)));
+
+            $history = $memory->before('', $this->model);
+
+            self::assertStringEndsWith("Assistant: turn number 6\n" . $told, $this->model->summaries[0]->userMessage, "{$old} of them old");
+            self::assertSame('later turn 1', $history[1]['content']);
+        }
+    }
+
     /** Folding that waits until the answer is old enough would wait for good here: as many turns are read each time. */
     #[Test]
     public function a_message_sent_many_times_until_it_was_answered_does_not_stop_the_folding(): void
