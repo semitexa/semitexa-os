@@ -8,6 +8,7 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\ExecutionScoped;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
@@ -15,8 +16,7 @@ use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
-use Semitexa\Platform\User\Application\Service\ActingAsUser;
-use Semitexa\Platform\User\Application\Service\SignInRegistry;
+use Semitexa\Platform\User\Application\Service\DisabledAccount;
 use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
@@ -54,10 +54,7 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
     protected OsConsoleAccess $access;
 
     #[InjectAsReadonly]
-    protected SignInRegistry $signIns;
-
-    #[InjectAsReadonly]
-    protected ActingAsUser $acts;
+    protected DisabledAccount $disabled;
 
     #[InjectAsReadonly]
     protected AccountEmail $emails;
@@ -137,11 +134,11 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
         if ($changed === $user && $status === $user->getStatus() && $email === $user->getEmail()) {
             return UiFormSubmitActionResult::accepted($words->say('os.users.said.nothing-to-change'));
         }
+        // Before letting the account back in: nothing but its status refuses what it had, when it was switched off some other way.
+        if ($status !== $user->getStatus() && $status->canAuthenticate() && !$this->ended($user, $this->disabled->beforeLettingIn(...))) {
+            return UiFormSubmitActionResult::rejected($words->say('os.users.said.not-let-in'));
+        }
         try {
-            // Before letting the account back in: no request need have come while it was off to end them.
-            if ($status !== $user->getStatus() && $status->canAuthenticate()) {
-                $this->endAllOf($user);
-            }
             if ($email === $user->getEmail()) {
                 $this->users->update($status !== $user->getStatus() ? $changed->withStatus($status) : $changed);
             } else {
@@ -153,13 +150,14 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
                     }
                 });
             }
-            if ($status !== $user->getStatus() && !$status->canAuthenticate()) {
-                $this->endAllOf($user);
-            }
         } catch (EmailChangeRefusedException $e) {
             return UiFormSubmitActionResult::rejected($words->say('os.users.said.not-saved'))->withFieldErrors(['email' => $words->why($e->why)]);
         } catch (StaleAggregateException) {
             return UiFormSubmitActionResult::rejected($words->say('os.users.said.changed-meanwhile'));
+        }
+        // Saved whatever comes of it: the account is off, and what could not be ended is tried again before it is let in.
+        if ($status !== $user->getStatus() && !$status->canAuthenticate()) {
+            $this->ended($user, $this->disabled->switchedOff(...));
         }
 
         $saved = UiFormSubmitActionResult::accepted($words->say('os.users.said.saved'));
@@ -170,11 +168,17 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             : $saved->redirectingTo('/os/app/users?ref=' . rawurlencode($user->getId()));
     }
 
-    /** Every session of the account and every owner acting as it, for good. */
-    private function endAllOf(PlatformUser $user): void
+    /** @param \Closure(PlatformUser, \DateTimeImmutable): void $end */
+    private function ended(PlatformUser $user, \Closure $end): bool
     {
-        $now = new \DateTimeImmutable();
-        $this->signIns->endAll($user->getId(), SignInRegistry::ENDED_DISABLED, $now);
-        $this->acts->endAllAs($user->getId(), ActingAsUser::ENDED_DISABLED, $now);
+        try {
+            $end($user, new \DateTimeImmutable());
+
+            return true;
+        } catch (\Throwable $e) {
+            StaticLoggerBridge::error('os', 'Not all that a switched-off account had could be ended', ['user' => $user->getId(), 'error' => $e::class . ': ' . $e->getMessage()]);
+
+            return false;
+        }
     }
 }

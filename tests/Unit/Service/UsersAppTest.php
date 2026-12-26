@@ -8,6 +8,10 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Auth\Event\UserDisabled;
+use Semitexa\Core\Event\EventDispatcherInterface;
+use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Os\Application\Handler\PayloadHandler\UsersAppHandler;
 use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Payload\Request\UsersFeed;
@@ -28,6 +32,7 @@ use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\DisabledAccount;
 use Semitexa\Platform\User\Application\Service\PasswordResetTokenStore;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -61,12 +66,20 @@ final class UsersAppTest extends TestCase
     /** A write of this status finds the row changed. */
     private ?UserStatus $stale = null;
 
+    /** @var list<array{object, ?UserStatus}> what the packages that keep something for an account were told, and its status by then */
+    private array $told = [];
+
+    /** One of those packages cannot end what it keeps. */
+    private bool $kept = false;
+
     protected function setUp(): void
     {
         $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
         $this->orm->getAdapter()->execute('CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL,
             started_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
         $this->orm->getAdapter()->execute('CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, actor_id VARCHAR(36) NOT NULL DEFAULT "", target_id VARCHAR(36) NOT NULL, ends_at DATETIME NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)');
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+            kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)');
         $this->userBefore = AuthContextStore::getUser();
         $this->extensionsBefore = (new \ReflectionProperty(UsersExtensions::class, 'factories'))->getValue();
         UsersExtensions::reset();
@@ -229,9 +242,12 @@ final class UsersAppTest extends TestCase
         self::assertSame(UserStatus::Active, $this->users['m']->getStatus());
     }
 
-    /** tk-users-app-disable-ends-sessions: a session unused while the account was off was live again after it was let back in. */
+    /**
+     * tk-users-app-disable-ends-sessions: a session unused while the account was off was live again after it was let back in.
+     * So were its access tokens and agents, which semitexa/api revokes on the event (tk-disabled-account-loses-its-tokens-for-good).
+     */
     #[Test]
-    public function changing_the_status_ends_every_session_and_every_owner_acting_as_the_user(): void
+    public function changing_the_status_ends_all_the_account_was_given(): void
     {
         $registry = new SignInRegistry();
         (new \ReflectionProperty($registry, 'orm'))->setValue($registry, $this->orm);
@@ -247,10 +263,11 @@ final class UsersAppTest extends TestCase
 
         $before = $open('act1');
         self::assertTrue($save->handle(self::context(['displayName' => 'Mo', 'status' => 'active'] + $values, 'm'))->accepted);
-        self::assertSame(SignInState::Live, $registry->check($before, $this->users['m'], 3600, $now), 'a new name ends nothing');
+        self::assertSame([SignInState::Live, []], [$registry->check($before, $this->users['m'], 3600, $now), $this->told], 'a new name ends nothing');
 
         self::assertTrue($save->handle(self::context($values, 'm'))->accepted);
         self::assertSame(SignInState::None, $registry->check($before, $this->users['m'], 3600, $now));
+        self::assertEquals([[new UserDisabled('m', 'museum'), UserStatus::Disabled]], $this->told);
 
         // Disabled some other way, which ended nothing: letting the account in again does.
         $between = $open('act2');
@@ -260,6 +277,48 @@ final class UsersAppTest extends TestCase
             [['act1', 'disabled'], ['act2', 'disabled']],
             array_map(static fn (array $r): array => [$r['id'], $r['ended_reason']], $this->orm->getAdapter()->execute('SELECT id, ended_reason FROM platform_user_act ORDER BY id')->fetchAll()),
         );
+        self::assertEquals([new UserDisabled('m', 'museum'), UserStatus::Disabled], $this->told[1] ?? null, 'again, while it is still off');
+        self::assertCount(2, $this->told);
+        self::assertSame(
+            [['m', 'disabled', '{"sessions_ended":1}']],
+            array_map(static fn (array $r): array => [$r['user_id'], $r['kind'], $r['detail']], $this->orm->getAdapter()->execute('SELECT user_id, kind, detail FROM platform_user_security_event')->fetchAll()),
+            'its journal has the switching off, and once',
+        );
+    }
+
+    /** Off is off, whatever could not be ended: its status refuses it. In, it would be refused by nothing. */
+    #[Test]
+    public function an_account_whose_tokens_cannot_be_ended_is_switched_off_and_not_let_in(): void
+    {
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $values = ['displayName' => 'M', 'role' => 'member', 'status' => 'disabled'];
+        $in = self::context(['displayName' => 'Mia', 'status' => 'active'] + $values, 'm', ['shownStatus' => 'disabled']);
+        $this->kept = true;
+        $logged = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('error')->willReturnCallback(static function (string $message, array $context = []) use (&$logged): void {
+            $logged[] = $context['error'] ?? null;
+        });
+        $bridge = new \ReflectionProperty(StaticLoggerBridge::class, 'logger');
+        $before = $bridge->getValue();
+        StaticLoggerBridge::set($logger);
+
+        try {
+            $off = $save->handle(self::context($values, 'm'));
+            $refused = $save->handle($in);
+        } finally {
+            $bridge->setValue(null, $before);
+        }
+
+        self::assertSame([true, 'Saved.', array_fill(0, 2, 'RuntimeException: a token could not be revoked')], [$off->accepted, $off->message, $logged]);
+        self::assertSame([false, 'Not saved: what the account had before could not all be ended, so it is not let in. Try again; the log says why.'], [$refused->accepted, $refused->message]);
+        self::assertSame(['M', UserStatus::Disabled], [$this->users['m']->getDisplayName(), $this->users['m']->getStatus()]);
+        self::assertCount(1, $this->updated, 'the name was not saved either');
+
+        $this->kept = false;
+        self::assertTrue($save->handle($in)->accepted);
+        self::assertSame(['Mia', UserStatus::Active], [$this->users['m']->getDisplayName(), $this->users['m']->getStatus()]);
     }
 
     /** tk-user-email-change: an account made with a stand-in address gets the person's own. */
@@ -269,8 +328,6 @@ final class UsersAppTest extends TestCase
         foreach ([
             'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
             'CREATE TABLE platform_user_password_reset (token_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, used_at DATETIME NULL)',
-            'CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
-                kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)',
         ] as $sql) {
             $this->orm->getAdapter()->execute($sql);
         }
@@ -368,10 +425,20 @@ final class UsersAppTest extends TestCase
         (new \ReflectionProperty($action, 'users'))->setValue($action, $this->repository());
         (new \ReflectionProperty($action, 'access'))->setValue($action, new OsConsoleAccess());
         if ($action instanceof UserSaveAction) {
-            foreach (['signIns' => new SignInRegistry(), 'acts' => new ActingAsUser()] as $property => $service) {
+            $disabled = new DisabledAccount();
+            foreach (['signIns' => new SignInRegistry(), 'acting' => new ActingAsUser(), 'journal' => new SecurityJournal()] as $property => $service) {
                 (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
-                (new \ReflectionProperty($action, $property))->setValue($action, $service);
+                (new \ReflectionProperty($disabled, $property))->setValue($disabled, $service);
             }
+            $events = $this->createStub(EventDispatcherInterface::class);
+            $events->method('dispatch')->willReturnCallback(function (object $event): void {
+                $this->told[] = [$event, $event instanceof UserDisabled ? $this->users[$event->userId]->getStatus() : null];
+                if ($this->kept) {
+                    throw new \RuntimeException('a token could not be revoked');
+                }
+            });
+            (new \ReflectionProperty($disabled, 'events'))->setValue($disabled, $events);
+            (new \ReflectionProperty($action, 'disabled'))->setValue($action, $disabled);
             $emails = new AccountEmail();
             foreach (['resets' => new PasswordResetTokenStore(), 'journal' => new SecurityJournal()] as $property => $service) {
                 (new \ReflectionProperty($service, 'orm'))->setValue($service, $this->orm);
