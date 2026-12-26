@@ -46,7 +46,8 @@ final class StoredModelConnections implements LlmConnectionSourceInterface
 
     /**
      * $connection as semitexa/llm takes it; also one that is only to be tried. Without its key when that would travel
-     * in the open: a rule of ModelAddress that came after the connection was stored holds for it too.
+     * in the open: a rule of ModelAddress that came after the connection was stored holds for it too. One that has a
+     * key and cannot use it asks nobody: a service that needs none would answer, and seem to have taken it.
      */
     public function opened(ModelConnection $connection, #[\SensitiveParameter] ?string $key): LlmConnection
     {
@@ -63,10 +64,11 @@ final class StoredModelConnections implements LlmConnectionSourceInterface
             key: $key,
             owner: $connection->getSite() === ModelConnections::PLATFORM ? null : $connection->getSite(),
             revision: (string) $connection->getRevision(),
+            keyIsUnusable: $key === null && $connection->hasKey(),
         );
     }
 
-    /** Null = it has none, or one that does not open: the provider refuses then and says so. */
+    /** Null = it has none, or one that does not open. */
     public function key(ModelConnection $connection): ?string
     {
         if (!$connection->hasKey()) {

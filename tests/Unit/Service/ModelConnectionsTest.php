@@ -563,7 +563,7 @@ final class ModelConnectionsTest extends TestCase
         self::assertSame([Refusal::NoKey, []], [$this->refused(fn () => $desk->check('01a2b000-0000-7000-8000-000000000001'))->refusal, $this->http->recorded()]);
     }
 
-    /** Asked without it, a service that needs none would seem to work, and the owner would not learn of it. */
+    /** Asked without it, a service that needs none would seem to work, and the owner would not learn of it: in the window and in the chat. */
     #[Test]
     public function a_key_that_may_be_left_out_and_does_not_open_is_said(): void
     {
@@ -572,7 +572,9 @@ final class ModelConnectionsTest extends TestCase
         $this->http->reset();
         $this->set('APP_SECRET', str_repeat('n', 32));
         $desk = $this->worker();
+        $answer = $this->ask();
 
+        self::assertSame([false, 'The connection "Main" has a key that cannot be used.', LlmFailure::Unconfigured], [$answer->success, $answer->error, $answer->failure]);
         self::assertSame(
             [Refusal::KeyDoesNotOpen, Refusal::KeyDoesNotOpen],
             [$this->refused(fn () => $desk->check($stored->getId()))->refusal, $this->refused(fn () => $desk->save($this->wanted($stored, models: ['two']), '', '', new \DateTimeImmutable()))->refusal],

@@ -168,7 +168,8 @@ final class ProvidersAppTest extends TestCase
         $this->save(['name' => 'Open', 'address' => 'http://203.0.113.7:8000/v1'] + $form, 'boss');
         [, $said] = $this->save(['name' => 'Keyed', 'address' => 'https://ai.example.com/v1', 'apiKey' => self::KEY] + $form, 'boss');
 
-        self::assertSame(['Open' => false, 'Keyed' => true], array_column(self::shown($said), 'hasKey', 'name'));
+        $has = array_column(self::shown($said), 'hasKey', 'name'); // by the name: two added in one millisecond stand in no order
+        self::assertSame([false, true], [$has['Open'] ?? null, $has['Keyed'] ?? null]);
         $keys = array_column(self::shown($said), 'key', 'name');
         self::assertSame(['Works without a key.', true], [$keys['Open'], str_starts_with($keys['Keyed'], 'The key was set ')]);
     }
