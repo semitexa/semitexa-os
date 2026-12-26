@@ -24,11 +24,12 @@ final class ProvidersAppResource extends HtmlResponse implements ResourceInterfa
     /**
      * @param list<Shown>|null $connections null = they are not this person's to see
      * @param list<LlmProviderType> $types
+     * @param list<array{route: string, title: string, setting: string}> $tasks that can have a model of their own
      */
-    public function asWindow(OsWords $words, ?array $connections, array $types): static
+    public function asWindow(OsWords $words, ?array $connections, array $types, array $tasks): static
     {
         // JSON_HEX_TAG: "</script>" in a name must not end the block.
-        $data = json_encode(['connections' => $connections ?? [], 'types' => $types], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
+        $data = json_encode(['connections' => $connections ?? [], 'types' => $types, 'tasks' => $tasks], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
 
         return $this->with('title', $words->say('os.skills.providers.title'))
             ->with('words', $words->under('os.providers.'))

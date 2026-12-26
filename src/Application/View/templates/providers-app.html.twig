@@ -22,6 +22,8 @@
   .part .acts span{flex:1 0 100%}
   .part .field{display:flex;flex-direction:column;gap:6px;max-width:560px}
   .part textarea{padding:10px 14px;resize:vertical}
+  .part fieldset{margin:0;padding:0;border:0;min-width:0;gap:12px}
+  .part legend{padding:0;margin-bottom:12px;font-size:15px;font-weight:600}
   .part .hint{font-size:13px;color:var(--os-text-mute);overflow-wrap:anywhere}
   .part .hint:empty{display:none}
   .part .hint.ok{color:var(--os-ok)}
@@ -52,6 +54,7 @@
         <div class="field"><label for="name">{{ words.name }}</label><input id="name" maxlength="60" spellcheck="false" aria-describedby="name-hint"><div class="hint" id="name-hint"></div></div>
         <div class="field" id="key-field"><label for="apiKey">{{ words.key }}</label><input id="apiKey" type="password" spellcheck="false" autocomplete="off" data-1p-ignore data-lpignore="true" aria-describedby="apiKey-hint"><div class="hint" id="apiKey-hint"></div></div>
         <div class="field"><label for="models">{{ words.models }}</label><textarea id="models" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="models-hint"></textarea><div class="hint" id="models-hint"></div></div>
+        <fieldset class="field" id="tasks" hidden><legend>{{ words.tasks }}</legend></fieldset>
         <div class="field"><label for="address">{{ words.address }}</label><input id="address" inputmode="url" spellcheck="false" autocapitalize="off" aria-describedby="address-hint"><div class="hint" id="address-hint"></div></div>
     </div>
     <div ui-zone="bottom">

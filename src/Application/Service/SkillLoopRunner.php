@@ -13,6 +13,7 @@ use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Assistant\Application\Service\PersonaRegistry;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
+use Semitexa\Llm\Attribute\AsksLlmRoute;
 use Semitexa\Assistant\Application\Service\Planner;
 use Semitexa\Assistant\Application\Service\PlannerToolSchema;
 use Semitexa\Assistant\Application\Service\SkillExecutor;
@@ -56,6 +57,7 @@ use Semitexa\Os\Domain\Model\IntentOutcome;
  * observe-act loop are the remaining tasks under that epic.
  */
 #[AsService]
+#[AsksLlmRoute('chat', title: 'The chat')]
 final class SkillLoopRunner
 {
     /**
@@ -112,11 +114,11 @@ final class SkillLoopRunner
     private ?SkillExecutor $executor = null;
 
     /**
-     * The active LLM provider for this runtime, selected by `LLM_BACKEND`.
+     * The model of the chat: its own when one is chosen for it, with the reserves it has.
      */
     public function provider(): LlmProviderInterface
     {
-        return $this->providers->provider();
+        return $this->providers->route('chat');
     }
 
     /**
@@ -409,7 +411,7 @@ final class SkillLoopRunner
      */
     private function maxAgentSteps(): int
     {
-        $provider = $this->provider();
+        $provider = ModelAtHand::first($this->provider());
 
         return match (true) {
             $provider instanceof GeminiProvider => 5,
@@ -627,12 +629,9 @@ final class SkillLoopRunner
      * `ui` app-openers), never `console` dev commands (cache:clear, contracts:list,
      * skins:* …). Scoping here both keeps routing on-surface and trims the planner
      * system prompt — a large win on the slow CPU model, where every prompt token
-     * is prefill time.
-     */
-    /**
-     * The surfaces the OS can actually execute on. Public because the shell must
-     * list exactly what the runner will run — when the two disagreed, the shell
-     * advertised console-only skills that this class then refused.
+     * is prefill time. Public because the shell must list exactly what the runner
+     * will run — when the two disagreed, the shell advertised console-only skills
+     * that this class then refused.
      */
     public const OS_CHANNELS = ['web', 'ui'];
 
@@ -653,8 +652,7 @@ final class SkillLoopRunner
      * is what {@see warmPlanner()} primes into the runtime's prefix cache — so both
      * paths MUST build it here, byte-identically, or the warm-up would cache a
      * prefix real turns never reuse.
-     */
-    /**
+     *
      * @param list<array{role: string, content: string}> $history recent transcript
      *        turns (oldest → newest) replayed so the model keeps conversational
      *        focus. Empty for {@see warmPlanner()} — the warm-up primes the static
@@ -731,7 +729,7 @@ final class SkillLoopRunner
      */
     private function plan(string $userMessage, ScopedSkillManifest $manifest, array $working): PlannerResponse
     {
-        $response = $this->completePlanner($this->provider() instanceof GeminiProvider
+        $response = $this->completePlanner(ModelAtHand::takesSkills($this->provider())
             ? $this->plannerToolRequest($userMessage, $manifest, $working)
             : $this->plannerRequest($userMessage, $manifest, $working));
         if (!$response->success) {
@@ -781,8 +779,9 @@ final class SkillLoopRunner
     private function plannerProvider(): LlmProviderInterface
     {
         $provider = $this->provider();
-        if ($provider instanceof RemoteOllamaProvider) {
-            return $provider->withLimits(isset($this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()]) ? 160 : 300, 1, maxTokens: 320, thinking: false);
+        $first = ModelAtHand::first($provider);
+        if ($first instanceof RemoteOllamaProvider) {
+            return ModelAtHand::limited($provider, isset($this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()]) ? 160 : 300, 1, 320);
         }
         // Gemini planner/tool calls: reasoning trace OFF. We only consume the
         // structured tool call (or a short reply), and with thinking ON a compound
@@ -790,11 +789,7 @@ final class SkillLoopRunner
         // (finishReason STOP, no parts) — the model spends the turn thinking and
         // emits nothing callable. Disabling it makes tool calls deterministic and
         // fast. Tokens stay uncapped so a `final_answer` reply is never truncated.
-        if ($provider instanceof GeminiProvider) {
-            return $provider->withLimits(60, 1, maxTokens: null, thinking: false);
-        }
-
-        return $provider;
+        return $first instanceof GeminiProvider ? ModelAtHand::limited($provider, 60, 1) : $provider;
     }
 
     /**

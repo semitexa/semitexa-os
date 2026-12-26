@@ -24,6 +24,8 @@ enum ModelConnectionRefusal: string
     case NotAModel = 'not-a-model';
     /** Names {max}. */
     case TooManyModels = 'too-many-models';
+    /** A task is to have {model}, which is not among the models of the connection. */
+    case NotOneOfTheModels = 'not-one-of-the-models';
     case NoKey = 'no-key';
     /** The stored key was given for another provider or address, and goes nowhere else. */
     case KeyOfAnotherAddress = 'key-of-another-address';
@@ -66,6 +68,7 @@ enum ModelConnectionRefusal: string
             self::NoSuchProvider => 'provider',
             self::NoAddress, self::NotAnAddress, self::KeyOverHttp, self::AsksForAKey => 'address',
             self::NoModel, self::NotAModel, self::TooManyModels, self::ModelUnknown => 'models',
+            self::NotOneOfTheModels => 'routes',
             self::NoKey, self::KeyOfAnotherAddress, self::KeyDoesNotOpen, self::NotAKey, self::KeyRefused => 'apiKey',
             default => '',
         };

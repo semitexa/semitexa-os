@@ -6,8 +6,8 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
-use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 
 /**
  * Remembers whether the model provider answered, for a few seconds.
@@ -56,9 +56,9 @@ final class ProviderHealthCache
         // The endpoint is part of the identity. Two providers can share a name
         // and a model and answer from different hosts — a local Ollama and a
         // remote one, staging against production — and one is not evidence
-        // about the other. Nor is one key about another at the same address.
-        $connection = $provider instanceof SupportsConnectionsInterface ? $provider->connectionMark() : '';
-        $key = $provider->name() . "\0" . $provider->model() . "\0" . $provider->baseUrl() . "\0" . $connection;
+        // about the other. Nor is one key about another at the same address, nor
+        // one model with a reserve behind it about the same one alone.
+        $key = implode("\n", array_map(FailoverProvider::benchKey(...), $provider instanceof FailoverProvider ? $provider->providers() : [$provider]));
 
         $cached = $this->answers[$key] ?? null;
         if ($cached !== null && ($now - $cached[1]) < self::TTL_SECONDS) {

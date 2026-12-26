@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
+use Semitexa\Llm\Attribute\AsksLlmRoute;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Os\Application\Prompt\KnowledgeGraphExtractionPrompt;
@@ -44,6 +45,7 @@ use Semitexa\Weave\Domain\Model\Relation;
  * (kind, title) and edges by (from, to, relation)), so re-weaving is safe.
  */
 #[AsService]
+#[AsksLlmRoute('workspace', title: 'Adding what was said to the workspace')]
 final class Weaver
 {
     private const MODULE = 'os';
@@ -426,12 +428,9 @@ final class Weaver
      */
     private function provider(): LlmProviderInterface
     {
-        $provider = $this->providers()->provider();
-        if ($provider instanceof RemoteOllamaProvider) {
-            return $provider->withLimits(160, 0, maxTokens: 500, thinking: false);
-        }
+        $provider = $this->providers()->route('workspace');
 
-        return $provider;
+        return ModelAtHand::first($provider) instanceof RemoteOllamaProvider ? ModelAtHand::limited($provider, 160, 0, 500) : $provider;
     }
 
     public function cursor(): string

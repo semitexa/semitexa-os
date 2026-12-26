@@ -64,6 +64,7 @@ final class StoredModelConnections implements LlmConnectionSourceInterface
             key: $key,
             owner: $connection->getSite() === ModelConnections::PLATFORM ? null : $connection->getSite(),
             revision: (string) $connection->getRevision(),
+            routes: $connection->getRoutes(),
             keyIsUnusable: $key === null && $connection->hasKey(),
         );
     }

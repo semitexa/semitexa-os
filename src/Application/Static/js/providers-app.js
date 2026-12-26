@@ -7,6 +7,7 @@
     var html = document.documentElement, list = by('providers-list'), form = by('connection-form');
     var FIELDS = ['provider', 'name', 'apiKey', 'models', 'address'];
     var open = null, was = ''; // the connection in the form ({} = a new one), and its fields as the form was opened
+    var routes = {}; // and the model of its own each task has there, by its route
 
     // The double-submit CSRF token, as every window sends it.
     function csrfToken() { var m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/); return m ? decodeURIComponent(m[1]) : ''; }
@@ -32,6 +33,7 @@
     function takesKey(t) { return t.needsKey || t.keyIsOptional === true; }
 
     function fact(c) { return [c.title, c.models.join(', '), c.address].filter(Boolean).join(' · '); }
+    function ofTasks(c) { return data.tasks.filter(function (t) { return c.routes[t.route]; }).map(function (t) { return t.title + ': ' + c.routes[t.route]; }); }
 
     function draw() {
         by('connections').replaceChildren.apply(by('connections'), data.connections.map(card)); // first: it alone could fail
@@ -65,13 +67,15 @@
             told(hint); acts.replaceWith(sure); yes.focus();
         }));
         box.append(head, el('div', 'fact', fact(c)));
+        ofTasks(c).forEach(function (text) { box.append(el('div', 'fact', text)); });
         if (takesKey(type(c.provider)) || c.hasKey) box.append(el('div', 'fact' + (c.broken ? ' bad' : ''), c.key));
         box.append(acts, hint);
         return box;
     }
 
     // The form, in the place of the list.
-    function typed() { return JSON.stringify(FIELDS.map(function (f) { return by(f).value; })); }
+    function typed() { return JSON.stringify([FIELDS.map(function (f) { return by(f).value; }), chosen()]); }
+    function chosen() { return Object.fromEntries(data.tasks.map(function (t) { return [t.route, routes[t.route] || '']; })); }
     function edit(c, at) {
         open = c;
         by('provider').value = c.provider || data.types[0].name;
@@ -79,6 +83,7 @@
         by('apiKey').value = '';
         by('models').value = (c.models || []).join('\n');
         by('address').value = c.address || '';
+        routes = Object.assign({}, c.routes);
         FIELDS.forEach(function (f) { by(f).removeAttribute('aria-invalid'); });
         told(by('form-hint')); tell(by('note'));
         was = typed(); suited();
@@ -105,15 +110,37 @@
         hint('apiKey', !open.id ? say('key-new') + free : !same ? say('key-again') + free : open.broken ? open.key : open.key + (open.hasKey ? ' ' + say('key-stays') : ''));
         hint('models', say('models-hint') + (t.model ? ' ' + say('models-own') : ''));
         hint('address', t.address ? say('address-own', { address: t.address }) : say('address-needed'));
+        suitedTasks(modelsOf(by('models').value.trim() || t.model));
+    }
+    function modelsOf(text) { return text.split(/[\r\n,]+/).map(function (m) { return m.trim(); }).filter(function (m, i, all) { return m && all.indexOf(m) === i; }); }
+    // Nothing to choose with one model. A model that is typed no more stays chosen, and is told of, until another one is.
+    function suitedTasks(models) {
+        var gone = tasks.filter(function (t) {
+            var own = routes[t.route] || '', lost = own !== '' && models.indexOf(own) < 0;
+            t.select.replaceChildren(new Option(t.setting ? say('task-setting', { setting: t.setting }) : say('task-main', { model: models[0] || '' }), ''));
+            models.concat(lost ? own : []).forEach(function (m) { t.select.add(new Option(m, m)); });
+            t.select.value = own;
+            t.select.setAttribute('aria-invalid', String(lost));
+            told(t.hint, lost ? say('task-gone', { model: own }) : '', 'err');
+            return lost;
+        });
+        by('tasks').hidden = !tasks.length || (models.length < 2 && !gone.length);
+        return gone[0];
     }
     function hint(field, text) { if (!by(field).hasAttribute('aria-invalid')) told(by(field + '-hint'), text); }
 
-    FIELDS.forEach(function (f) {
-        by(f).addEventListener('input', function () {
-            by(f).removeAttribute('aria-invalid');
-            suited();
-            html.toggleAttribute('data-unsaved', html.hasAttribute('data-asks-unsaved') && typed() !== was);
-        });
+    function changed() {
+        suited();
+        html.toggleAttribute('data-unsaved', html.hasAttribute('data-asks-unsaved') && typed() !== was);
+    }
+    FIELDS.forEach(function (f) { by(f).addEventListener('input', function () { by(f).removeAttribute('aria-invalid'); changed(); }); });
+    var tasks = data.tasks.map(function (t, i) {
+        var row = el('div', 'field'), label = el('label', '', t.title), select = el('select'), hint = el('div', 'hint');
+        label.htmlFor = select.id = 'task-' + i;
+        hint.id = 'task-' + i + '-hint'; select.setAttribute('aria-describedby', hint.id);
+        select.addEventListener('input', function () { routes[t.route] = select.value; changed(); });
+        row.append(label, select, hint); by('tasks').append(row);
+        return { route: t.route, setting: t.setting, select: select, hint: hint };
     });
     data.types.forEach(function (t) { var o = el('option', '', t.title); o.value = t.name; by('provider').append(o); });
     by('add').addEventListener('click', function () { edit({}, 'provider'); });
@@ -121,7 +148,7 @@
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
         var t = type(by('provider').value), name = by('name').value.trim() || t.title;
-        var fields = { id: open.id || '', revision: open.revision || 0, name: name, provider: t.name, address: by('address').value, models: by('models').value.trim() || t.model, apiKey: takesKey(t) ? by('apiKey').value : '' };
+        var fields = { id: open.id || '', revision: open.revision || 0, name: name, provider: t.name, address: by('address').value, models: by('models').value.trim() || t.model, apiKey: takesKey(t) ? by('apiKey').value : '', routes: chosen() };
         busy(form, true); tell(by('form-hint'), say('asking'));
         var a = await send('/os/app/providers/save', fields);
         busy(form, false);
@@ -132,7 +159,7 @@
         }
         if (a.listed) { // changed or removed from elsewhere: what is typed stays, and is stored over what there is now. Or its key does not open any more, which its field says
             open = data.connections.find(function (c) { return c.id === open.id; }) || {};
-            a.why = open.id ? say('changed-meanwhile', { now: open.name + ' · ' + fact(open) }) : say('gone-meanwhile');
+            a.why = open.id ? say('changed-meanwhile', { now: [open.name, fact(open)].concat(ofTasks(open)).join(' · ') }) : say('gone-meanwhile');
         }
         var first = null;
         FIELDS.forEach(function (f) {
@@ -143,7 +170,8 @@
         });
         suited();
         tell(by('form-hint'), first ? '' : a.why, 'err');
-        by(first || 'save').focus(); // a form that was inert has none
+        var task = a.errors.routes && tasks.find(function (t) { return t.select.getAttribute('aria-invalid') === 'true'; });
+        (task ? task.select : by(first || 'save')).focus(); // a form that was inert has none
     });
     draw();
 })();

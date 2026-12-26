@@ -149,7 +149,7 @@ final class ConversationMemory
         if ($said !== []) {
             $folded = (new ConversationSummarizer())->summarize(self::summarizing($provider), $summary['summary'], $summary['active_intent'], $said);
             if (!$folded['changed']) {
-                FallbackErrorLogger::log('Conversation could not be summarised', ['turns' => $old, 'waiting' => count($waiting), 'provider' => $provider->name(), 'model' => $provider->model()]);
+                FallbackErrorLogger::log('Conversation could not be summarised', ['turns' => $old, 'waiting' => count($waiting), 'provider' => $provider->name(), 'model' => $provider->model(), 'why' => $folded['why']]);
 
                 return $summary;
             }
@@ -186,8 +186,10 @@ final class ConversationMemory
     /** $provider with an answer no longer than a summary needs and its reasoning trace off, where it can do that. */
     private static function summarizing(LlmProviderInterface $provider): LlmProviderInterface
     {
-        return $provider instanceof RemoteOllamaProvider || $provider instanceof GeminiProvider
-            ? $provider->withLimits(60, 1, maxTokens: (new ConversationSummarizer())->maxTokens(), thinking: false)
+        $first = ModelAtHand::first($provider);
+
+        return $first instanceof RemoteOllamaProvider || $first instanceof GeminiProvider
+            ? ModelAtHand::limited($provider, 60, 1, (new ConversationSummarizer())->maxTokens())
             : $provider;
     }
 }

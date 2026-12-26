@@ -249,7 +249,7 @@ test('a service that may need no key is connected without one, and with one when
     await expect(key).toBeVisible();
     await expect(hint('apiKey')).toHaveText('It is checked with the provider, stored encrypted and never shown again. Leave this empty if the service asks for none.');
     // It has no model and no address of its own to be left with.
-    await expect(hint('models')).toHaveText('One to a line; the first is the one used.');
+    await expect(hint('models')).toHaveText('One to a line; the first is the main one.');
     await expect(hint('address')).toHaveText('The address this provider answers at.');
     await expect(where).toHaveAttribute('placeholder', 'https://ai.example.com/v1');
     await name.fill('E2E Own');
@@ -287,7 +287,7 @@ test('a service that may need no key is connected without one, and with one when
     await key.fill(NEW_KEY);
     await kind.selectOption({ label: 'Ollama' });
     await expect(key).toBeHidden();
-    await expect(hint('models')).toHaveText('One to a line; the first is the one used. Empty: the one shown here.');
+    await expect(hint('models')).toHaveText('One to a line; the first is the main one. Empty: the one shown here.');
     await where.fill(address);
     await models.fill('e2e-one');
     const sent = page.waitForRequest(/\/os\/app\/providers\/save$/);
@@ -312,9 +312,9 @@ test('a form that is late keeps what was typed and says what there is now', asyn
     await expect(said).toHaveText('Too many changes in one hour. Try again later.');
     await expect(title).toHaveText('Edit “E2E Main”');
 
-    await ask(page, 'save', { id: main.id, revision: main.revision, name: 'E2E Theirs', provider: 'gemini', address, models: 'e2e-two', apiKey: '' });
+    await ask(page, 'save', { id: main.id, revision: main.revision, name: 'E2E Theirs', provider: 'gemini', address, models: 'e2e-two', apiKey: '', routes: { chat: 'e2e-two' } });
     await save.click();
-    const now = `This connection was changed meanwhile. It is now: E2E Theirs · Google Gemini · e2e-two · ${address}. Save again to put what stands here in its place.`;
+    const now = `This connection was changed meanwhile. It is now: E2E Theirs · Google Gemini · e2e-two · ${address} · The chat: e2e-two. Save again to put what stands here in its place.`;
     await expect(said).toHaveText(now);
     await expect(spoken).toHaveText(now);
     await expect(title).toHaveText('Edit “E2E Theirs”');
@@ -409,6 +409,84 @@ test('a key that does not open is asked for, not offered to be kept', async ({ p
     await expect(hint('apiKey')).toHaveText(lost);
 });
 
+test('a task that has a model in .env is said to be served by that one until another is chosen', async ({ page }) => {
+    // What the server says of a set LLM_ROUTE_CHAT, before the page's script reads it.
+    await page.addInitScript(() => document.addEventListener('readystatechange', () => {
+        const data = document.readyState === 'interactive' && document.querySelector('#providers-data');
+        if (!data) return;
+        const said = JSON.parse(data.textContent!) as { tasks: { route: string; setting: string }[] };
+        for (const task of said.tasks) task.setting = task.route === 'chat' ? 'LLM_ROUTE_CHAT' : '';
+        data.textContent = JSON.stringify(said);
+    }));
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { add, kind, models } = parts(at);
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await models.fill('e2e-one\ne2e-two');
+    const first = (task: string) => at.getByLabel(task).locator('option').first();
+    await expect(first('The chat')).toHaveText('As LLM_ROUTE_CHAT says');
+    await expect(first('Adding what was said to the workspace')).toHaveText('The main one: e2e-one');
+});
+
+test('a task gets a model of its own, and one that is not in the list any more is told of', async ({ page }) => {
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, card, kind, name, key, models, address: where, save, title } = parts(at);
+    const tasks = at.locator('#tasks');
+    const chat = at.getByLabel('The chat');
+    const html = at.locator('html');
+
+    // With one model there is nothing to choose.
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await name.fill('E2E Main');
+    await key.fill(KEY);
+    await where.fill(address);
+    await models.fill('e2e-one\n e2e-one');
+    await expect(tasks).toBeHidden();
+    await models.fill('e2e-one\ne2e-two');
+    await expect(tasks).toBeVisible();
+    await expect(chat).toHaveValue('');
+    expect(await chat.locator('option').allTextContents()).toEqual(['The main one: e2e-one', 'e2e-one', 'e2e-two']);
+    await chat.selectOption('e2e-two');
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is connected.');
+    await expect(card('E2E Main')).toContainText('The chat: e2e-two');
+
+    // What is chosen in a form that is put away is not chosen.
+    const edit = card('E2E Main').getByRole('button', { name: 'Edit' });
+    await edit.click();
+    await chat.selectOption('e2e-one');
+    await at.getByRole('button', { name: 'Cancel' }).click();
+    await add.click();
+    await expect(chat).toHaveValue('');
+    await at.getByRole('button', { name: 'Cancel' }).click();
+
+    // The one it has leaves the list: it is still shown, told of, and not stored.
+    await edit.click();
+    await expect(title).toHaveText('Edit “E2E Main”');
+    await expect(chat).toHaveValue('e2e-two');
+    await expect(html).not.toHaveAttribute('data-unsaved');
+    await chat.selectOption('e2e-one');
+    await expect(html).toHaveAttribute('data-unsaved');
+    await chat.selectOption('e2e-two');
+    await expect(html).not.toHaveAttribute('data-unsaved');
+    await models.fill('e2e-one');
+    const lost = '“e2e-two” is not among the models above any more. Choose another one, or put it back.';
+    await expect(chat).toHaveValue('e2e-two');
+    await expect(chat).toHaveAttribute('aria-invalid', 'true');
+    await expect(chat).toHaveAccessibleDescription(lost);
+    asked = [];
+    await save.click();
+    await expect(at.locator('#form-hint')).toHaveText('“e2e-two” is chosen for a task and is not among the models of this connection.');
+    await expect(chat).toBeFocused();
+    expect(asked).toEqual([]);
+    await chat.selectOption('');
+    await expect(tasks).toBeHidden(); // one model again
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is saved.');
+    await expect(card('E2E Main')).not.toContainText('The chat:');
+});
+
 test('a half filled form is asked about, and one left empty is not', async ({ page }) => {
     const win = await openApp(page);
     const { add, name, title, cancel } = parts(win.frameLocator('iframe'));
@@ -430,7 +508,8 @@ test('a half filled form is asked about, and one left empty is not', async ({ pa
 });
 
 test('the assistant answers through the connection in use', async ({ page }) => {
-    await connect(page, 'E2E Main');
+    // By the model the chat has of its own; what is asked by no name goes to the main one.
+    await ask(page, 'save', { name: 'E2E Main', provider: 'gemini', address, models: 'e2e-one\ne2e-two', apiKey: KEY, routes: { chat: 'e2e-two' } });
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
     await closeKeptWindows(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -439,14 +518,14 @@ test('the assistant answers through the connection in use', async ({ page }) => 
     await page.locator('#intent-input').fill('Say hello, please.');
     await page.keyboard.press('Enter');
     await expect(page.getByText(ANSWER).last()).toBeVisible({ timeout: 20_000 });
-    expect(asked.filter(({ path }) => path.endsWith(':generateContent')).map(({ path, key }) => `${path} ${key}`)).toContain(`/models/e2e-one:generateContent ${KEY}`);
+    expect(asked.filter(({ path }) => path.endsWith(':generateContent')).map(({ path, key }) => `${path} ${key}`)).toContain(`/models/e2e-two:generateContent ${KEY}`);
 });
 
 test('nothing hangs over the edge of a phone', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await connect(page, 'E2E Main');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
-    const { card, name, save } = parts(page);
+    const { card, name, models, save } = parts(page);
     const over = () => page.evaluate(() => [...document.querySelectorAll('.os-window *')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 80)));
     await expect(card('E2E Main').getByRole('button', { name: 'Remove' })).toBeVisible();
     expect(await over()).toEqual([]);
@@ -455,6 +534,8 @@ test('nothing hangs over the edge of a phone', async ({ page }) => {
     await card('E2E Main').getByRole('button', { name: 'Keep' }).click();
     await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
     await expect(name).toBeVisible();
+    await models.fill(`e2e-one\n${'a-model-with-a-long-name-'.repeat(4)}`);
+    await page.getByLabel('The chat').selectOption({ index: 2 });
     await expect(save).toBeInViewport();
     expect(await over()).toEqual([]);
 });

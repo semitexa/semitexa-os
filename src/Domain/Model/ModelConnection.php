@@ -19,6 +19,7 @@ final readonly class ModelConnection
      * @param string $sealedWith which app secret sealed it (ModelKeys::mark())
      * @param string $keySetBy the account that gave the key; '' = whoever sits at a machine without a sign-in
      * @param int $chosenAt when it was chosen, in microseconds; 0 = never
+     * @param array<string, string> $routes the model of its own a task has (the route it asks by => the model); the others get the main one
      * @param int $revision one more with each change: nothing remembered of the old one is held against the new, and nothing is saved over a change its author has not seen
      */
     public function __construct(
@@ -34,6 +35,7 @@ final readonly class ModelConnection
         private string $keySetBy = '',
         private int $chosenAt = 0,
         private int $revision = 0,
+        private array $routes = [],
     ) {}
 
     public function getId(): string
@@ -65,6 +67,12 @@ final readonly class ModelConnection
     public function getModels(): array
     {
         return $this->models;
+    }
+
+    /** @return array<string, string> */
+    public function getRoutes(): array
+    {
+        return $this->routes;
     }
 
     public function hasKey(): bool
@@ -104,11 +112,11 @@ final readonly class ModelConnection
 
     public function sealed(string $key, string $with): self
     {
-        return new self($this->id, $this->site, $this->name, $this->provider, $this->address, $this->models, $key, $with, $this->keySetAt, $this->keySetBy, $this->chosenAt, $this->revision);
+        return new self($this->id, $this->site, $this->name, $this->provider, $this->address, $this->models, $key, $with, $this->keySetAt, $this->keySetBy, $this->chosenAt, $this->revision, $this->routes);
     }
 
     public function chosen(int $at): self
     {
-        return new self($this->id, $this->site, $this->name, $this->provider, $this->address, $this->models, $this->sealedKey, $this->sealedWith, $this->keySetAt, $this->keySetBy, $at, $this->revision);
+        return new self($this->id, $this->site, $this->name, $this->provider, $this->address, $this->models, $this->sealedKey, $this->sealedWith, $this->keySetAt, $this->keySetBy, $at, $this->revision, $this->routes);
     }
 }

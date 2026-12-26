@@ -6,8 +6,10 @@ namespace Semitexa\Os\Tests\Unit\Handler;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Os\Application\Resource\Response\ProvidersAppResource;
+use Semitexa\Os\Application\Service\ModelConnectionsView;
 use Semitexa\Os\Application\Service\OsWindowTwigExtension;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Enum\ModelConnectionRefusal;
@@ -50,7 +52,7 @@ final class ProvidersLanguageTest extends TestCase
             'Асистент і все інше тут, що звертається до моделей ШІ, працює через підключення, яке використовується. Решта зберігається на потім.',
             'Поки нічого не підключено. Доти працюють моделі з налаштувань сервера, якщо їх там вказано.',
             'Додати підключення',
-            'Провайдер', 'Назва', 'Ключ API', 'Моделі', 'Адреса',
+            'Провайдер', 'Назва', 'Ключ API', 'Моделі', 'Моделі для окремих задач', 'Адреса',
             'Перевірити й зберегти', 'Скасувати',
         ], self::texts(self::rendered($this->window('uk'))));
         self::assertSame(
@@ -107,6 +109,33 @@ final class ProvidersLanguageTest extends TestCase
         self::assertSame(['Провайдер не приймає цей ключ.', '«Мій ключ» підключено.'], [$said['uk']['refused.key-refused'], $said['uk']['did.added']]);
     }
 
+    /** A package says in English what it asks a model for; the packs here know the tasks of the console and of the packages beside it. */
+    #[Test]
+    public function a_task_is_named_in_the_language_of_the_console_and_one_no_pack_knows_as_its_package_names_it(): void
+    {
+        $routes = new LlmRoutes();
+        (new \ReflectionProperty($routes, 'titles'))->setValue($routes, ['workspace' => 'w', 'chat' => 'c', 'seo' => 's', 'letters' => 'Answers to letters']);
+        $view = new ModelConnectionsView();
+        (new \ReflectionProperty($view, 'routes'))->setValue($view, $routes);
+
+        $before = [getenv('LLM_ROUTE_SEO'), getenv('LLM_ROUTE_CHAT')];
+        try {
+            putenv('LLM_ROUTE_SEO=gemini:gemini-2.5-flash-lite');
+            putenv('LLM_ROUTE_CHAT= ');
+            $tasks = $view->tasks(new OsWords('uk'));
+        } finally {
+            putenv($before[0] === false ? 'LLM_ROUTE_SEO' : 'LLM_ROUTE_SEO=' . $before[0]);
+            putenv($before[1] === false ? 'LLM_ROUTE_CHAT' : 'LLM_ROUTE_CHAT=' . $before[1]);
+        }
+
+        self::assertSame([
+            ['route' => 'letters', 'title' => 'Answers to letters', 'setting' => ''],
+            ['route' => 'workspace', 'title' => 'Перенесення сказаного до робочого простору', 'setting' => ''],
+            ['route' => 'seo', 'title' => 'Тексти для пошукових систем', 'setting' => 'LLM_ROUTE_SEO'],
+            ['route' => 'chat', 'title' => 'Чат', 'setting' => ''],
+        ], $tasks);
+    }
+
     /** A connection's name is what somebody typed, and a site words the texts as it likes. */
     #[Test]
     public function what_somebody_wrote_puts_nothing_into_the_page_but_itself(): void
@@ -131,10 +160,10 @@ final class ProvidersLanguageTest extends TestCase
     {
         $connection = [
             'id' => 'c1', 'revision' => 0, 'name' => $name, 'provider' => 'gemini', 'title' => 'Google Gemini', 'address' => '', 'models' => ['one'],
-            'inUse' => true, 'key' => 'The key was set today.', 'broken' => false,
+            'routes' => [], 'inUse' => true, 'hasKey' => true, 'key' => 'The key was set today.', 'broken' => false,
         ];
 
-        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)]);
+        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)], [['route' => 'chat', 'title' => 'The chat', 'setting' => '']]);
     }
 
     private static function rendered(ProvidersAppResource $page): string
