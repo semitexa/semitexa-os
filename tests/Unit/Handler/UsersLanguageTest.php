@@ -11,6 +11,7 @@ use Semitexa\Api\Application\Db\MySQL\Repository\MachineCredentialRepository;
 use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Event\EventDispatcherInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\DefaultTenantContext;
@@ -51,8 +52,10 @@ use Semitexa\Platform\Settings\Domain\Model\Setting;
 use Semitexa\Platform\User\Application\Db\MySQL\Model\PlatformUserResourceModel;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\DisabledAccount;
 use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Platform\User\Application\Service\PasswordResetService;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UnconfiguredPasswordResetMailer;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -203,7 +206,7 @@ final class UsersLanguageTest extends TestCase
             'Ім’я',
             'Ел. пошта', 'З цією адресою користувач входить. Посилання для зміни пароля, надіслані на стару адресу, перестануть діяти.',
             'Роль', 'Власник', 'Адміністратор', 'Редактор', 'Учасник',
-            'Статус', 'З вимкненим акаунтом не можна увійти, а всі його сеанси завершуються.', 'Активний', 'Вимкнений',
+            'Статус', 'З вимкненим акаунтом не можна увійти. Його сеанси завершуються, а токени доступу й підключені агенти відкликаються назавжди.', 'Активний', 'Вимкнений',
             'Дії', 'Надіслати посилання для зміни пароля',
         ];
         yield 'one\'s own card' => [self::OWNER, self::OWNER, [
@@ -362,11 +365,12 @@ final class UsersLanguageTest extends TestCase
         yield 'one\'s own email' => [$save, self::OWNER, ['displayName' => 'Boss', 'email' => 'a@b.test', 'role' => 'owner', 'status' => 'active'], ['userId' => self::OWNER, 'shownEmail' => 'boss@cloud.test'], false, 'Не збережено.', ['email' => 'Вашу ел. пошту змінює інший адміністратор або команда bin/semitexa user:email.']];
         yield 'an email that is none' => [$save, self::OWNER, ['email' => 'nowhere'] + $values, [], false, 'Не збережено.', ['email' => 'Це не адреса ел. пошти.']];
         yield 'a row written meanwhile' => [$save, self::OWNER, ['displayName' => 'stale'] + $values, [], false, 'Цього користувача тим часом змінили: відкрийте картку знову й повторіть.', []];
+        yield 'an account that keeps what it had' => [$save, self::OWNER, ['displayName' => 'Off', 'email' => 'off@clinic.test', 'role' => 'member', 'status' => 'active'], ['userId' => 'off', 'shownEmail' => 'off@clinic.test', 'shownRole' => 'member', 'shownStatus' => 'disabled'], false, 'Не збережено: не все, що акаунт мав раніше, вдалося скасувати, тож увійти з ним поки не можна. Повторіть спробу; причина в журналі сервера.', []];
         yield 'nobody there to save' => [$save, self::OWNER, $values, ['userId' => 'nobody'], false, 'Такого користувача немає.', []];
         yield 'the window is closed to them' => [$save, null, $values, [], false, $closed, []];
 
         $reset = UserResetLinkAction::class;
-        yield 'a link asked for' => [$reset, self::OWNER, [], [], true, 'Посилання замовлено. Лист не піде, якщо акаунт вичерпав свій ліміт посилань або пошта не працює; про збій пошти скаже журнал.', []];
+        yield 'a link asked for' => [$reset, self::OWNER, [], [], true, 'Посилання замовлено. Лист не піде, якщо акаунт вичерпав свій ліміт посилань або пошта не працює; про збій пошти скаже журнал сервера.', []];
         yield 'a link nobody can send' => [$reset, self::OWNER, [], ['userId' => self::SECOND], false, 'Листи для зміни пароля не налаштовано: задайте PLATFORM_USER_RESET_URL.', []];
         yield 'a link nobody could use' => [$reset, self::OWNER, [], ['userId' => 'off'], false, 'Акаунту, з яким не можна увійти, посилання не надсилають: спершу зробіть його активним.', []];
         yield 'a link to nobody' => [$reset, self::OWNER, [], ['userId' => 'nobody'], false, 'Такого користувача немає.', []];
@@ -379,7 +383,7 @@ final class UsersLanguageTest extends TestCase
 
         $action = UserExtensionAction::class;
         yield 'a module\'s button' => [$action, self::OWNER, [], ['userAction' => 'plan.reset'], true, 'План скинуто (uk)', []];
-        yield 'a module\'s button that fails' => [$action, self::OWNER, [], ['userAction' => 'plan.reset', 'userId' => self::SECOND], false, 'Дія не вдалася; причина в журналі.', []];
+        yield 'a module\'s button that fails' => [$action, self::OWNER, [], ['userAction' => 'plan.reset', 'userId' => self::SECOND], false, 'Дія не вдалася; причина в журналі сервера.', []];
         yield 'a module\'s button not for them' => [$action, 'admin', [], ['userAction' => 'plan.reset'], false, 'Для цього користувача ця дія вам недоступна.', []];
         yield 'a module that is gone' => [$action, self::OWNER, [], ['userAction' => 'gone'], false, 'Цієї дії тут уже немає: відкрийте картку знову.', []];
         yield 'a module\'s button for nobody' => [$action, self::OWNER, [], ['userAction' => 'plan.reset', 'userId' => 'nobody'], false, 'Такого користувача немає.', []];
@@ -546,11 +550,19 @@ final class UsersLanguageTest extends TestCase
         $resets = $this->createWithDependencies(PasswordResetService::class, ['users' => $services['users'], 'mailer' => $mailer ? $this->createStub(PasswordResetMailerInterface::class) : new UnconfiguredPasswordResetMailer()]);
 
         return match ($class) {
-            UserSaveAction::class => $this->createWithDependencies($class, $services + ['signIns' => $this->createStub(SignInRegistry::class), 'acts' => $this->acts, 'emails' => new AccountEmail(), 'orm' => $this->orm]),
+            UserSaveAction::class => $this->createWithDependencies($class, $services + ['disabled' => $this->accountThatKeepsWhatItHad(), 'emails' => new AccountEmail(), 'orm' => $this->orm]),
             UserResetLinkAction::class => $this->createWithDependencies($class, $services + ['resets' => $resets]),
             UserAgentRevokeAction::class => $this->createWithDependencies($class, $services + ['tokens' => $this->tokens]),
             default => $this->createWithDependencies($class, $services),
         };
+    }
+
+    private function accountThatKeepsWhatItHad(): DisabledAccount
+    {
+        $events = $this->createStub(EventDispatcherInterface::class);
+        $events->method('dispatch')->willThrowException(new \RuntimeException('a token could not be revoked'));
+
+        return $this->createWithDependencies(DisabledAccount::class, ['signIns' => $this->createStub(SignInRegistry::class), 'acting' => $this->acts, 'journal' => $this->createStub(SecurityJournal::class), 'events' => $events]);
     }
 
     /** @param string $from the site whose console it is */
