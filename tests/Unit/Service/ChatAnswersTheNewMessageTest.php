@@ -64,8 +64,8 @@ final class ChatAnswersTheNewMessageTest extends TestCase
 
     private int $marks = 0;
 
-    /** What the next request breaks with, once. */
-    private string $breaks = '';
+    /** @var (\Closure(): void)|null what happens while the model answers the next request, once */
+    private ?\Closure $meanwhile = null;
 
     /** @var array<string, object> what stays of a conversation when its page is loaded again */
     private array $chat = [];
@@ -128,7 +128,7 @@ final class ChatAnswersTheNewMessageTest extends TestCase
     public function a_message_whose_request_broke_is_not_done_with_the_next_one(): void
     {
         $this->talk(self::smallTalk(2));
-        $this->breaks = 'Too many connections';
+        $this->meanwhile = static fn () => throw new \RuntimeException('Too many connections');
         try {
             $this->say('Перейди на українську мову');
             $broke = '';
@@ -143,6 +143,23 @@ final class ChatAnswersTheNewMessageTest extends TestCase
         // Asked for again it is done.
         $this->say('Перейди на українську мову');
         self::assertSame(['set-locale'], $this->ran);
+    }
+
+    /** The person pressed Clear while the model was still at it. Its answer comes all the same. */
+    #[Test]
+    public function an_answer_brings_no_words_back_into_a_chat_that_was_cleared_meanwhile(): void
+    {
+        $this->talk(self::smallTalk(1));
+        $this->meanwhile = function (): void {
+            $this->conversation->clear();
+        };
+
+        self::assertSame(self::answers(self::QUESTIONS), $this->ask(self::QUESTIONS));
+
+        self::assertSame(
+            ['', self::QUESTIONS[1], self::QUESTIONS[1], self::QUESTIONS[2], self::QUESTIONS[2]],
+            array_column($this->conversation->newestAfter('', 10), 'asked'),
+        );
     }
 
     /** @return list<string> */
@@ -173,10 +190,8 @@ final class ChatAnswersTheNewMessageTest extends TestCase
     private function talk(array $before, bool $folds = true): void
     {
         $this->model = new PlayedModel(function (LlmRequest $request) use ($folds): LlmResponse {
-            if ($this->breaks !== '') {
-                [$breaks, $this->breaks] = [$this->breaks, ''];
-                throw new \RuntimeException($breaks);
-            }
+            [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
+            $meanwhile?->__invoke();
             if (str_contains($request->userMessage, "NEW TURNS:\n")) {
                 return $folds ? new LlmResponse('{"summary":"They talked.","active_intent":""}', true) : new LlmResponse('', false, 'overloaded');
             }

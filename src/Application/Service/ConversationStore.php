@@ -134,6 +134,10 @@ final class ConversationStore
     {
         $id = Uuid7::generate();
         try {
+            // Empty again, the chat was cleared while this answer was on its way: the words it answers stay gone.
+            if (($meta['asked'] ?? '') !== '' && $this->latestId() === '') {
+                $meta['asked'] = '';
+            }
             $scoped->insert(new ConversationTurn(
                 id: $id,
                 tenantId: $this->currentTenantId(),
@@ -239,7 +243,8 @@ final class ConversationStore
 
     /**
      * What was said, and which message it is about: its mark (`ref`, '' = none) and its words (`asked`), those of the
-     * turn itself or of the message it answers. '' = the turn answers nothing, or is from before answers kept them.
+     * turn itself or of the message it answers. '' = the turn answers nothing, is from before answers kept them, or its
+     * message was cleared before it came.
      *
      * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> $turns
      * @return list<SpokenTurn>

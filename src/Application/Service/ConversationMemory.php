@@ -82,10 +82,15 @@ final class ConversationMemory
         foreach ($turns as $i => $turn) {
             // From before answers kept the words: the turn right after a message, with its mark or both with none, is its answer.
             $isAnsweredNext = ($turns[$i + 1]['asked'] ?? null) === '' && $turns[$i + 1]['ref'] === $turn['ref'];
+            $answer = $turn['role'] === ConversationStore::ROLE_USER ? array_search(self::message($turn), $answered, true) : false;
+            if ($answer !== false && $turn['ref'] === '') {
+                // Sent again, a message keeps its mark. The same words without one are another message, for another answer.
+                unset($answered[$answer]);
+            }
             array_push($told, ...match (true) {
                 $turn['role'] === ConversationStore::ROLE_ASSISTANT && $turn['asked'] === '' => [$assistant($turn['text'])],
                 $turn['role'] === ConversationStore::ROLE_ASSISTANT => [$person($turn['asked']), $assistant($turn['text'])],
-                in_array(self::message($turn), $answered, true) => [],
+                $answer !== false => [],
                 $isAnsweredNext => [$person($turn['text'])],
                 $noAnswer === '' => [],
                 default => [$person($turn['text']), $assistant($noAnswer)],

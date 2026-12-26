@@ -203,6 +203,10 @@ final class ConversationSummaryFoldTest extends TestCase
             ['user -: next', 'assistant -: first', 'user -: next', 'assistant: by itself', 'assistant -: second', 'user -: back'],
             ['user: next', 'assistant: first', 'assistant: by itself', 'user: next', 'assistant: second', 'user: back', self::NONE],
         ];
+        yield 'the same words twice from such a page, and the second request broke' => [
+            ['user -: next', 'assistant -: first', 'user -: next'],
+            ['user: next', 'assistant: first', 'user: next', self::NONE],
+        ];
         yield 'the same words twice, and the second request broke' => [
             ['user a: next', 'assistant a: first', 'user b: next'],
             ['user: next', 'assistant: first', 'user: next', self::NONE],
@@ -219,13 +223,14 @@ final class ConversationSummaryFoldTest extends TestCase
 
     /** Ids share their first part, the time, and the rest is random: an answer's may be above the next message's, or below its own one's. */
     #[Test]
-    #[TestWith(['-7fff-bfff-ffffffffffff'])]
-    #[TestWith(['-7000-8000-000000000000'])]
-    public function an_answer_of_the_same_millisecond_is_told_once_with_its_message(string $rest): void
+    #[TestWith(['-7fff-bfff-ffffffffffff', 'a'])]
+    #[TestWith(['-7000-8000-000000000000', 'a'])]
+    #[TestWith(['-7000-8000-000000000000', ''])]
+    public function an_answer_of_the_same_millisecond_is_told_once_with_its_message(string $rest, string $mark): void
     {
         $memory = $this->memory(turns: 0);
-        $asked = $this->conversation->append(ConversationStore::ROLE_USER, 'one', ['ref' => 'a']);
-        $answer = $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'of one', ['ref' => 'a', 'asked' => 'one']);
+        $asked = $this->conversation->append(ConversationStore::ROLE_USER, 'one', ['ref' => $mark]);
+        $answer = $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'of one', ['ref' => $mark, 'asked' => 'one']);
         $message = $this->conversation->append(ConversationStore::ROLE_USER, 'two', ['ref' => 'b']);
         foreach ([$asked => '-7aaa-9aaa-aaaaaaaaaaaa', $answer => $rest] as $id => $of) {
             $this->chatOrm->getQueryAdapter()->execute('UPDATE os_conversation_turn SET id = :same WHERE id = :id', ['same' => substr($message, 0, 13) . $of, 'id' => $id]);
