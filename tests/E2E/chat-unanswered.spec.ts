@@ -231,6 +231,20 @@ test('what was written is there again when the desktop is loaded anew', async ({
     await press('approve');
     await expect(said).toHaveText([...before, 'sell it', 'It costs money.sell', 'Sold.', 'the last one', 'Done: the last one']);
     expect(asked().slice(3)).toEqual(['intent: sell it', 'skill: sell it', 'skill: sell it', 'intent: the last one']);
+
+    // The browser may keep this desktop alive behind another page. A desktop loaded there meanwhile takes what waits
+    // here, and may be given the yes: brought back, this one does not ask for it a second time.
+    answers(proposes);
+    await say('sell it', 'one more');
+    await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
+    await reloaded(() => page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        sessionStorage.removeItem('semitexa_os_unsent');
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }));
+    await expect(said.last()).toHaveText('It costs money.sell');
+    await expect(asks).toHaveCount(0);
+    expect(asked().slice(7)).toEqual(['intent: sell it']);
 });
 
 test('a thought half written stays over a change of the language, and is for its own account alone', async ({ page }) => {
@@ -256,12 +270,31 @@ test('a thought half written stays over a change of the language, and is for its
         window.dispatchEvent(new PageTransitionEvent(name, { persisted: true }));
         return sessionStorage.getItem('semitexa_os_unsent');
     }, event);
-    expect(JSON.parse((await storedAfter('pagehide'))!)).toMatchObject({ typed: 'half a thought', waiting: [], run: null });
+    const copy = (await storedAfter('pagehide'))!;
+    expect(JSON.parse(copy)).toMatchObject({ typed: 'half a thought', waiting: [], run: null });
     expect(await storedAfter('pageshow')).toBeNull();
     await expect(input).toHaveValue('half a thought');
+
+    // Another desktop was loaded in this tab meanwhile, and went away with more: that is what is there then.
+    const loaded = page.waitForEvent('domcontentloaded');
+    await page.evaluate((more) => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        sessionStorage.setItem('semitexa_os_unsent', more);
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }, copy.replace('half a thought', 'half a thought and more'));
+    await loaded;
+    await expect(input).toHaveValue('half a thought and more');
+    await input.fill('half a thought');
+
+    // A reload by the person alone, with nothing asked and no session ended, brings it back too. Taken out by them, it is gone.
+    const reload = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(said).toHaveText(['hi', 'Hello.']);
+    };
+    await reload();
+    await expect(input).toHaveValue('half a thought');
     await input.fill('');
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(said).toHaveText(['hi', 'Hello.']);
+    await reload();
     await expect(input).toHaveValue('');
 
     // What somebody else left in this tab is not shown to whoever signs in after them, and does not stay.

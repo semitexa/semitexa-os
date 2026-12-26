@@ -1222,14 +1222,25 @@
         // What was written in the chat and got no answer is there again when this tab loads the desktop anew,
         // for the same account alone: after a session that ended, somebody else may sign in here.
         const UNSENT = 'semitexa_os_unsent';
+        let wentWith = null; // the copy this desktop left when it went
         function keepUnsent() {
+            wentWith = null;
             if (S.queue.length === 0 && S.input.trim() === '') return;
-            try { sessionStorage.setItem(UNSENT, JSON.stringify({ account: boot.account, typed: S.input, waiting: S.queue, run: S.run })); } catch (e) {}
+            const copy = JSON.stringify({ account: boot.account, typed: S.input, waiting: S.queue, run: S.run });
+            try { sessionStorage.setItem(UNSENT, copy); wentWith = copy; } catch (e) {}
         }
-        // The browser may have kept the desktop alive behind another page: it still has all of it then, and what a
-        // later load found stored would be sent a second time.
         function dropUnsent() {
             try { sessionStorage.removeItem(UNSENT); } catch (e) {}
+        }
+        // The browser may have kept the desktop alive behind another page, with all it had. Its copy is still there: it
+        // goes, or a later load would send the same words again. It is not: a desktop loaded meanwhile has taken it,
+        // and may have been given the yes it waits for. Then this one has nothing of its own, and starts anew.
+        function cameBack() {
+            let there = null;
+            try { there = sessionStorage.getItem(UNSENT); } catch (e) {}
+            if (there === wentWith) { dropUnsent(); return; }
+            S.queue = []; S.input = '';
+            loadAgain();
         }
         function takeUnsent() {
             let left = null;
@@ -2344,7 +2355,7 @@
 
         takeUnsent();
         window.addEventListener('pagehide', keepUnsent);
-        window.addEventListener('pageshow', (e) => { if (e.persisted) dropUnsent(); });
+        window.addEventListener('pageshow', (e) => { if (e.persisted) cameBack(); });
         render();
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead
