@@ -1,9 +1,9 @@
 /*
  * Semitexa OS shell runtime.
  *
- * The whole desktop shell — Focus (the desktop: search and apps), Ambient (the
- * conversation) and Chill, intent bar, chat dock, launcher, weave graph, window manager
- * bridge — extracted verbatim from the former 1.6k-line inline <script> in
+ * The whole desktop shell — Ambient (the chat, where it opens), Focus (search, the
+ * apps and their windows) and Chill, intent bar, chat dock, launcher, weave graph, window
+ * manager bridge — extracted verbatim from the former 1.6k-line inline <script> in
  * shell.html.twig so the browser can cache it (ETag via the static asset
  * handler) and tooling can lint/test it.
  *
@@ -46,8 +46,13 @@
         // SEMITEXA_OS_ASSISTANT=off: a shell of apps and clicks. No intent bar,
         // chat dock, suggestions, proactive poll or provider meter. Absent means on.
         const ASSISTANT = HAS.assistant !== false;
-        // The desktop is where everyone lands: a search box and the apps.
-        const HOME = 'focus';
+        // The OS opens in the chat; without the assistant, in Focus: a search box and the apps.
+        const HOME = ASSISTANT ? 'ambient' : 'focus';
+        // A desktop that has loaded itself again to speak another language goes on in the mode it was in: refreshPrefs()
+        // keeps it, and render() forgets it.
+        const LANDS = ASSISTANT && ['focus', 'chill'].includes(history.state) ? history.state : HOME;
+        // Typing goes at once into the field of the screen one comes to; on a touch screen that would throw the keyboard up.
+        const TYPES = (() => { try { return window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; } })();
         // X-Ray is observability — loop internals, provider health, a live
         // trace. It is the operator's surface, and a content editor reading
         // "Planner over the SkillManifest" learns nothing except that this is
@@ -115,9 +120,8 @@
         }
 
         const S = {
-            // Typing searches at once; on a touch screen that would throw the keyboard up.
-            _focusLauncher: (() => { try { return window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; } })(),
-            mode: HOME, xray: false, themeMode: THEMEMODE, ambientView: AMBVIEW,
+            _focusInput: TYPES && LANDS === 'ambient', _focusLauncher: TYPES && LANDS === 'focus',
+            mode: LANDS, xray: false, themeMode: THEMEMODE, ambientView: AMBVIEW,
             run: null,            // { intent, stage, decision, skill, policy, reason, message, surfaces:[] }
             surfaces: [],
             units: [],            // real skills in flight for the current/last run: {name,status,busy,exit}
@@ -290,8 +294,8 @@
                 + '</div>';
         }
         function topbarHTML() {
-            const modes = ASSISTANT ? ['focus','ambient','chill'] : [];
-            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Desktop'), chill: t('mode_chill', 'Chill') };
+            const modes = ASSISTANT ? ['ambient','focus','chill'] : [];
+            const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Focus'), chill: t('mode_chill', 'Chill') };
             const btns = modes.map(m => '<button class="os-modebtn' + (S.mode===m?' active':'') + '" data-act="mode" data-mode="' + m + '">' + labels[m] + '</button>').join('');
             return '<header class="os-topbar">'
                 + '<button class="os-topbar__clock" data-act="open-calendar" title="' + t('open_calendar', 'Open calendar') + '">'
@@ -639,7 +643,7 @@
         // Apps launch DIRECTLY here — not only via an Ambient intent — because
         // chat-only launching proved inconvenient for a plain "open X". Windows
         // live in the persistent #wm-layer (syncDialogs).
-        // The desktop: search, then every app this person has, always in the same place. What is
+        // Focus: search, then every app this person has, always in the same place. What is
         // running is in the bar below (taskbarHTML), so the grid never moves under the hand.
         function focusHTML() {
             return '<div class="os-scroll os-scroll--home"><div class="os-focus-zone">'
@@ -1132,12 +1136,17 @@
         }
 
         const seenWindows = new Set();
+        let drawn = ''; // the mode on screen
         function render() {
-            // The launcher filters in place, but any full re-render (dialog/webapp
-            // fetch, proactive poll) rebuilds innerHTML and would drop the search
-            // box's focus — capture it so we can restore focus + caret below.
-            const keepLauncher = document.activeElement && document.activeElement.id === 'launcher-input';
-            const lsel = keepLauncher ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+            // Any full re-render (dialog/webapp fetch, history, proactive poll) rebuilds
+            // innerHTML and would take the caret out of the field one is typing in, the
+            // search or the chat: remember where it stands, so it can be put back below.
+            // Not into another mode: a window that opens there wants no keyboard over it.
+            const at = document.activeElement;
+            const typing = S.mode === drawn && ['launcher-input', 'intent-input'].includes(at?.id) ? { id: at.id, from: at.selectionStart, to: at.selectionEnd } : null;
+            // The mode kept for a reload has been read, or the reload was declined and one is elsewhere by now.
+            if (S.mode !== drawn) history.replaceState(null, '');
+            drawn = S.mode;
             let stage = '';
             if (S.mode === 'ambient') stage = ambientHTML();
             else if (S.mode === 'focus') stage = focusHTML();
@@ -1151,19 +1160,21 @@
                 + (S.xray ? xrayHTML() : '') + '</div>' + taskbarHTML()
                 + (ASSISTANT && windowsShown() && !(hasTaskbar() && S.chatDock === 'collapsed') ? chatDockHTML() : '') + cueHTML() + nodeEditorHTML() + nodePopHTML() + '</div>';
             drawIcons();
-            // Restore the launcher search box focus (kept across re-render), or give
-            // it focus on first entering Focus (S._focusLauncher) so you can type
-            // to filter immediately.
             const li = document.getElementById('launcher-input');
             if (li && li.value) filterLauncher(S.launchQuery);
-            if (li && (keepLauncher || S._focusLauncher)) {
-                li.focus();
-                if (keepLauncher && lsel) { try { li.setSelectionRange(lsel[0], lsel[1]); } catch (e) {} }
-                else { li.setSelectionRange(li.value.length, li.value.length); }
-                S._focusLauncher = false;
-            }
-            const inp = document.getElementById('intent-input');
-            if (inp && S._focusInput) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); S._focusInput = false; }
+            // The caret goes to the end of a field that is asked for (S._focusLauncher on
+            // entering Focus, S._focusInput in the chat), else back to where it stood.
+            const caretTo = (id, asked) => {
+                const field = document.getElementById(id);
+                const back = typing && typing.id === id ? typing : null;
+                if (!field || !(asked || back)) return false;
+                field.focus();
+                const end = field.value.length;
+                field.setSelectionRange(asked ? end : back.from, asked ? end : back.to);
+                return true;
+            };
+            if (caretTo('launcher-input', S._focusLauncher)) S._focusLauncher = false;
+            if (caretTo('intent-input', S._focusInput)) S._focusInput = false;
             const pt = document.getElementById('pop-title');
             if (pt && S._popFocus) { pt.focus(); S._popFocus = false; }
             const scroll = document.getElementById('os-scroll');
@@ -1564,6 +1575,7 @@
                 // every surface in the new language.
                 // Not over a chat message that waits: whatever takes the last one away asks for these again.
                 if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale && S.queue.length === 0) { // boot names the bare language
+                    history.replaceState(S.mode, ''); // where the window is in which it was picked
                     loadAgain();
                 }
                 // Chill chips: a chat skill may have changed/reset a remembered
@@ -1713,8 +1725,7 @@
         async function openHomeApp() {
             const home = typeof boot.homeApp === 'string' ? boot.homeApp : '';
             if (!home || S.dialogsOpen !== 0 || !(boot.skills || []).some(s => s.is_ui && s.name === home)) return;
-            // Into Focus the way its tab goes: with its launcher's web apps loaded.
-            if (S.mode !== 'chill' && S.mode !== 'focus') { S.mode = 'focus'; fetchWebApps().then(render); }
+            if (S.mode !== 'chill') S.mode = 'focus';
             await openDialog(home);
         }
         // Once per arrival: after the bridge probe, so OS mode diverts windows from the first
@@ -2097,7 +2108,7 @@
             if (e.target.id === 'nodepop-backdrop') { S.nodePop = null; render(); return; }
             const t = e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
-            if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') S.proactiveUnseen = 0; if (S.mode === 'focus') S._focusLauncher = true; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
+            if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') { S.proactiveUnseen = 0; S._focusInput = TYPES; } if (S.mode === 'focus') S._focusLauncher = TYPES; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
@@ -2267,8 +2278,9 @@
         // of flashing as iframes first. In web mode probeBridge resolves at once.
         const bridgeProbed = probeBridge();
         bridgeProbed.then(() => {
-            // Land on the desktop with the conversation, suggestions and open windows restored.
-            refreshHistory(); refreshSuggestions(); arrive(); if (S.mode === 'focus') fetchWebApps().then(render);
+            // It lands with the conversation, suggestions, open windows and the launcher's web apps
+            // restored, whatever the mode: its tab is not the only way into Focus.
+            refreshHistory(); refreshSuggestions(); arrive(); fetchWebApps().then(render);
         });
         // Proactive-message poll — seed the cursor first (no toast for history),
         // then watch for the assistant speaking first (e.g. a task finished).

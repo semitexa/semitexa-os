@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assistantIsOff, closeKeptWindows, signIn } from './support/shell';
+import { assistantIsOff, closeKeptWindows, openLauncher, signIn } from './support/shell';
 
 /**
  * tk-osbase-shell-without-assistant: with SEMITEXA_OS_ASSISTANT off (or auto
@@ -29,9 +29,9 @@ test('every app opens from its launcher tile, and with the assistant off the lau
         await expect(page.locator('.os-modeswitch')).toHaveCount(0);
         await expect(page.locator('.os-chatdock, [data-act="chatdock-toggle"]')).toHaveCount(0);
     } else {
-        // With the assistant it is home too, and the conversation is a tab away.
-        await expect(page.locator('#launcher-input')).toBeVisible();
+        // With the assistant the chat is home (desktop.spec.ts), and the launcher is a tab away.
         await expect(page.locator('.os-modeswitch')).toBeVisible();
+        await openLauncher(page);
     }
 
     const names = await page.locator('.os-launcher-default [data-act="open-dialog"]').evaluateAll(

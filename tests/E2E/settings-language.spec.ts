@@ -6,9 +6,9 @@ import { assistantIsOff, closeKeptWindows, openLauncher, signIn, speak } from '.
  * window and the desktop around it speak it at once. The spec picks the other one of the two this
  * package has words in, then the one it found.
  */
-const SPOKEN: Record<string, { title: string; desktop: string; date: RegExp }> = {
-    en: { title: 'Settings', desktop: 'Desktop', date: /^[\x20-\x7e]+$/ },
-    uk: { title: 'Налаштування', desktop: 'Робочий стіл', date: /[а-яіїєґ]/ },
+const SPOKEN: Record<string, { title: string; modes: string[]; date: RegExp }> = {
+    en: { title: 'Settings', modes: ['Chat', 'Focus', 'Chill'], date: /^[\x20-\x7e]+$/ },
+    uk: { title: 'Налаштування', modes: ['Чат', 'Фокус', 'Чілінг'], date: /[а-яіїєґ]/ },
 };
 
 /** A window that holds a token just made says so (settings-app.js): it is shown once, and loading the page again would lose it. */
@@ -114,12 +114,16 @@ test('the language picked in Settings is the desktop’s at once', async ({ page
         const said = SPOKEN[code.split('-')[0]];
         await language.selectOption(code);
         await expect(page.locator('html')).toHaveAttribute('lang', code.split('-')[0], { timeout: 15_000 });
-        if (modes) await expect(page.locator('[data-act="mode"][data-mode="focus"]')).toHaveText(said.desktop);
+        if (modes) await expect(page.locator('[data-act="mode"]')).toHaveText(said.modes);
+        await expect(win, 'and its window is still before the person').toBeVisible();
         await expect(page.locator('.os-clock__date')).toHaveText(said.date);
         await expect(win.locator('.os-win__title')).toHaveText(new RegExp('^\\s*' + said.title + '\\s*$'));
         await expect(settings.locator('h2')).toHaveText(said.title, { timeout: 10_000 });
         await expect(language).toHaveValue(code);
     }
+    // Opened anew it starts where it always does.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    if (modes) await expect(page.locator('.os-modebtn.active')).toHaveAttribute('data-mode', 'ambient');
     await closeKeptWindows(page);
 });
 

@@ -54,7 +54,8 @@ export async function speak(page: Page, locale: string): Promise<void> {
     }, locale)).toBe(200);
 }
 
-/** The launcher on screen: it is what /os opens on, with an assistant or without. */
+/** The launcher on screen. It is in Focus: with an assistant /os opens in the chat, and without one there is nothing else. */
 export async function openLauncher(page: Page): Promise<void> {
+    if (!(await assistantIsOff(page))) await page.locator('.os-modebtn[data-mode="focus"]').click();
     await expect(page.locator('#launcher-input')).toBeVisible({ timeout: 10_000 });
 }

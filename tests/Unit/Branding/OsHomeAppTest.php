@@ -94,9 +94,9 @@ final class OsHomeAppTest extends TestCase
         self::assertStringContainsString("S.dialogsOpen = Math.max(S.dialogsOpen || 0, S.dialogs.length);\n", $shell, 'never lowered by a later answer');
         self::assertStringContainsString('const divert = S.dialogs.filter(', $shell);
         self::assertLessThan(strpos($shell, 'const divert = S.dialogs.filter('), strpos($shell, 'S.dialogsOpen = Math.max('), 'counted before the diversion empties it');
-        self::assertStringContainsString("S.mode = 'focus'; fetchWebApps().then(render); }", $shell, 'Focus with its web apps');
-        self::assertStringContainsString('await openDialog(home);', $shell);
-        self::assertSame(1, substr_count($shell, 'arrive(); '), 'one way in');
+        // verify:accept-test-change the web apps come with any arrival now, so that every way into Focus finds them, not this one alone
+        self::assertStringContainsString("if (S.mode !== 'chill') S.mode = 'focus';\n            await openDialog(home);", $shell, 'its window is seen');
+        self::assertSame(1, substr_count($shell, 'arrive(); fetchWebApps().then(render);'), 'one way in, and Focus has its web apps');
         self::assertStringContainsString("if (arrived) return;", $shell, 'once per arrival');
 
         $handler = (string) file_get_contents(__DIR__ . '/../../../src/Application/Handler/PayloadHandler/OsShellHandler.php');
