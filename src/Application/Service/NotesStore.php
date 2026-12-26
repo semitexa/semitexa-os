@@ -64,7 +64,7 @@ final class NotesStore
      */
     public function mark(): string
     {
-        return substr(hash('sha256', self::MODULE . '/' . self::KEY . '/' . (OsPersonalSetting::account() ?? '')), 0, 32);
+        return OsPersonalSetting::mark(self::MODULE . '/' . self::KEY);
     }
 
     /** Which note this is, for a page that will say which one it changed; '' for none. */

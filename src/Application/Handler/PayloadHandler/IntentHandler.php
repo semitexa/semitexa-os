@@ -50,7 +50,7 @@ final class IntentHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
-        $outcome = $this->runner->run($payload->getIntent(), $scope);
+        $outcome = $this->runner->run($payload->getIntent(), $scope, $payload->getRef());
 
         return $resource
             ->setContent((string) json_encode($outcome->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

@@ -55,6 +55,7 @@ final class ApproveSkillHandler implements TypedHandlerInterface
             $payload->getSkill(),
             $payload->getArguments(),
             $scope,
+            $payload->getRef(),
         );
 
         return $resource

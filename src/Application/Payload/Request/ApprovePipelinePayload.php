@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
+use Semitexa\Os\Application\Payload\Part\MarksItsMessage;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
@@ -23,6 +24,8 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 )]
 final class ApprovePipelinePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
 {
+    use MarksItsMessage;
+
     private string $intent = '';
 
     /** @var list<array{skill: string, arguments: array<string, mixed>}> */

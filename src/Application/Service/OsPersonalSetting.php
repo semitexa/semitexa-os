@@ -88,6 +88,15 @@ final class OsPersonalSetting
         return self::accountOf(AuthContextStore::getUser());
     }
 
+    /**
+     * The account of this request as a mark that does not say who it is. A page keeps the one it was made
+     * with, for what it does later with the cookies of whoever is signed in by then. $of names what it is for.
+     */
+    public static function mark(string $of): string
+    {
+        return substr(hash('sha256', $of . '/' . (self::account() ?? '')), 0, 32);
+    }
+
     private static function accountOf(mixed $principal): ?string
     {
         if (!$principal instanceof UserPrincipal) {

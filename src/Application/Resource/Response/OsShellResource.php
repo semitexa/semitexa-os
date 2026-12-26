@@ -63,6 +63,12 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
         return $this->with('assistantName', $name);
     }
 
+    /** Whose page this is ({@see \Semitexa\Os\Application\Service\OsPersonalSetting::mark()}): what the shell keeps over a sign-in is given back to them alone. */
+    public function withAccount(string $mark): static
+    {
+        return $this->with('account', $mark);
+    }
+
     /** The user's own name, or '' when unknown (triggers onboarding). */
     public function withUserName(string $name): static
     {

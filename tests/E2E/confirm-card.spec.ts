@@ -51,7 +51,8 @@ for (const card of CARDS) {
         // As it is painted, its line breaks too: toHaveText() reads every run of whitespace as one space.
         await expect.poll(() => page.locator('.os-confirm__sum').innerText()).toBe(card.says);
         await page.locator('.os-confirm [data-act="approve"]').click();
-        await expect.poll(() => sent).toEqual([{ path: card.path, body: card.sends }]);
+        // Its mark is the page's own: by that it knows the answer in the conversation.
+        await expect.poll(() => sent).toEqual([{ path: card.path, body: { ...card.sends, ref: expect.stringMatching(/^[a-z0-9]+-[a-z0-9]+$/) } }]);
         await expect(page.locator('.os-confirm')).toHaveCount(0);
     });
 }

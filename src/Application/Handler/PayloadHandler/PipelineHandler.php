@@ -47,7 +47,7 @@ final class PipelineHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
-        $outcome = $this->runner->executePipeline($payload->getIntent(), $payload->getSteps(), $scope);
+        $outcome = $this->runner->executePipeline($payload->getIntent(), $payload->getSteps(), $scope, $payload->getRef());
 
         return $resource
             ->setContent((string) json_encode($outcome->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

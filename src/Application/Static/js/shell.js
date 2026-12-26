@@ -341,6 +341,7 @@
             }).join('');
         }
         function decisionPill() {
+            if (S.run.stage === 'unanswered') return ''; // the planner said nothing
             const d = S.run.decision || S.run.stage;
             const map = { answer:'answer', ask:'ask', refuse:'refuse', needs_confirmation:'skill', confirm:'skill', executed:'execute', execute:'execute', plan:'', skill:'skill', dialog_exists:'ask' };
             const cls = map[d] || '';
@@ -349,6 +350,9 @@
         }
         function gateHTML() {
             const r = S.run; const st = r.stage;
+            const atIt = r.why && heard('user') && !heard('assistant');
+            const noAnswerCame = r.why ? t('no_answer', 'No answer came back.') + ' ' + r.why + (atIt ? ' ' + t('site_has_it', 'The site has the message and may still be at it.') : '') : '';
+            if (st === 'unanswered') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(noAnswerCame) + '</div><div class="os-gate__actions" style="margin-top:16px"><button class="os-btn-go" data-act="send-again">' + ico('rotate-cw',16) + t('send_again', ' Send again') + '</button><button class="os-btn-sm" data-act="dismiss">' + t('remove', 'Remove') + '</button></div></div></div>';
             if (st === 'ask') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(r.message || t('could_you_clarify', 'Could you clarify that?')) + '</div><div style="margin-top:16px"><button class="os-btn-sm" data-act="dismiss">' + t('dismiss', 'Dismiss') + '</button></div></div></div>';
             if (st === 'refuse') return '<div class="os-gate"><div class="os-refuse"><div class="os-refuse__eyebrow">' + ico('shield-x') + t('safety_stop', ' safety stop') + '</div><div class="os-refuse__reason">' + esc(r.message || r.reason || t('action_refused', 'This action was refused.')) + '</div><div style="margin-top:16px"><button class="os-btn-sm" data-act="dismiss">' + t('understood', 'Understood') + '</button></div></div></div>';
             if (st === 'dialog_exists') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(r.message || ((r.skill || t('that_tool', 'That tool')) + t('already_open_suffix', ' is already open.'))) + '</div><div class="os-gate__actions" style="margin-top:16px"><button class="os-btn-go" data-act="dlg-switch" data-skill="' + esc(r.skill || '') + '">' + ico('arrow-right',16) + t('switch_to_open', ' Switch to the open one') + '</button><button class="os-btn-sm" data-act="dlg-open-another" data-skill="' + esc(r.skill || '') + '">' + t('open_another', 'Open another') + '</button><button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';
@@ -362,6 +366,7 @@
                     + '<div class="os-confirm__policy">' + esc(t('risk_prefix', 'risk · ') + (r.policy || 'medium')) + '</div></div>'
                     + '<div class="os-confirm__sum">' + esc(r.message || r.reason || t('run_this_skill', 'Run this skill?')) + '</div>'
                     + (chips ? '<div class="os-pipe">' + chips + '</div>' : '')
+                    + (r.why ? '<div class="os-confirm__doubt">' + esc(noAnswerCame + ' ' + t('may_have_run', 'It is not known whether this has run: look before you approve it again.')) + '</div>' : '')
                     + '<div class="os-gate__actions"><button class="os-btn-go" data-act="approve">' + ico('check',17) + t('approve_run', ' Approve &amp; run') + '</button>'
                     + '<button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';
             }
@@ -557,7 +562,7 @@
                 + (busy && S.busyHint ? '<div class="os-busyhint">' + ico('loader-circle', 13) + '<span>' + esc(S.busyHint) + '</span></div>' : '')
                 + '<div class="os-intentbar__field' + (busy ? ' is-busy' : '') + '"><span class="dot"></span>'
                 + '<input id="intent-input" placeholder="' + esc(placeholder) + '" value="' + esc(S.input) + '" autocomplete="off">'
-                + '<button class="os-intentbar__send" data-act="submit">' + ico('arrow-up', 20) + '</button>'
+                + '<button class="os-intentbar__send" data-act="submit" aria-label="' + t('send', 'Send') + '">' + ico('arrow-up', 20) + '</button>'
                 + '</div></div>';
         }
 
@@ -580,7 +585,7 @@
                 + '<div class="os-chatdock__body" id="os-dock-scroll">' + body + '</div>'
                 + (S.busy && S.busyHint ? '<div class="os-busyhint os-busyhint--dock">' + ico('loader-circle', 12) + '<span>' + esc(S.busyHint) + '</span></div>' : '')
                 + '<div class="os-chatdock__input"><input id="intent-input" placeholder="' + t('message_ph', 'Message ') + esc(boot.assistantName) + '…" value="' + esc(S.input) + '" autocomplete="off">'
-                + '<button class="os-chatdock__send" data-act="submit">' + ico('arrow-up', 18) + '</button></div>'
+                + '<button class="os-chatdock__send" data-act="submit" aria-label="' + t('send', 'Send') + '">' + ico('arrow-up', 18) + '</button></div>'
                 + '</div>';
         }
 
@@ -1214,16 +1219,56 @@
             setTimeout(() => { asked = false; refreshPrefs(); }, 60000);
             window.location.reload();
         }
+        // What was written in the chat and got no answer is there again when this tab loads the desktop anew,
+        // for the same account alone: after a session that ended, somebody else may sign in here.
+        const UNSENT = 'semitexa_os_unsent';
+        let wentWith = null; // the copy this desktop left when it went
+        function keepUnsent() {
+            wentWith = null;
+            if (S.queue.length === 0 && S.input.trim() === '') return;
+            const copy = JSON.stringify({ account: boot.account, typed: S.input, waiting: S.queue, run: S.run });
+            try { sessionStorage.setItem(UNSENT, copy); wentWith = copy; } catch (e) {}
+        }
+        function dropUnsent() {
+            try { sessionStorage.removeItem(UNSENT); } catch (e) {}
+        }
+        // The browser may have kept the desktop alive behind another page, with all it had. Its copy is still there: it
+        // goes, or a later load would send the same words again. It is not: a desktop loaded meanwhile has taken it,
+        // and may have been given the yes it waits for. Then this one has nothing of its own, and starts anew.
+        function cameBack() {
+            let there = null;
+            try { there = sessionStorage.getItem(UNSENT); } catch (e) {}
+            if (there === wentWith) { dropUnsent(); return; }
+            // The load may be declined, for text one of the windows has not saved: the chat is an empty one even then.
+            S.queue = []; S.run = S._chillPending = null; S.input = '';
+            render();
+            loadAgain();
+        }
+        function takeUnsent() {
+            let left = null;
+            try { left = JSON.parse(sessionStorage.getItem(UNSENT)); } catch (e) {}
+            dropUnsent();
+            if (!ASSISTANT || !left || left.account !== boot.account) return;
+            S.input = left.typed; S.queue = left.waiting;
+            if (S.queue.length === 0) return;
+            S.run = left.run || { intent: S.queue[0].text, ref: S.queue[0].ref, stage: 'plan' };
+            // What was on its way then has nobody to bring its answer to.
+            const asks = { plan: 'unanswered', execute: 'confirm' }[S.run.stage];
+            if (asks) { S.run.stage = asks; S.run.why = t('loaded_again', 'The page was loaded again.'); }
+        }
+        // Where nothing of the OS's own comes back (an error, a gateway's page, no network), `unanswered` says why.
         async function post(url, body) {
+            const unanswered = (why) => ({ decision: 'error', unanswered: why });
             try {
                 const token = csrfToken();
                 const headers = { 'Content-Type':'application/json', 'Accept':'application/json' };
                 if (token) headers['X-CSRF-Token'] = token;
                 const res = await fetch(url, { method:'POST', headers, body: JSON.stringify(body) });
-                if (res.status === 401) { signInAgain(); return { decision:'error', message: t('signed_out', 'Signed out.') }; }
+                if (res.status === 401) { signInAgain(); return unanswered(t('signed_out', 'The session had ended.')); }
+                const failed = unanswered(t('bad_response', 'The site answered with an error: ') + res.status + '.');
                 const txt = await res.text();
-                try { return JSON.parse(txt); } catch(e) { return { decision:'error', message: t('bad_response', 'Bad response (') + res.status + ')' }; }
-            } catch (e) { return { decision:'error', message: t('network_error', 'Network error: ') + e.message }; }
+                try { const said = JSON.parse(txt); return res.ok ? said : { ...said, ...failed }; } catch (e) { return failed; }
+            } catch (e) { return unanswered(t('network_error', 'The site cannot be reached.')); }
         }
         function pushSurface(sf) { sf.id = 's' + (sid++); S.surfaces = [sf, ...S.surfaces].slice(0, 4); }
         // Real per-skill execution units (replaces the metaphor units).
@@ -1263,9 +1308,33 @@
             // and Chill surface it in the chat dock. Make sure that dock is open so
             // the reply is visible.
             if (S.mode !== 'ambient' && S.chatDock === 'collapsed') setChatDock('open');
-            S.queue.push(val);
+            S.queue.push(message(val));
             S._focusInput = true;
             render();
+            processQueue();
+        }
+        // A message has a mark of its own, and so has each yes. The site writes it into the conversation, beside the
+        // words and beside what came of them, so an answer is told from any other when the request itself brought none.
+        const mark = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+        const message = (text) => ({ text, ref: mark() });
+        // Nothing came back. The words stay, with a card that says why, and it is the person who sends them again:
+        // the site may have had them, and be at the answer still. The poll looks for it (pollProactive).
+        async function noAnswer(stage, why) {
+            S.run.stage = stage; S.run.why = why;
+            log('no answer', 'danger'); render();
+            await refreshHistory();
+        }
+        /** Whether the conversation has words of theirs under the mark of what got no answer. */
+        const heard = (role, such = () => true) => S.history.some(turn => turn.role === role && turn.meta.ref === S.run.ref && such(turn.meta));
+        /**
+         * The answer is in the conversation after all: the card has nothing to ask any more. But not where more came with it
+         * than the words, and was lost: what it asks a yes for, or what the shell has to do itself (see processQueue).
+         */
+        const wasAllOfIt = ({ decision, skill }) => !['needs_confirmation', 'dialog_exists'].includes(decision) && !['show-in-world', 'attach-folder'].includes(skill);
+        function answeredMeanwhile() {
+            if (!S.run?.why || !heard('assistant', wasAllOfIt)) return;
+            S.run = null; S._chillPending = null; S.queue.shift(); render();
+            refreshSuggestions(); refreshPrefs(); markWeaveStale(); fetchDialogs().then(render); // as after any answer
             processQueue();
         }
         // Process queued messages one at a time. Non-blocking: the input stays
@@ -1273,14 +1342,16 @@
         // Pauses while an interactive gate (S.run) is open.
         async function processQueue() {
             if (S.busy || S.run || S.queue.length === 0) return;
-            const text = S.queue[0]; // peek — the message stays shown until answered
+            const { text, ref } = S.queue[0]; // peek — the message stays shown until answered
             if (S.mode !== 'chill') S.mode = 'ambient'; // stay in the zone the intent came from
-            S.run = { intent: text, stage: 'plan', decision: 'plan' }; S.units = []; S.busy = true; startBusyHints();
+            const run = S.run = { intent: text, ref, stage: 'plan', decision: 'plan' }; S.units = []; S.busy = true; startBusyHints();
             log('intent · "' + text + '"', 'accent'); render();
-            const resp = await post('/os/intent', { intent: text });
+            const resp = await post('/os/intent', { intent: text, ref });
             S.busy = false; stopBusyHints();
+            if (S.run !== run) { processQueue(); return; } // it was let go of meanwhile (cameBack)
             S.units = unitsFromOutcome(resp);
             const d = resp.decision;
+            if (resp.unanswered) { await noAnswer('unanswered', resp.unanswered); return; }
             S.run.decision = d; S.run.message = resp.message; S.run.reason = resp.reason; S.run.skill = resp.skill; S.run.policy = resp.risk_level; S.run.arguments = resp.arguments; S.run.pipeline = resp.pipeline || [];
             refreshSuggestions(); // the system just learned something — re-adapt the chips
             refreshPrefs();       // a rename intent may have changed the assistant's name
@@ -1338,14 +1409,16 @@
         async function approve() {
             const r = S.run; if (!r) return;
             const isPipe = Array.isArray(r.pipeline) && r.pipeline.length > 1;
-            r.stage = 'execute'; S.busy = true; startBusyHints();
+            r.stage = 'execute'; r.why = ''; r.ref = mark(); S.busy = true; startBusyHints();
             S.units = unitsFor(isPipe ? r.pipeline.map(s => s.skill) : (r.skill ? [r.skill] : []), 'running');
             log('execute · SkillExecutor · headless invoke'); render();
             const resp = isPipe
-                ? await post('/os/pipeline', { intent: r.intent, steps: r.pipeline })
-                : await post('/os/skill', { intent: r.intent, skill: r.skill, arguments: r.arguments || {} });
+                ? await post('/os/pipeline', { intent: r.intent, ref: r.ref, steps: r.pipeline })
+                : await post('/os/skill', { intent: r.intent, ref: r.ref, skill: r.skill, arguments: r.arguments || {} });
             S.busy = false; stopBusyHints();
+            if (S.run !== r) { processQueue(); return; } // the same
             S.units = unitsFromOutcome(resp);
+            if (resp.unanswered) { await noAnswer('confirm', resp.unanswered); return; }
             log('observe · ' + (resp.skill||r.skill));
             // Approved & executed — the result joins the persisted thread; drop
             // the confirmed message from the queue and continue.
@@ -1538,7 +1611,7 @@
             if (!ASSISTANT || !said) return;
             S.launchQuery = ''; S._focusInput = true;
             if (S.chatDock === 'collapsed') setChatDock('open');
-            S.queue.push(said); render(); processQueue();
+            S.queue.push(message(said)); render(); processQueue();
         }
         // Pull the adaptive Ambient chips. We send the client's *local* wall-clock
         // context (hour + weekend) so suggestions match the user's real time of
@@ -1606,8 +1679,9 @@
         function conversationHTML() {
             // Persisted turns + any queued (sent-but-not-yet-answered) user
             // messages, so a message shows the instant it is sent.
+            // One the site has already stands there by itself.
             const turns = (S.history || []).concat(
-                (S.queue || []).map(function (text) { return { role: 'user', text: text, meta: {} }; })
+                (S.queue || []).filter(({ ref }) => !S.history.some(turn => turn.meta.ref === ref)).map(({ text }) => ({ role: 'user', text, meta: {} }))
             );
             const calendarSkills = ['calendar-create', 'calendar-lookup', 'Calendar'];
             const rows = turns.map(function (turn) {
@@ -1630,14 +1704,20 @@
         }
         // Load the saved transcript from the DB so returning to Ambient shows the
         // whole conversation, not a blank screen.
+        let historyMissed = false; // an error, or no network: what is on screen stays, and the poll asks again
         async function refreshHistory() {
             if (!ASSISTANT) return;
+            let turns = null;
             try {
                 const r = await fetch('/os/conversation', { headers: { 'Accept': 'application/json' } });
-                const d = await r.json();
-                S.history = Array.isArray(d.turns) ? d.turns : [];
-                render();
+                turns = (await r.json()).turns;
             } catch (e) {}
+            historyMissed = !Array.isArray(turns);
+            const same = historyMissed || JSON.stringify(turns) === JSON.stringify(S.history);
+            if (!historyMissed) S.history = turns;
+            // The poll asks every few seconds while a card says that no answer came, and its buttons are being used.
+            if (!same || !S.run?.why) render();
+            answeredMeanwhile();
         }
         // The OS process registry powers the Chill "Processes" panel — every
         // producer (PHP packages, iframe apps, the native bridge) reports into
@@ -1696,6 +1776,7 @@
         async function pollProactive() {
             if (!ASSISTANT) return;
             if (S.nodeEditor || S.nodePop) return; // don't re-render (and wipe form input) mid-edit
+            if (historyMissed || S.run?.why) refreshHistory();
             try {
                 const r = await fetch('/os/proactive?since=' + encodeURIComponent(PROACTIVE_CURSOR), { headers: { 'Accept': 'application/json' } });
                 if (r.status === 401) { signInAgain(); return; }
@@ -1759,7 +1840,7 @@
             }
             saveChillApp(activity, ''); // stale — forget it
             S._chillPending = activity;
-            S.queue.push(intentText); render(); processQueue();
+            S.queue.push(message(intentText)); render(); processQueue();
         }
         // Persist a chip's app choice (empty skill = forget) — shared source of
         // truth with the set-chill-app chat skill via /os/preferences.
@@ -2145,7 +2226,7 @@
                 else {
                     if (activity) S._chillPending = activity; // remember what this intent was for
                     if (S.mode !== 'ambient' && S.chatDock === 'collapsed') setChatDock('open');
-                    S.queue.push(t.dataset.text); S._focusInput = true; render(); processQueue();
+                    S.queue.push(message(t.dataset.text)); S._focusInput = true; render(); processQueue();
                 }
             }
             else if (act === 'open-dialog') { openDialog(t.dataset.skill); }
@@ -2186,7 +2267,8 @@
                 refreshHistory(); processQueue();
             }
             else if (act === 'approve') approve();
-            else if (act === 'dismiss') { S.run = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
+            else if (act === 'send-again') { S.run = null; processQueue(); }
+            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
@@ -2275,6 +2357,9 @@
                 render();
             }).catch(() => {});
 
+        takeUnsent();
+        window.addEventListener('pagehide', keepUnsent);
+        window.addEventListener('pageshow', (e) => { if (e.persisted) cameBack(); });
         render();
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead
