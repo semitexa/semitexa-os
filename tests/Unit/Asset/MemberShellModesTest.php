@@ -40,10 +40,10 @@ final class MemberShellModesTest extends TestCase
         $shell = file_get_contents(__DIR__ . '/../../../src/Application/Static/js/shell.js');
         self::assertIsString($shell);
 
-        // Without the assistant the mode switch has no buttons; Focus is everyone's home.
+        // Without the assistant the mode switch has no buttons, and the OS opens in Focus; with it, in the chat, the first of three.
         self::assertStringContainsString("const ASSISTANT = HAS.assistant !== false;", $shell);
-        self::assertStringContainsString("const HOME = 'focus';", $shell);
-        self::assertStringContainsString("const modes = ASSISTANT ? ['focus','ambient','chill'] : [];", $shell);
+        self::assertStringContainsString("const HOME = ASSISTANT ? 'ambient' : 'focus';", $shell);
+        self::assertStringContainsString("const modes = ASSISTANT ? ['ambient','focus','chill'] : [];", $shell);
         self::assertStringContainsString("if (act === 'mode') { if (!ASSISTANT) return;", $shell, 'a forged mode click');
         // X-Ray: no button, no rail, and a forged click does nothing.
         self::assertStringContainsString("const IS_OPERATOR = HAS.operator === true;", $shell);

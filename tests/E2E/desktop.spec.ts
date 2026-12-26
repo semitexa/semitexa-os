@@ -1,9 +1,91 @@
 import { expect, test } from '@playwright/test';
-import { closeKeptWindows, openLauncher, signIn } from './support/shell';
+import { assistantIsOff, closeKeptWindows, openLauncher, signIn } from './support/shell';
+
+/** The three modes of the desktop. Without an assistant there is Focus alone: shell-without-assistant.spec.ts. */
+test('it opens in the chat, where one can type at once, with Focus and Chill beside it', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    test.skip(await assistantIsOff(page), 'this site has no assistant');
+    const modes = page.locator('.os-modebtn');
+    const here = page.locator('.os-modebtn.active');
+    await expect(here).toHaveAttribute('data-mode', 'ambient');
+    expect(await modes.evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset.mode))).toEqual(['ambient', 'focus', 'chill']);
+    await expect(page.locator('#intent-input')).toBeFocused();
+
+    // The apps are in Focus. Whoever opens the OS anew is in the chat again, also when it was about to
+    // load itself again in Chill, for another language, and somebody declined.
+    await page.evaluate(() => history.replaceState({ mode: 'chill', spoke: 'another language' }, ''));
+    await modes.nth(1).click();
+    await expect(page.locator('#launcher-input')).toBeFocused();
+    await modes.nth(0).click();
+    await expect(page.locator('#intent-input')).toBeFocused();
+    await modes.nth(1).click();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(here).toHaveAttribute('data-mode', 'ambient');
+});
+
+test('the web apps are in Focus whichever way one comes there', async ({ page }) => {
+    await signIn(page);
+    await page.route('**/os/webapps', (route) => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ apps: [{ id: 'e2e-web', name: 'A site', host: 'site.test', icon: 'globe' }] }),
+    }));
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    test.skip(await page.evaluate(() => JSON.parse(document.getElementById('os-boot')?.textContent || '{}').features?.webApps !== true), 'semitexa/webapps is not installed here');
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.os-topbar__clock').click(); // it opens the Calendar, and Focus with it
+    await expect(page.locator('#wm-layer .os-win')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.os-launcher-default [data-act="open-webapp"][data-id="e2e-web"]')).toBeVisible();
+    await closeKeptWindows(page);
+});
+
+test('what is typed in the chat goes on where it was when the conversation arrives behind it', async ({ page }) => {
+    await signIn(page);
+    await page.addInitScript(() => localStorage.setItem('semitexa_os_chatdock', 'open')); // Focus has a chat beside it too
+    let arrives: () => void = () => {};
+    const late = new Promise<void>((done) => { arrives = done; });
+    await page.route('**/os/conversation', async (route) => {
+        await late;
+        await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ turns: [{ role: 'assistant', text: 'Said meanwhile.', meta: {} }], count: 1 }) });
+    });
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    test.skip(await assistantIsOff(page), 'this site has no assistant');
+    const input = page.locator('#intent-input');
+    await expect(input).toBeFocused();
+    await page.keyboard.type('helo');
+    await page.keyboard.press('ArrowLeft');
+    arrives();
+    await expect(page.locator('.os-msg'), 'the screen is drawn again').toHaveText('Said meanwhile.');
+    await page.keyboard.type('l');
+    await expect(input).toHaveValue('hello');
+
+    // Not into another mode, where the shell goes by itself for a window that opens there: a phone's keyboard would lie over it.
+    await page.locator('.os-modebtn[data-mode="chill"]').evaluate((tab: HTMLElement) => tab.click());
+    await expect(page.locator('.os-chatdock #intent-input')).toHaveValue('hello');
+    await expect(input).not.toBeFocused();
+});
+
+test.describe('on a touch screen', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('neither the chat it opens in nor Focus throws the keyboard up', async ({ page }) => {
+        await signIn(page);
+        await page.goto('/os', { waitUntil: 'domcontentloaded' });
+        test.skip(await assistantIsOff(page), 'this site has no assistant');
+        const input = page.locator('#intent-input');
+        await expect(input).toBeVisible();
+        await expect(input).not.toBeFocused();
+        await input.tap();
+        await expect(input).toBeFocused();
+        await page.locator('.os-modebtn[data-mode="focus"]').tap();
+        await expect(page.locator('#launcher-input')).toBeVisible();
+        await expect(page.locator('#launcher-input')).not.toBeFocused();
+    });
+});
 
 /**
- * The desktop /os opens on: a search box over the apps, windows large enough to work in, and a
- * taskbar that keeps every one of them in reach.
+ * Focus: a search box over the apps, windows large enough to work in, and a taskbar that keeps
+ * every one of them in reach.
  */
 test('the search finds an app by its name first, and Enter opens it in a window to work in', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

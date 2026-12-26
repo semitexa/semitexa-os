@@ -37,15 +37,16 @@ final class ShellWithoutAssistantTest extends TestCase
     public function the_shell_reads_the_flag_and_keeps_the_assistant_when_it_is_absent(): void
     {
         self::assertStringContainsString('const ASSISTANT = HAS.assistant !== false;', $this->shell());
-        self::assertStringContainsString("const HOME = 'focus';", $this->shell());
+        self::assertStringContainsString("const HOME = ASSISTANT ? 'ambient' : 'focus';", $this->shell());
     }
 
     #[Test]
     public function the_shell_lands_on_the_launcher_and_never_goes_back_to_ambient_by_itself(): void
     {
-        // verify:accept-test-change there is no greeting screen left to skip: the launcher is where everyone lands
+        // Without an assistant both lines give HOME, whatever the history says; with one, desktop.spec.ts looks at where it lands.
         $source = $this->shell();
-        self::assertStringContainsString('mode: HOME,', $source);
+        self::assertStringContainsString("const LANDS = ASSISTANT && kept?.spoke !== boot.locale && ['focus', 'chill'].includes(kept?.mode) ? kept.mode : HOME;", $source);
+        self::assertStringContainsString('mode: LANDS,', $source);
         // Only the intent queue (fed by the intent bar, absent without the
         // assistant) may still say ambient; every entry, reload and jump goes
         // through HOME.
@@ -74,7 +75,7 @@ final class ShellWithoutAssistantTest extends TestCase
     public function no_mode_switch_and_no_chat_dock_without_the_assistant(): void
     {
         $source = $this->shell();
-        self::assertStringContainsString("const modes = ASSISTANT ? ['focus','ambient','chill'] : [];", $source);
+        self::assertStringContainsString("const modes = ASSISTANT ? ['ambient','focus','chill'] : [];", $source);
         self::assertStringContainsString("(modes.length ? '<div class=\"os-modeswitch\">'", $source);
         self::assertStringContainsString("(ASSISTANT && S.chatDock === 'collapsed' ? chatDockHTML() : '')", $source);
         self::assertStringContainsString("if (act === 'mode') { if (!ASSISTANT) return;", $source);
