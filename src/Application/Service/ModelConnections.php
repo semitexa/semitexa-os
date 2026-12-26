@@ -12,6 +12,7 @@ use Semitexa\Orm\Exception\StaleAggregateException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Query\Operator;
+use Semitexa\Orm\Query\ResourceModelQuery;
 use Semitexa\Orm\Repository\DomainRepository;
 use Semitexa\Os\Application\Db\MySQL\Model\ModelConnectionResource;
 use Semitexa\Os\Domain\Model\ModelConnection;
@@ -21,7 +22,7 @@ use Semitexa\Platform\User\Application\Service\StoredAppAccess;
  * The connections to model providers kept by the console (os_model_connection).
  *
  * A read that fails is thrown, never taken for "none": whoever asks would go on with another key then. Only a table
- * that is not there yet, before `orm:sync` made it, holds none.
+ * that is not there yet, before `orm:sync` made it, holds none; one that was there and is gone is a failure too.
  */
 #[AsService]
 final class ModelConnections
@@ -40,6 +41,9 @@ final class ModelConnections
     /** @var array<string, array{list<ModelConnection>, float}> by site */
     #[WorkerState('What serves a site, by its name, for two seconds: a chat asks some twenty times a turn. The keys in it are sealed; entries that are over are dropped at the next read.')]
     private array $read = [];
+
+    #[WorkerState('Whether this worker has seen the table: one that is gone since does not hold "none".')]
+    private bool $wasThere = false;
 
     /**
      * What $site is served by, the one in use first: its own, or the platform's when it has none.
@@ -65,21 +69,17 @@ final class ModelConnections
      */
     public function of(string $site): array
     {
-        try {
-            /** @var list<ModelConnection> $connections */
-            $connections = $this->repository()->query()
-                ->where(ModelConnectionResource::column('tenant_id'), Operator::Equals, $site)
-                ->orderBy(ModelConnectionResource::column('chosen_at'), Direction::Desc)
-                ->orderBy(ModelConnectionResource::column('id'), Direction::Asc)
-                ->fetchAllAs(ModelConnection::class, $this->mapperRegistry());
-        } catch (\Throwable $e) {
-            if (StoredAppAccess::isMissingTable($e)) {
-                return [];
-            }
-            throw $e;
-        }
+        return $this->found($this->repository()->query()->where(ModelConnectionResource::column('tenant_id'), Operator::Equals, $site));
+    }
 
-        return $connections;
+    /**
+     * The platform's and those of every site: for whoever looks after the installation, nobody is served by them all.
+     *
+     * @return list<ModelConnection>
+     */
+    public function everywhere(): array
+    {
+        return $this->found($this->repository()->query());
     }
 
     public function find(string $site, string $id): ?ModelConnection
@@ -121,6 +121,26 @@ final class ModelConnections
             ['sealed_key' => $sealedKey, 'sealed_with' => $sealedWith, 'id' => $connection->getId(), 'before' => $connection->getSealedKey()],
         );
         $this->read = [];
+    }
+
+    /** @return list<ModelConnection> */
+    private function found(ResourceModelQuery $query): array
+    {
+        try {
+            /** @var list<ModelConnection> $connections */
+            $connections = $query
+                ->orderBy(ModelConnectionResource::column('chosen_at'), Direction::Desc)
+                ->orderBy(ModelConnectionResource::column('id'), Direction::Asc)
+                ->fetchAllAs(ModelConnection::class, $this->mapperRegistry());
+        } catch (\Throwable $e) {
+            if (!$this->wasThere && StoredAppAccess::isMissingTable($e)) {
+                return [];
+            }
+            throw $e;
+        }
+        $this->wasThere = true;
+
+        return $connections;
     }
 
     private function repository(): DomainRepository

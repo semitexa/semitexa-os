@@ -742,11 +742,13 @@ final class SkillLoopRunner
     }
 
     /**
-     * True once ANY planner completion in this worker has succeeded — the shared
-     * runtime's prompt-prefix cache is warm from here on (warmup or a real turn,
-     * whichever lands first).
+     * The runtimes, by address and model, that have completed a planner's call of
+     * this worker: their prompt-prefix cache is warm from here on (warmup or a real
+     * turn, whichever lands first). Another connection put to use starts cold.
+     *
+     * @var array<string, true>
      */
-    private bool $plannerWarm = false;
+    private array $plannerWarm = [];
 
     /** Locale code → language name for the reply-language instruction. */
     private const LANGUAGE_NAMES = [
@@ -763,7 +765,7 @@ final class SkillLoopRunner
      * spend its token budget on a trace, slowing routing and risking truncated JSON),
      * a capped generation, and warm-aware limits.
      *
-     * Cold (no completed planner call in this worker yet): the call may PAY the
+     * Cold (no completed planner call of this worker there yet): the call may PAY the
      * full manifest prefill (~130s on the CPU model) AND queue behind the boot
      * warm-up on the single-slot runtime — 160s used to time out right there and
      * refuse the user's first message. So the first call gets a 300s budget.
@@ -775,7 +777,7 @@ final class SkillLoopRunner
     {
         $provider = $this->provider();
         if ($provider instanceof RemoteOllamaProvider) {
-            return $provider->withLimits($this->plannerWarm ? 160 : 300, 1, maxTokens: 320, thinking: false);
+            return $provider->withLimits(isset($this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()]) ? 160 : 300, 1, maxTokens: 320, thinking: false);
         }
         // Gemini planner/tool calls: reasoning trace OFF. We only consume the
         // structured tool call (or a short reply), and with thinking ON a compound
@@ -796,9 +798,10 @@ final class SkillLoopRunner
      */
     private function completePlanner(LlmRequest $request): LlmResponse
     {
-        $response = $this->plannerProvider()->complete($request);
+        $provider = $this->plannerProvider();
+        $response = $provider->complete($request);
         if ($response->success) {
-            $this->plannerWarm = true;
+            $this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()] = true;
         }
 
         return $response;

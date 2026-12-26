@@ -321,14 +321,28 @@ test('a key that does not open is asked for, not offered to be kept', async ({ p
     const [main] = await connect(page, 'E2E Main');
     const lost = 'The stored key cannot be read: the server’s secret has changed. Paste the key again.';
     await page.goto('/os/app/providers', { waitUntil: 'load' });
-    await page.route('**/os/app/providers/act', (route) => route.fulfill({ status: 422, json: { error: lost, connections: [{ ...main, broken: true, key: lost }] } }), { times: 1 });
-    const { card, hint, address: where } = parts(page);
+    const answer = { status: 422, json: { error: lost, errors: { apiKey: [lost] }, connections: [{ ...main, broken: true, key: lost }] } };
+    await page.route('**/os/app/providers/act', (route) => route.fulfill(answer), { times: 1 });
+    const { card, hint, key, address: where } = parts(page);
     await card('E2E Main').getByRole('button', { name: 'Check' }).click();
     await expect(card('E2E Main').locator('.fact.bad')).toHaveText(lost);
     await card('E2E Main').getByRole('button', { name: 'Change the key' }).click();
     await expect(hint('apiKey')).toHaveText(lost);
     await where.fill(`${address}/elsewhere`);
     await expect(hint('apiKey')).toHaveText('For another provider or address the key has to be given again.');
+
+    // The secret may as well change while the form is open, which offers to keep the key until then.
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    await page.route('**/os/app/providers/save', (route) => route.fulfill(answer), { times: 1 });
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(hint('apiKey')).toHaveText(/ Leave this empty to keep it\.$/);
+    await page.getByRole('button', { name: 'Check and save' }).click();
+    await expect(hint('apiKey')).toHaveText(lost);
+    await expect(key).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#form-hint')).toHaveText('');
+    await key.fill(NEW_KEY);
+    await expect(key).not.toHaveAttribute('aria-invalid');
+    await expect(hint('apiKey')).toHaveText(lost);
 });
 
 test('a half filled form is asked about, and one left empty is not', async ({ page }) => {

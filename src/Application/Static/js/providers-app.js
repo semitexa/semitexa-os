@@ -33,9 +33,9 @@
     function fact(c) { return [c.title, c.models.join(', '), c.address].filter(Boolean).join(' · '); }
 
     function draw() {
+        by('connections').replaceChildren.apply(by('connections'), data.connections.map(card)); // first: it alone could fail
         by('none').hidden = data.connections.length > 0;
         by('lead').hidden = data.connections.length === 0;
-        by('connections').replaceChildren.apply(by('connections'), data.connections.map(card));
     }
 
     function card(c, i) {
@@ -128,7 +128,7 @@
             tell(by('note'), a.said, 'ok');
             return;
         }
-        if (a.listed) { // changed or removed from elsewhere: what is typed stays, and is stored over what there is now
+        if (a.listed) { // changed or removed from elsewhere: what is typed stays, and is stored over what there is now. Or its key does not open any more, which its field says
             open = data.connections.find(function (c) { return c.id === open.id; }) || {};
             a.why = open.id ? say('changed-meanwhile', { now: open.name + ' · ' + fact(open) }) : say('gone-meanwhile');
         }

@@ -76,8 +76,8 @@ final class ModelConnectionDesk
             chosenAt: $before?->getChosenAt() ?? 0,
             revision: $before?->getRevision() ?? 0,
         );
-        if ($isNew) {
-            $next = $next->sealed($this->keys->seal($key, $next), ModelKeys::mark());
+        if ($key !== '') {
+            $next = $this->keys->sealedNow($next, $key);
         }
         // Another name alone is nothing to ask the provider about.
         if ($isNew || $keyed === null || $keyed->getModels() !== $next->getModels()) {
@@ -104,9 +104,10 @@ final class ModelConnectionDesk
     public function check(string $id, ?int $revision = null): ModelConnection
     {
         $connection = $this->find($id, $revision);
-        $this->tryOut($connection, $this->type($connection->getProvider())->needsKey ? $this->storedKey($connection) : '');
+        $key = $this->type($connection->getProvider())->needsKey ? $this->storedKey($connection) : '';
+        $this->tryOut($connection, $key);
 
-        return $connection;
+        return $key === '' ? $connection : $this->keys->sealedNow($connection, $key);
     }
 
     /** Puts it to use, when its provider takes it. @throws ModelConnectionRefusedException */

@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Handler\PayloadHandler\OsJsonAnswer;
@@ -64,10 +65,11 @@ final class ModelConnectionRequests
         $said = 'os.providers.did.' . $did . ($did === self::CHECKED && !$connection->hasKey() ? '-without-key' : '');
         if ($did !== self::CHECKED) {
             $what = ['did' => $did, 'name' => $connection->getName(), 'provider' => $connection->getProvider()];
-            if ($user !== null) {
-                $this->journal->record($user->getId(), $user->getTenantId(), SecurityEventKind::ModelConnection, OsClientLabel::of($userAgent), $now, $what);
-            } else {
+            if ($user === null) {
                 StaticLoggerBridge::info('os', 'A connection to a model provider was changed at a console without a sign-in.', $what);
+            } elseif (!$this->journal->record($user->getId(), $user->getTenantId(), SecurityEventKind::ModelConnection, OsClientLabel::of($userAgent), $now, $what)) {
+                // It is done already, and a journal that cannot be written stops nothing: the log says then who did what.
+                FallbackErrorLogger::log('A connection to a model provider was changed, and the journal could not be written', ['account' => $user->getId()] + $what);
             }
         }
 
@@ -78,12 +80,16 @@ final class ModelConnectionRequests
     {
         $why = $words->say('os.providers.refused.' . $e->refusal->value, $e->params);
         $field = $e->refusal->field();
-
-        return match ($e->refusal) {
-            // What the window shows is not what there is any more.
-            ModelConnectionRefusal::Gone => OsJsonAnswer::of($resource, 404, ['error' => $why, 'connections' => $this->view->connections($words)]),
-            ModelConnectionRefusal::ChangedMeanwhile => OsJsonAnswer::of($resource, 409, ['error' => $why, 'connections' => $this->view->connections($words)]),
-            default => OsJsonAnswer::of($resource, 422, $field === '' ? ['error' => $why] : ['error' => $why, 'errors' => [$field => [$why]]]),
+        $body = ['error' => $why] + ($field === '' ? [] : ['errors' => [$field => [$why]]]);
+        [$status, $isStale] = match ($e->refusal) {
+            ModelConnectionRefusal::Gone => [404, true],
+            ModelConnectionRefusal::ChangedMeanwhile => [409, true],
+            // The app secret has changed since the window was opened, which shows a key that can be kept.
+            ModelConnectionRefusal::KeyDoesNotOpen => [422, true],
+            default => [422, false],
         };
+
+        // Where what the window shows is not what there is any more, the answer brings what there is.
+        return OsJsonAnswer::of($resource, $status, $body + ($isStale ? ['connections' => $this->view->connections($words)] : []));
     }
 }

@@ -35,6 +35,15 @@ final class ModelKeys
         return $this->encrypter()->decrypt($connection->getSealedKey(), self::context($connection));
     }
 
+    /**
+     * $connection as it is to be stored with $key: under the app secret in use. What was read before a rotation still
+     * has the seal of the former one; written back, it would undo the new seal the row has got meanwhile.
+     */
+    public function sealedNow(ModelConnection $connection, #[\SensitiveParameter] string $key): ModelConnection
+    {
+        return $connection->getSealedWith() === self::mark() ? $connection : $connection->sealed($this->seal($key, $connection), self::mark());
+    }
+
     /** Says which app secret is the current one, and nothing of the secret itself: a key with another mark is sealed anew. */
     public static function mark(): string
     {

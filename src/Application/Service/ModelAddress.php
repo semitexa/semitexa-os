@@ -12,7 +12,7 @@ final class ModelAddress
 {
     public const int MAX = 255;
 
-    /** Names that no public host has. */
+    /** Names that no public host has. Where a network's own DNS sends one of them is up to whoever runs that network. */
     private const array NEAR = ['localhost', 'local', 'internal', 'lan', 'test'];
 
     /** As it is kept, without a slash at its end; null = this is no address of a provider. */
@@ -37,7 +37,7 @@ final class ModelAddress
         return $known && $port <= 65535 ? $address : null;
     }
 
-    /** Whether a key may be sent there: over https anywhere, over http only to a machine of one's own. */
+    /** Whether a key may be sent there: over https anywhere, over http only to what is, by its name or number, a machine of one's own. */
     public static function takesAKey(string $address): bool
     {
         if (stripos($address, 'https://') === 0) {

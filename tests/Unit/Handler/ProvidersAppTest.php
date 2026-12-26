@@ -168,7 +168,26 @@ final class ProvidersAppTest extends TestCase
         self::assertSame(['apiKey' => ['The provider does not accept this key.']], $answers['refused'][1]['errors'] ?? null);
         self::assertSame(['address' => ['A key goes outside your network only over https://. This address is http://.']], $answers['in the open'][1]['errors'] ?? null);
         self::assertSame([], array_keys(array_filter($answers, static fn (array $answer): bool => str_contains(json_encode($answer, JSON_THROW_ON_ERROR), self::KEY))));
-        self::assertSame(0, substr_count(json_encode($this->journaled(), JSON_THROW_ON_ERROR), self::KEY));
+        self::assertSame([['added', 'Main', 'gemini'], ['changed', 'Other', 'gemini']], $this->journaled());
+        self::assertSame(0, substr_count(json_encode($this->journal->of('boss'), JSON_THROW_ON_ERROR), self::KEY));
+    }
+
+    /** It is done by then, and what was done has to be somewhere. */
+    #[Test]
+    public function a_change_the_journal_did_not_take_is_in_the_log(): void
+    {
+        $this->providersAgree();
+        $form = ['provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY];
+        $answer = null;
+        $written = $this->written(function () use ($form, &$answer): void {
+            $this->save(['name' => 'In the journal'] + $form, 'boss');
+            $this->orm->getAdapter()->execute('DROP TABLE platform_user_security_event');
+            $answer = $this->save(['name' => 'Main'] + $form, 'boss');
+        });
+
+        self::assertSame([200, '“Main” is connected.'], [$answer[0] ?? null, $answer[1]['said'] ?? null]);
+        self::assertSame(1, substr_count($written, 'A connection to a model provider was changed, and the journal could not be written account=boss did=added name=Main provider=gemini'), $written);
+        self::assertSame([1, 0], [substr_count($written, 'was changed, and the journal could not be written'), substr_count($written, self::KEY)], $written);
     }
 
     /** "Accepts the key" would be said of a key there is not. */
@@ -199,16 +218,24 @@ final class ProvidersAppTest extends TestCase
         self::assertSame([404, 'This connection is not there any more.', ['Theirs']], [$status, $said['error'] ?? null, array_column(self::shown($said), 'name')]);
     }
 
+    /** Also to a window that was opened before: until then it shows a key that can be kept. */
     #[Test]
     public function a_key_that_does_not_open_is_said_on_its_card(): void
     {
         $this->providersAgree();
-        $this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        [$main] = self::shown($this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss')[1]);
         $this->set('APP_SECRET', 'made-up-secret-of-a-test-two');
+        $why = 'The stored key cannot be read: the server’s secret has changed. Paste the key again.';
 
         [$card] = self::shown($this->page('boss'));
+        $answers = [
+            $this->act(ProviderConnectionActPayload::CHECK, $main['id'], $main['revision'], 'boss'),
+            $this->act(ProviderConnectionActPayload::USE, $main['id'], $main['revision'], 'boss'),
+            $this->save(['id' => $main['id'], 'revision' => $main['revision'], 'name' => 'Renamed', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => ''], 'boss'),
+        ];
 
-        self::assertSame([true, 'The stored key cannot be read: the server’s secret has changed. Paste the key again.'], [$card['broken'], $card['key']]);
+        self::assertSame([false, true, $why], [$main['broken'], $card['broken'], $card['key']]);
+        self::assertSame(array_fill(0, 3, [422, ['error' => $why, 'errors' => ['apiKey' => [$why]], 'connections' => [$card]]]), $answers);
     }
 
     /** @return iterable<string, array{array<string, string>, array<string, list<string>>}> */

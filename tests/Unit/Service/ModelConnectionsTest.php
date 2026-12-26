@@ -179,6 +179,27 @@ final class ModelConnectionsTest extends TestCase
         self::assertSame('changed', $did);
     }
 
+    /** What was read before a key was sealed anew has the former seal: written back, it would need the former secret again. */
+    #[Test]
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function a_change_after_a_rotation_keeps_the_new_seal(bool $isChosen): void
+    {
+        $this->providersAgree();
+        [$stored] = $this->worker()->save($this->wanted(), self::KEY, '', new \DateTimeImmutable());
+        $this->set('APP_SECRET', 'made-up-secret-of-a-test-two');
+        $this->set('APP_SECRET_PREVIOUS', 'made-up-secret-of-a-test-one');
+        $desk = $this->worker();
+
+        $isChosen ? self::choose($desk, $stored) : $desk->save($this->wanted($stored, name: 'Renamed'), '', '', new \DateTimeImmutable());
+
+        self::assertSame(ModelKeys::mark(), $this->rows()[0]['sealed_with']);
+        $this->set('APP_SECRET_PREVIOUS', '');
+        $this->worker();
+        $this->ask();
+        self::assertSame(['https://generativelanguage.googleapis.com', self::KEY], $this->callOf(0));
+    }
+
     #[Test]
     public function a_key_that_does_not_open_is_said_and_no_other_key_is_used(): void
     {
@@ -458,6 +479,21 @@ final class ModelConnectionsTest extends TestCase
         self::assertCount(1, $this->askedOf('gemini.settings.test'));
     }
 
+    /** As when a database from before this table is put in the place of the one a worker has read. */
+    #[Test]
+    public function a_table_that_is_gone_does_not_hold_none(): void
+    {
+        $this->providersAgree();
+        $this->worker()->save($this->wanted(), self::KEY, '', new \DateTimeImmutable());
+        self::assertSame('hi', $this->ask()->content);
+        $this->orm->getAdapter()->execute('DROP TABLE os_model_connection');
+        (new \ReflectionProperty(ModelConnections::class, 'read'))->setValue($this->stored, []); // two seconds later
+
+        $answer = $this->ask();
+
+        self::assertSame([false, LlmFailure::Unconfigured, []], [$answer->success, $answer->failure, $this->askedOf('gemini.settings.test')]);
+    }
+
     /** @param non-empty-list<string>|null $models */
     private function wanted(?ModelConnection $over = null, ?string $name = null, ?string $provider = null, ?string $address = null, ?array $models = null): ModelConnection
     {
@@ -501,13 +537,13 @@ final class ModelConnectionsTest extends TestCase
         return $this->models->provider()->complete(new LlmRequest('system', 'hello'));
     }
 
-    /** @return array{string, string} the host and the key of the $n-th request for an answer */
+    /** @return array{string, string} where the $n-th request for an answer went, up to the path, and its key */
     private function callOf(int $n): array
     {
         $calls = array_values(array_filter($this->http->recorded(), static fn (HttpRequest $request): bool => $request->method === 'POST'));
         self::assertArrayHasKey($n, $calls);
 
-        return ['https://' . parse_url($calls[$n]->url, PHP_URL_HOST), (string) ($calls[$n]->header('x-goog-api-key') ?? $calls[$n]->header('x-api-key'))];
+        return [(string) preg_replace('#(?<=[^/])/(?!/).*#', '', $calls[$n]->url), (string) ($calls[$n]->header('x-goog-api-key') ?? $calls[$n]->header('x-api-key'))];
     }
 
     /** @return list<string> the requests to $host */
