@@ -126,10 +126,10 @@ test('a message the site had is there once, and its own answer closes the card w
     add('user', 'hi', { ref: 'another-window' });
     add('assistant', 'Hello there.', { decision: 'answer', ref: 'another-window' });
     add('assistant', 'Shall I?', { decision: 'needs_confirmation', ref });
-    add('assistant', 'Looking for the folder.', { decision: 'executed', skill: 'attach-folder', ref });
-    add('assistant', 'Here it is.', { decision: 'executed', skill: 'show-in-world', ref });
+    add('assistant', 'Looking for the folder.', { decision: 'executed', skill: 'attach-folder', done: ['attach-folder'], ref });
+    add('assistant', 'Here it is.', { decision: 'answer', skill: null, done: ['show-in-world'], ref });
     await page.clock.fastForward(6_000);
-    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?', 'Looking for the folder.attach-folder', 'Here it is.show-in-world'];
+    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?', 'Looking for the folder.attach-folder', 'Here it is.'];
     await expect(said).toHaveText([...meanwhile, 'and this']);
     await expect(why).toHaveText('No answer came back. The site answered with an error: 504.');
     expect(asked()).toEqual(['intent: hi']);

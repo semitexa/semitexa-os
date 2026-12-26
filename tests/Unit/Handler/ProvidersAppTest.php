@@ -123,6 +123,7 @@ final class ProvidersAppTest extends TestCase
         self::assertSame(['Main', 'gemini', 'Google Gemini', '', ['one', 'two'], true, false], [$main['name'], $main['provider'], $main['title'], $main['address'], $main['models'], $main['inUse'], $main['broken']]);
         self::assertMatchesRegularExpression('/^The key was set .+ by Boss <b>\.$/', $main['key']);
 
+        usleep(1100); // two connections of one millisecond are listed in no order
         $second = $this->save(['name' => 'Second', 'provider' => 'anthropic', 'models' => 'claude', 'apiKey' => self::KEY], 'boss')[1];
         self::assertSame([['Main', true], ['Second', false]], array_map(static fn (array $one): array => [$one['name'], $one['inUse']], self::shown($second)));
         $id = self::shown($second)[1]['id'];
@@ -138,6 +139,20 @@ final class ProvidersAppTest extends TestCase
             ['changed', 'First', 'gemini'], ['key_changed', 'First', 'gemini'], ['removed', 'Second', 'anthropic'],
         ], $this->journaled());
         self::assertSame([SecurityEventKind::ModelConnection], array_values(array_unique(array_column($events, 'kind'), SORT_REGULAR)));
+    }
+
+    #[Test]
+    public function a_provider_another_package_brings_is_offered_and_connected_as_the_rest_are(): void
+    {
+        $this->providersAgree();
+        $offered = $this->open('boss')->getRenderContext()['data'] ?? null;
+        self::assertIsString($offered);
+        self::assertStringContainsString('{"name":"acme","title":"Acme AI","address":"https://api.acme.test/v1","model":"medium","needsKey":true', $offered);
+
+        [$status, $said] = $this->save(['name' => 'Theirs', 'provider' => 'acme', 'models' => 'large', 'apiKey' => self::KEY], 'boss');
+
+        [$theirs] = self::shown($said);
+        self::assertSame([200, 'Acme AI', ['large'], true], [$status, $theirs['title'], $theirs['models'], $theirs['inUse']]);
     }
 
     /** The one place a key could come back by is an answer; every one of them is looked through, those that refuse too. */

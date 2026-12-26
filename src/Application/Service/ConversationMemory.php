@@ -69,6 +69,9 @@ final class ConversationMemory
      * the two stay together however they were stored: two pages ask at once, the weaver speaks in between, an
      * answer comes long after its message was folded, or has the smaller id of one millisecond.
      *
+     * An answer that comes from a skill is told as one: the model took "Done — switched to Ukrainian." for a promise
+     * of its own that nothing confirmed, and switched again instead of answering.
+     *
      * @param list<SpokenTurn> $turns oldest first
      * @param string $noAnswer told where a message has no answer among $turns; '' = such a message is left out
      * @return list<array{role: string, content: string}>
@@ -89,15 +92,29 @@ final class ConversationMemory
             }
             array_push($told, ...match (true) {
                 $turn['role'] === ConversationStore::ROLE_ASSISTANT && $turn['asked'] === '' => [$assistant($turn['text'])],
-                $turn['role'] === ConversationStore::ROLE_ASSISTANT => [$person($turn['asked']), $assistant($turn['text'])],
+                $turn['role'] === ConversationStore::ROLE_ASSISTANT => [$person($turn['asked'] . self::skillOf($turn)), $assistant($turn['text'])],
                 $answer !== false => [],
-                $isAnsweredNext => [$person($turn['text'])],
+                $isAnsweredNext => [$person($turn['text'] . self::skillOf($turns[$i + 1]))],
                 $noAnswer === '' => [],
                 default => [$person($turn['text']), $assistant($noAnswer)],
             });
         }
 
         return $told;
+    }
+
+    /**
+     * Said on the person's side, where the results of skills are told in a turn too: on its own side the model would copy it.
+     *
+     * @param SpokenTurn $answer
+     */
+    private static function skillOf(array $answer): string
+    {
+        return match ($answer['ran']) {
+            null => '',
+            '' => "\n\n[Skills were run for this message. The answer below is their result.]",
+            default => "\n\n[The skill `{$answer['ran']}` was run for this message. The answer below is its result.]",
+        };
     }
 
     /**

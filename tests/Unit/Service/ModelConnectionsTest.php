@@ -62,6 +62,20 @@ final class ModelConnectionsTest extends TestCase
         self::assertSame(['https://generativelanguage.googleapis.com', self::KEY], $this->callOf(1));
     }
 
+    #[Test]
+    public function a_provider_another_package_brings_is_sent_the_stored_key_and_no_other(): void
+    {
+        $this->providersAgree();
+        $this->http = $this->http->when('POST', '#/answers$#', HttpResponse::make(200, 'hi from acme'));
+        $desk = $this->worker();
+
+        $desk->save($this->wanted(provider: 'acme', models: ['large']), self::KEY, 'account-1', new \DateTimeImmutable());
+
+        self::assertSame(['GET /v1/models/large'], $this->askedOf('api.acme.test'));
+        self::assertSame('hi from acme', $this->ask()->content);
+        self::assertSame(['https://api.acme.test', self::KEY], $this->callOf(0));
+    }
+
     /** @return iterable<string, array{HttpResponse|HttpTransportException, Refusal, string}> */
     public static function refusals(): iterable
     {

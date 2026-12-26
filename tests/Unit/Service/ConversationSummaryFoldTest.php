@@ -225,6 +225,36 @@ final class ConversationSummaryFoldTest extends TestCase
         ];
     }
 
+    /**
+     * Not told that a skill ran, the model takes its words for a promise of its own, and runs it again with the next message.
+     *
+     * @param array<string, string|null> $meta what the answer keeps of how it came about
+     */
+    #[Test]
+    #[DataProvider('howAnswersCame')]
+    public function an_answer_is_told_with_the_skill_it_comes_from(array $meta, string $note): void
+    {
+        $memory = $this->memory(turns: 0);
+        foreach ([['asked' => 'one'], []] as $words) { // as answers are kept now, and as they were before they kept the words
+            $this->conversation->append(ConversationStore::ROLE_USER, 'one');
+            usleep(1100);
+            $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'Done.', $meta + $words);
+            usleep(1100);
+        }
+
+        self::assertSame(['one' . $note, 'Done.', 'one' . $note, 'Done.'], array_column($memory->before('', $this->model), 'content'));
+    }
+
+    /** @return iterable<string, array{array<string, string|null>, string}> */
+    public static function howAnswersCame(): iterable
+    {
+        yield 'a skill' => [['decision' => 'executed', 'skill' => 'set-locale'], "\n\n[The skill `set-locale` was run for this message. The answer below is its result.]"];
+        yield 'several' => [['decision' => 'executed', 'skill' => null], "\n\n[Skills were run for this message. The answer below is their result.]"];
+        yield 'a window' => [['decision' => 'open_dialog', 'skill' => 'Calendar'], "\n\n[The skill `Calendar` was run for this message. The answer below is its result.]"];
+        yield 'a skill that waits for a yes' => [['decision' => 'needs_confirmation', 'skill' => 'sell-the-house'], ''];
+        yield 'the model itself' => [['decision' => 'answer', 'skill' => null], ''];
+    }
+
     /** Ids share their first part, the time, and the rest is random: an answer's may be above the next message's, or below its own one's. */
     #[Test]
     #[TestWith(['-7fff-bfff-ffffffffffff', 'a'])]

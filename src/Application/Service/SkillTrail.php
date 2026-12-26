@@ -43,6 +43,12 @@ final readonly class SkillTrail
         );
     }
 
+    /** @return list<array{skill: string, arguments: array<string, mixed>}> the steps that went well */
+    public function done(): array
+    {
+        return (new self(array_values(array_filter($this->steps, static fn (array $step): bool => $step['result']->isSuccess()))))->pipeline();
+    }
+
     /** The running progress note fed back to the planner: every step's output, or why it failed, bounded. */
     public function observations(): string
     {

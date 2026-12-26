@@ -1361,7 +1361,14 @@
          * The answer is in the conversation after all: the card has nothing to ask any more. But not where more came with it
          * than the words, and was lost: what it asks a yes for, or what the shell has to do itself (see processQueue).
          */
-        const wasAllOfIt = ({ decision, skill }) => !['needs_confirmation', 'dialog_exists'].includes(decision) && !['show-in-world', 'attach-folder'].includes(skill);
+        const wasAllOfIt = ({ decision, done }) => !['needs_confirmation', 'dialog_exists'].includes(decision) && !(done || []).some(skill => HALF_HERE[skill]);
+        // Two skills leave their second half to the shell, whatever the message ended with: the window of another skill, a
+        // question, the assistant's own words. One that failed (or was refused) is not among those that are done.
+        const HALF_HERE = {
+            'show-in-world': (given) => { if (given.query) enterWorkspaceFocused(String(given.query)); },
+            'attach-folder': (given) => { if (given.folder) completeAttachIntent(String(given.folder), String(given.connect_to || '')); },
+        };
+        const finish = (done) => (done || []).forEach(one => HALF_HERE[one.skill]?.(one.arguments));
         function answeredMeanwhile() {
             if (!S.run?.why || !heard('assistant', wasAllOfIt)) return;
             S.run = null; S._chillPending = null; S.queue.shift(); render();
@@ -1387,11 +1394,7 @@
             refreshSuggestions(); // the system just learned something — re-adapt the chips
             refreshPrefs();       // a rename intent may have changed the assistant's name
             markWeaveStale();     // a skill (remember/…) may have grown the graph
-            // Two skills leave their second half to the shell. One that failed (or was refused) leaves nothing.
-            if (d === 'executed' && resp.exit_code === 0 && resp.arguments) {
-                if (resp.skill === 'show-in-world' && resp.arguments.query) enterWorkspaceFocused(String(resp.arguments.query));
-                if (resp.skill === 'attach-folder' && resp.arguments.folder) completeAttachIntent(String(resp.arguments.folder), String(resp.arguments.connect_to || ''));
-            }
+            finish(resp.done);
 
             if (d === 'needs_confirmation') { S.run.stage = 'confirm'; log('planner · propose_skill · ' + (resp.skill||'')); render(); return; }
             if (d === 'dialog_exists') { S.run.stage = 'dialog_exists'; log('already open · ' + (resp.skill||''), 'accent'); fetchDialogs(); render(); return; }
@@ -1419,23 +1422,24 @@
             else log('error', 'danger');
             S.run = null; S.surfaces = [];
             await refreshHistory();
-            // A skill may have opened a window as a side effect (e.g. open-web-app
-            // wraps a site as a dialog). If a new dialog appeared, reveal it.
-            if (d === 'executed') {
-                const beforeIds = (S.dialogs || []).map(x => x.id);
-                await fetchDialogs();
-                fetchWebApps(); // an open-web-app may have registered a new app
-                const fresh = (S.dialogs || []).filter(x => beforeIds.indexOf(x.id) === -1);
-                if (fresh.length) {
-                    // A leisure intent that opened a window as a side effect (e.g.
-                    // YouTube via open-web-app) also settles the chip's choice.
-                    if (S._chillPending) { saveChillApp(S._chillPending, fresh[0].skill); }
-                    if (S.mode !== 'chill') S.mode = 'focus';
-                    render();
-                }
-            }
+            if (d === 'executed' || (resp.done || []).length) await showNewWindows();
             S._chillPending = null; // any terminal outcome ends the pending chip pick
             processQueue(); // next queued message, if any
+        }
+        // A skill may have opened a window as a side effect (e.g. open-web-app
+        // wraps a site as a dialog). If a new dialog appeared, reveal it: once
+        // nothing is asked any more, since Focus takes the question off the screen.
+        async function showNewWindows() {
+            const beforeIds = (S.dialogs || []).map(x => x.id);
+            await fetchDialogs();
+            fetchWebApps(); // an open-web-app may have registered a new app
+            const fresh = (S.dialogs || []).filter(x => beforeIds.indexOf(x.id) === -1);
+            if (!fresh.length) return;
+            // A leisure intent that opened a window as a side effect (e.g.
+            // YouTube via open-web-app) also settles the chip's choice.
+            if (S._chillPending) { saveChillApp(S._chillPending, fresh[0].skill); }
+            if (S.mode !== 'chill') S.mode = 'focus';
+            render();
         }
         async function approve() {
             const r = S.run; if (!r) return;
@@ -1450,6 +1454,7 @@
             if (S.run !== r) { processQueue(); return; } // the same
             S.units = unitsFromOutcome(resp);
             if (resp.unanswered) { await noAnswer('confirm', resp.unanswered); return; }
+            finish(resp.done);
             log('observe · ' + (resp.skill||r.skill));
             // Approved & executed — the result joins the persisted thread; drop
             // the confirmed message from the queue and continue.
@@ -1458,6 +1463,8 @@
             refreshPrefs();
             markWeaveStale();
             await refreshHistory();
+            await showNewWindows();
+            S._chillPending = null; // as after any answer
             processQueue();
         }
 
@@ -2301,7 +2308,7 @@
             }
             else if (act === 'approve') approve();
             else if (act === 'send-again') { S.run = null; processQueue(); }
-            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
+            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); showNewWindows(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
