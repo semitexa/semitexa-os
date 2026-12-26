@@ -1,0 +1,382 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Os\Tests\Unit\Handler;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Http\Client\HttpResponse;
+use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Request;
+use Semitexa\Core\Session\Session;
+use Semitexa\Core\Session\TransientSessionHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionActHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionSaveHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\ProvidersAppHandler;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
+use Semitexa\Os\Application\Resource\Response\ProvidersAppResource;
+use Semitexa\Os\Application\Service\ModelConnectionDesk;
+use Semitexa\Os\Application\Service\ModelConnectionRequests;
+use Semitexa\Os\Application\Service\ModelConnectionsView;
+use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Os\Tests\Fixtures\HasModelConnections;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
+use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
+
+/**
+ * The AI providers window and what it asks for: the server's owner alone, and a key goes in and never comes out.
+ *
+ * @phpstan-import-type Shown from ModelConnectionsView
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>}
+ */
+final class ProvidersAppTest extends TestCase
+{
+    use HasModelConnections;
+
+    private const string KEY = 'made-up-key-of-a-test';
+    private const string OTHER_KEY = 'another-made-up-key';
+
+    private ModelConnectionDesk $desk;
+
+    private ModelConnectionsView $view;
+
+    private ModelConnectionRequests $requests;
+
+    private OsAdminSession $admins;
+
+    private SecurityJournal $journal;
+
+    /** @var array<string, PlatformUser> */
+    private array $accounts;
+
+    protected function setUp(): void
+    {
+        $this->set('LLM_BACKEND', 'gemini');
+        $this->set('APP_SECRET', 'made-up-secret-of-a-test-one');
+        $this->set('APP_SECRET_PREVIOUS', '');
+        $this->emptyDatabase();
+        $this->orm->getAdapter()->execute('CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
+            kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)');
+        $this->accounts = [
+            'boss' => new PlatformUser(id: 'boss', email: 'boss@example.test', passwordHash: 'x', displayName: 'Boss <b>', role: UserRole::Owner),
+            'admin' => new PlatformUser(id: 'admin', email: 'admin@example.test', passwordHash: 'x', displayName: 'Admin', tenantId: 'default', role: UserRole::Admin),
+        ];
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $users->method('findById')->willReturnCallback(fn (string $id): ?PlatformUser => $this->accounts[$id] ?? null);
+        $settings = $this->createStub(SettingsStoreInterface::class);
+
+        $this->desk = $this->worker();
+        $this->journal = $this->createWithDependencies(SecurityJournal::class, ['orm' => $this->orm]);
+        $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $users, 'preferences' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings])]);
+        $this->view = $this->createWithDependencies(ModelConnectionsView::class, ['desk' => $this->desk, 'source' => $this->source, 'providers' => $this->models, 'users' => $users]);
+        $this->requests = $this->createWithDependencies(ModelConnectionRequests::class, [
+            'scope' => $this->createWithDependencies(OsSkillScope::class, ['policy' => new OsAuthPolicy(), 'admins' => $this->admins]),
+            'admins' => $this->admins, 'view' => $this->view, 'journal' => $this->journal,
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->orm->shutdown();
+        $this->restoreEnvironment();
+    }
+
+    #[Test]
+    #[TestWith(['admin'])]
+    #[TestWith([null])]
+    public function nobody_but_the_owner_sees_or_changes_a_connection(?string $who): void
+    {
+        $this->providersAgree();
+        $this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        $row = $this->rows();
+        $this->http->reset();
+
+        $page = $this->open($who);
+        self::assertSame([403, true, '{"connections":[],"types":[]}'], [$page->getStatusCode(), $page->getRenderContext()['refused'], $page->getRenderContext()['data']]);
+        $refusal = ['error' => 'Only the server’s owner can see and change these connections.'];
+        self::assertSame([403, $refusal], $this->save(['id' => $row[0]['id'], 'name' => 'Theirs', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::OTHER_KEY], $who));
+        foreach ([ProviderConnectionActPayload::CHECK, ProviderConnectionActPayload::USE, ProviderConnectionActPayload::REMOVE] as $act) {
+            self::assertSame([403, $refusal], $this->act($act, (string) $row[0]['id'], 1, $who));
+        }
+        self::assertSame([$row, []], [$this->rows(), $this->http->recorded()]);
+    }
+
+    #[Test]
+    public function the_owner_adds_changes_uses_and_removes_and_the_journal_says_each_without_the_key(): void
+    {
+        $this->providersAgree();
+        [$status, $said] = $this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => "one\n two \n\none", 'apiKey' => self::KEY], 'boss');
+        self::assertSame([200, true, '“Main” is connected.'], [$status, $said['ok'] ?? null, $said['said'] ?? null]);
+        [$main] = self::shown($said);
+        self::assertSame(['Main', 'gemini', 'Google Gemini', '', ['one', 'two'], true, false], [$main['name'], $main['provider'], $main['title'], $main['address'], $main['models'], $main['inUse'], $main['broken']]);
+        self::assertMatchesRegularExpression('/^The key was set .+ by Boss <b>\.$/', $main['key']);
+
+        $second = $this->save(['name' => 'Second', 'provider' => 'anthropic', 'models' => 'claude', 'apiKey' => self::KEY], 'boss')[1];
+        self::assertSame([['Main', true], ['Second', false]], array_map(static fn (array $one): array => [$one['name'], $one['inUse']], self::shown($second)));
+        $id = self::shown($second)[1]['id'];
+        self::assertSame('The provider accepts the key and knows the models. Whether the account has credit left, a check does not show.', $this->act(ProviderConnectionActPayload::CHECK, $id, 0, 'boss')[1]['said'] ?? null);
+        self::assertSame(['Second', 'Main'], array_column(self::shown($this->act(ProviderConnectionActPayload::USE, $id, 0, 'boss')[1]), 'name'));
+        $this->save(['id' => $main['id'], 'revision' => $main['revision'], 'name' => 'First', 'provider' => 'gemini', 'models' => "one\ntwo", 'apiKey' => ''], 'boss');
+        $this->save(['id' => $main['id'], 'revision' => self::shown($this->page('boss'))[1]['revision'], 'name' => 'First', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::OTHER_KEY], 'boss');
+        self::assertSame(['First'], array_column(self::shown($this->act(ProviderConnectionActPayload::REMOVE, $id, self::shown($this->page('boss'))[0]['revision'], 'boss')[1]), 'name'));
+
+        $events = $this->journal->of('boss');
+        self::assertSame([
+            ['added', 'Main', 'gemini'], ['added', 'Second', 'anthropic'], ['used', 'Second', 'anthropic'],
+            ['changed', 'First', 'gemini'], ['key_changed', 'First', 'gemini'], ['removed', 'Second', 'anthropic'],
+        ], $this->journaled());
+        self::assertSame([SecurityEventKind::ModelConnection], array_values(array_unique(array_column($events, 'kind'), SORT_REGULAR)));
+    }
+
+    /** The one place a key could come back by is an answer; every one of them is looked through, those that refuse too. */
+    #[Test]
+    public function no_answer_and_no_page_holds_the_key(): void
+    {
+        $this->providersAgree();
+        $answers = [];
+        $answers['added'] = $this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        [['id' => $id, 'revision' => $revision]] = self::shown($answers['added'][1]);
+        $answers['checked'] = $this->act(ProviderConnectionActPayload::CHECK, $id, 0, 'boss');
+        $answers['renamed'] = $this->save(['id' => $id, 'revision' => $revision, 'name' => 'Other', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => ''], 'boss');
+        $answers['too late'] = $this->save(['id' => $id, 'revision' => $revision, 'name' => 'Late', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        $answers['gone'] = $this->act(ProviderConnectionActPayload::REMOVE, 'nothing', 1, 'boss');
+        $answers['in the open'] = $this->save(['name' => 'Open', 'provider' => 'gemini', 'address' => 'http://ai.example.com', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        $this->http->reset();
+        $this->http->queue(HttpResponse::make(401, '{"error":{"message":"API key not valid: ' . self::KEY . '"}}'));
+        $answers['refused'] = $this->save(['name' => 'Third', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        $payload = $this->payload(['name' => 'Bad', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY . ' and more']);
+        $answers['not a key'] = [422, $payload->validate()];
+        $answers['the page'] = [200, $this->page('boss')];
+
+        self::assertSame(
+            ['added' => 200, 'checked' => 200, 'renamed' => 200, 'too late' => 409, 'gone' => 404, 'in the open' => 422, 'refused' => 422, 'not a key' => 422, 'the page' => 200],
+            array_map(static fn (array $answer): int => $answer[0], $answers),
+        );
+        self::assertSame(['apiKey' => ['This is not a key: it has spaces or signs that no key has.']], $payload->validate());
+        self::assertSame(['apiKey' => ['The provider does not accept this key.']], $answers['refused'][1]['errors'] ?? null);
+        self::assertSame(['address' => ['A key goes outside your network only over https://. This address is http://.']], $answers['in the open'][1]['errors'] ?? null);
+        self::assertSame([], array_keys(array_filter($answers, static fn (array $answer): bool => str_contains(json_encode($answer, JSON_THROW_ON_ERROR), self::KEY))));
+        self::assertSame([['added', 'Main', 'gemini'], ['changed', 'Other', 'gemini']], $this->journaled());
+        self::assertSame(0, substr_count(json_encode($this->journal->of('boss'), JSON_THROW_ON_ERROR), self::KEY));
+    }
+
+    /** It is done by then, and what was done has to be somewhere. */
+    #[Test]
+    public function a_change_the_journal_did_not_take_is_in_the_log(): void
+    {
+        $this->providersAgree();
+        $form = ['provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY];
+        $answer = null;
+        $written = $this->written(function () use ($form, &$answer): void {
+            $this->save(['name' => 'In the journal'] + $form, 'boss');
+            $this->orm->getAdapter()->execute('DROP TABLE platform_user_security_event');
+            $answer = $this->save(['name' => 'Main'] + $form, 'boss');
+        });
+
+        self::assertSame([200, '“Main” is connected.'], [$answer[0] ?? null, $answer[1]['said'] ?? null]);
+        self::assertSame(1, substr_count($written, 'A connection to a model provider was changed, and the journal could not be written account=boss did=added name=Main provider=gemini'), $written);
+        self::assertSame([1, 0], [substr_count($written, 'was changed, and the journal could not be written'), substr_count($written, self::KEY)], $written);
+    }
+
+    /** "Accepts the key" would be said of a key there is not. */
+    #[Test]
+    public function a_check_without_a_key_says_nothing_of_one(): void
+    {
+        $this->providersAgree();
+        [$home] = self::shown($this->save(['name' => 'At home', 'provider' => 'remote_ollama', 'address' => 'http://203.0.113.7:11434', 'models' => 'gemma4:e2b', 'apiKey' => ''], 'boss')[1]);
+
+        self::assertSame(['Works without a key.', 'The provider answers and has the models.'], [$home['key'], $this->act(ProviderConnectionActPayload::CHECK, $home['id'], 0, 'boss')[1]['said'] ?? null]);
+    }
+
+    /** What the window showed is not what there is any more: the answer brings what there is. */
+    #[Test]
+    public function a_change_that_came_too_late_is_shown_what_there_is(): void
+    {
+        $this->providersAgree();
+        [$seen] = self::shown($this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss')[1]);
+        $this->save(['id' => $seen['id'], 'revision' => $seen['revision'], 'name' => 'Theirs', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => ''], 'boss');
+
+        [$status, $said] = $this->save(['id' => $seen['id'], 'revision' => $seen['revision'], 'name' => 'Mine', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => ''], 'boss');
+        self::assertSame([409, 'This connection was changed meanwhile, so nothing was done. The list shows what it is now.', ['Theirs']], [$status, $said['error'] ?? null, array_column(self::shown($said), 'name')]);
+
+        [['revision' => $now]] = self::shown($said);
+        self::assertSame([409, 200], [$this->act(ProviderConnectionActPayload::USE, $seen['id'], $seen['revision'], 'boss')[0], $this->act(ProviderConnectionActPayload::USE, $seen['id'], $now, 'boss')[0]]);
+
+        [$status, $said] = $this->act(ProviderConnectionActPayload::USE, 'nothing', 0, 'boss');
+        self::assertSame([404, 'This connection is not there any more.', ['Theirs']], [$status, $said['error'] ?? null, array_column(self::shown($said), 'name')]);
+    }
+
+    /** Also to a window that was opened before: until then it shows a key that can be kept. */
+    #[Test]
+    public function a_key_that_does_not_open_is_said_on_its_card(): void
+    {
+        $this->providersAgree();
+        [$main] = self::shown($this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss')[1]);
+        $this->set('APP_SECRET', 'made-up-secret-of-a-test-two');
+        $why = 'The stored key cannot be read: the server’s secret has changed. Paste the key again.';
+
+        [$card] = self::shown($this->page('boss'));
+        $answers = [
+            $this->act(ProviderConnectionActPayload::CHECK, $main['id'], $main['revision'], 'boss'),
+            $this->act(ProviderConnectionActPayload::USE, $main['id'], $main['revision'], 'boss'),
+            $this->save(['id' => $main['id'], 'revision' => $main['revision'], 'name' => 'Renamed', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => ''], 'boss'),
+        ];
+
+        self::assertSame([false, true, $why], [$main['broken'], $card['broken'], $card['key']]);
+        self::assertSame(array_fill(0, 3, [422, ['error' => $why, 'errors' => ['apiKey' => [$why]], 'connections' => [$card]]]), $answers);
+    }
+
+    /** @return iterable<string, array{array<string, string>, array<string, list<string>>}> */
+    public static function forms(): iterable
+    {
+        $good = ['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY];
+        yield 'good' => [$good, []];
+        yield 'nothing' => [[], ['name' => ['Give the connection a name.'], 'models' => ['Name at least one model.']]];
+        yield 'a long name' => [['name' => str_repeat('ї', 61)] + $good, ['name' => ['The name is longer than 60 characters.']]];
+        yield 'a name that just fits' => [['name' => str_repeat('ї', 60)] + $good, []];
+        yield 'eleven models' => [['models' => implode("\n", range(1, 11))] + $good, ['models' => ['More than 10 models. Keep the ones you use.']]];
+        yield 'two words for a model' => [['models' => 'gemini flash'] + $good, ['models' => ['“gemini flash” cannot be a model’s name.']]];
+        yield 'a key of two lines' => [['apiKey' => "one\ntwo"] + $good, ['apiKey' => ['This is not a key: it has spaces or signs that no key has.']]];
+    }
+
+    /**
+     * @param array<string, string> $form
+     * @param array<string, list<string>> $errors
+     */
+    #[Test]
+    #[DataProvider('forms')]
+    public function what_is_typed_is_looked_at_before_anybody_is_asked(array $form, array $errors): void
+    {
+        self::assertSame($errors, $this->payload($form)->validate());
+    }
+
+    #[Test]
+    public function a_request_for_something_else_is_refused(): void
+    {
+        $payload = new ProviderConnectionActPayload();
+        $payload->setAct('delete-all');
+
+        self::assertSame(['act' => ['There is no such action here: open the window again.']], $payload->validate());
+    }
+
+    private function session(?string $who): Session
+    {
+        $session = new Session(str_repeat('a', 32), new TransientSessionHandler(), 's');
+        if ($who !== null) {
+            $this->admins->signIn($session, $this->accounts[$who], 'Firefox on Linux');
+        }
+
+        return $session;
+    }
+
+    private function open(?string $who): ProvidersAppResource
+    {
+        $handler = $this->createWithDependencies(ProvidersAppHandler::class, ['session' => $this->session($who), 'requests' => $this->requests, 'view' => $this->view]);
+
+        return $handler->handle(new ProvidersAppPayload(), new ProvidersAppResource());
+    }
+
+    /** @return Said what the page is given */
+    private function page(string $who): array
+    {
+        $page = $this->open($who);
+        self::assertSame('no-store', $page->getHeaders()['Cache-Control'] ?? null);
+        $data = $page->getRenderContext()['data'] ?? null;
+        self::assertIsString($data);
+
+        return self::decoded($data);
+    }
+
+    /** @param array<string, mixed> $form */
+    private function payload(array $form): ProviderConnectionSavePayload
+    {
+        $payload = new ProviderConnectionSavePayload();
+        foreach ($form as $field => $value) {
+            $payload->{'set' . ucfirst($field)}($value);
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $form
+     * @return array{int, Said} status and body
+     */
+    private function save(array $form, ?string $who): array
+    {
+        $handler = $this->createWithDependencies(ProviderConnectionSaveHandler::class, $this->asked($who));
+
+        return self::answered($handler->handle($this->payload($form), new ResourceResponse()));
+    }
+
+    /** @return array{int, Said} */
+    private function act(string $act, string $id, int $revision, ?string $who): array
+    {
+        $payload = new ProviderConnectionActPayload();
+        $payload->setAct($act);
+        $payload->setId($id);
+        $payload->setRevision($revision);
+        $handler = $this->createWithDependencies(ProviderConnectionActHandler::class, $this->asked($who));
+
+        return self::answered($handler->handle($payload, new ResourceResponse()));
+    }
+
+    /** @return array<string, object> */
+    private function asked(?string $who): array
+    {
+        return ['session' => $this->session($who), 'request' => new Request('POST', '/os/app/providers/save', [], [], [], [], []), 'requests' => $this->requests, 'desk' => $this->desk];
+    }
+
+    /** @return array{int, Said} */
+    private static function answered(ResourceResponse $response): array
+    {
+        self::assertSame('no-store', $response->getHeaders()['Cache-Control'] ?? null);
+
+        return [$response->getStatusCode(), self::decoded($response->getContent())];
+    }
+
+    /** @return Said */
+    private static function decoded(string $json): array
+    {
+        /** @var Said $said */
+        $said = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+
+        return $said;
+    }
+
+    /**
+     * @param Said $said
+     * @return list<Shown> the cards it brings
+     */
+    private static function shown(array $said): array
+    {
+        return $said['connections'] ?? self::fail('The answer brings no connections.');
+    }
+
+    /** @return list<array{string, string, string}> what was done, with which connection, of which provider, oldest first */
+    private function journaled(): array
+    {
+        /** @var list<array{kind: string, detail: string}> $rows */
+        $rows = $this->orm->getAdapter()->execute('SELECT kind, detail FROM platform_user_security_event ORDER BY rowid')->fetchAll();
+
+        return array_map(static function (array $row): array {
+            /** @var array{did: string, name: string, provider: string} $detail */
+            $detail = json_decode($row['detail'], true, 4, JSON_THROW_ON_ERROR);
+            self::assertSame(['model_connection', ['did', 'name', 'provider']], [$row['kind'], array_keys($detail)]);
+
+            return array_values($detail);
+        }, $rows);
+    }
+}

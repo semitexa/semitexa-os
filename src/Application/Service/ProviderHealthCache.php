@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Contract\SupportsConnectionsInterface;
 
 /**
  * Remembers whether the model provider answered, for a few seconds.
@@ -41,8 +42,8 @@ final class ProviderHealthCache
      */
     private const TTL_SECONDS = 30.0;
 
-    /** @var array<string, array{0: bool, 1: float}> keyed by provider, model and endpoint */
-    #[WorkerState('Health answers keyed by provider name, model and endpoint, reused for 30 s (an expired entry stays until its key is asked again and overwritten); safe only while provider configuration (the API key included) is worker-wide: a per-tenant key would make this a cross-tenant answer.')]
+    /** @var array<string, array{0: bool, 1: float}> keyed by provider, model, endpoint and connection */
+    #[WorkerState('Health answers keyed by provider name, model, endpoint and the mark of the stored connection, reused for 30 s (an expired entry stays until its key is asked again and overwritten). The mark tells one account and one key from another, so the answer about one site\'s connection is never given for another\'s; it holds no key.')]
     private array $answers = [];
 
     public function isHealthy(LlmProviderInterface $provider, ?float $now = null): bool
@@ -55,8 +56,9 @@ final class ProviderHealthCache
         // The endpoint is part of the identity. Two providers can share a name
         // and a model and answer from different hosts — a local Ollama and a
         // remote one, staging against production — and one is not evidence
-        // about the other.
-        $key = $provider->name() . "\0" . $provider->model() . "\0" . $provider->baseUrl();
+        // about the other. Nor is one key about another at the same address.
+        $connection = $provider instanceof SupportsConnectionsInterface ? $provider->connectionMark() : '';
+        $key = $provider->name() . "\0" . $provider->model() . "\0" . $provider->baseUrl() . "\0" . $connection;
 
         $cached = $this->answers[$key] ?? null;
         if ($cached !== null && ($now - $cached[1]) < self::TTL_SECONDS) {

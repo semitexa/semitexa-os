@@ -21,6 +21,7 @@ use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\PreferencesPayload;
 use Semitexa\Os\Application\Payload\Request\SnapshotPayload;
 use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
+use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Payload\Request\QueuesAppPayload;
 use Semitexa\Os\Application\Payload\Request\SettingsAppPayload;
 use Semitexa\Os\Application\Payload\Request\TerminalAppPayload;
@@ -81,7 +82,7 @@ final class OsMemberRoleSurfaceTest extends TestCase
     #[Test]
     public function a_member_never_opens_the_install_s_apps_or_the_prompts(): void
     {
-        foreach ([new TerminalAppPayload(), new UpdatesAppPayload(), new QueuesAppPayload(), new PromptsAppPayload()] as $surface) {
+        foreach ([new TerminalAppPayload(), new UpdatesAppPayload(), new QueuesAppPayload(), new ProvidersAppPayload(), new PromptsAppPayload()] as $surface) {
             $this->assertRefused(UserRole::Member, $surface);
         }
         // Even a surface that claimed members too stays the owner's.

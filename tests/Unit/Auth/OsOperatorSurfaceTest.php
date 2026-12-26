@@ -25,6 +25,9 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
 use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Payload\Request\QueuesAppPayload;
 use Semitexa\Os\Application\Payload\Request\TerminalAppPayload;
 use Semitexa\Os\Application\Payload\Request\TerminalRunPayload;
@@ -98,7 +101,10 @@ final class OsOperatorSurfaceTest extends TestCase
     #[Test]
     public function the_install_s_surfaces_are_operator_surfaces_and_a_site_s_prompts_are_not(): void
     {
-        foreach ([TerminalAppPayload::class, TerminalRunPayload::class, UpdatesAppPayload::class, QueuesAppPayload::class] as $class) {
+        foreach ([
+            TerminalAppPayload::class, TerminalRunPayload::class, UpdatesAppPayload::class, QueuesAppPayload::class,
+            ProvidersAppPayload::class, ProviderConnectionSavePayload::class, ProviderConnectionActPayload::class,
+        ] as $class) {
             self::assertTrue(is_a($class, OsOperatorSurfaceInterface::class, true), $class);
         }
         // Prompt overrides are kept per site: a site's admin edits their own.

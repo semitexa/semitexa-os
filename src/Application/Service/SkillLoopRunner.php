@@ -144,16 +144,9 @@ final class SkillLoopRunner
         // By the returned id the memory tells what was said before THIS message.
         $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent, ['ref' => $ref]);
 
-        if (!$this->provider()->healthCheck()) {
-            return $this->reply(new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::Error,
-                message: OsReplies::say('model.unreachable', [], 'I cannot reach my language model right now. Please try again in a minute.'),
-                error: 'LLM provider is unreachable at ' . $this->provider()->baseUrl()
-                    . '. Ensure Ollama (or your LLM runtime) is running.',
-                providerName: $this->provider()->name(),
-                providerModel: $this->provider()->model(),
-            ), $ref);
+        $silent = ModelAtHand::otherwise($this->provider(), $intent);
+        if ($silent !== null) {
+            return $this->reply($silent, $ref);
         }
 
         return $this->reply($this->orchestrate($intent, $this->manifest($scope), $currentTurnId), $ref);
@@ -727,35 +720,35 @@ final class SkillLoopRunner
      * (Gemini) gets the manifest as native tools and returns a structured call we
      * map directly ({@see PlannerToolSchema}); if it answers with text instead, we
      * fall back to the JSON/text parse. Every other backend uses the JSON contract
-     * — the degraded but proven path.
+     * — the degraded but proven path. A call that failed is worded by {@see ModelAtHand}.
      *
      * @param list<array{role: string, content: string}> $working
      */
     private function plan(string $userMessage, ScopedSkillManifest $manifest, array $working): PlannerResponse
     {
-        if ($this->provider() instanceof GeminiProvider) {
-            $response = $this->completePlanner($this->plannerToolRequest($userMessage, $manifest, $working));
-            if ($response->toolCall !== null) {
-                return (new PlannerToolSchema())->mapToolCall($response->toolCall, $manifest);
-            }
-
-            // No tool call — the model replied with text. Parse it as it stands
-            // (a plain answer, or the legacy JSON contract if it emitted one).
-            return (new Planner())->parseResponse($response, manifest: $manifest);
+        $response = $this->completePlanner($this->provider() instanceof GeminiProvider
+            ? $this->plannerToolRequest($userMessage, $manifest, $working)
+            : $this->plannerRequest($userMessage, $manifest, $working));
+        if (!$response->success) {
+            return ModelAtHand::failed($this->provider(), $response);
+        }
+        if ($response->toolCall !== null) {
+            return (new PlannerToolSchema())->mapToolCall($response->toolCall, $manifest);
         }
 
-        return (new Planner())->parseResponse(
-            $this->completePlanner($this->plannerRequest($userMessage, $manifest, $working)),
-            manifest: $manifest, // lets the parser salvage `{"type":"<skill-name>"}` model drift
-        );
+        // Text: a plain answer, or the JSON contract. The manifest lets the parser
+        // salvage `{"type":"<skill-name>"}` model drift.
+        return (new Planner())->parseResponse($response, manifest: $manifest);
     }
 
     /**
-     * True once ANY planner completion in this worker has succeeded — the shared
-     * runtime's prompt-prefix cache is warm from here on (warmup or a real turn,
-     * whichever lands first).
+     * The runtimes, by address and model, that have completed a planner's call of
+     * this worker: their prompt-prefix cache is warm from here on (warmup or a real
+     * turn, whichever lands first). Another connection put to use starts cold.
+     *
+     * @var array<string, true>
      */
-    private bool $plannerWarm = false;
+    private array $plannerWarm = [];
 
     /** Locale code → language name for the reply-language instruction. */
     private const LANGUAGE_NAMES = [
@@ -772,7 +765,7 @@ final class SkillLoopRunner
      * spend its token budget on a trace, slowing routing and risking truncated JSON),
      * a capped generation, and warm-aware limits.
      *
-     * Cold (no completed planner call in this worker yet): the call may PAY the
+     * Cold (no completed planner call of this worker there yet): the call may PAY the
      * full manifest prefill (~130s on the CPU model) AND queue behind the boot
      * warm-up on the single-slot runtime — 160s used to time out right there and
      * refuse the user's first message. So the first call gets a 300s budget.
@@ -784,7 +777,7 @@ final class SkillLoopRunner
     {
         $provider = $this->provider();
         if ($provider instanceof RemoteOllamaProvider) {
-            return $provider->withLimits($this->plannerWarm ? 160 : 300, 1, maxTokens: 320, thinking: false);
+            return $provider->withLimits(isset($this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()]) ? 160 : 300, 1, maxTokens: 320, thinking: false);
         }
         // Gemini planner/tool calls: reasoning trace OFF. We only consume the
         // structured tool call (or a short reply), and with thinking ON a compound
@@ -805,9 +798,10 @@ final class SkillLoopRunner
      */
     private function completePlanner(LlmRequest $request): LlmResponse
     {
-        $response = $this->plannerProvider()->complete($request);
+        $provider = $this->plannerProvider();
+        $response = $provider->complete($request);
         if ($response->success) {
-            $this->plannerWarm = true;
+            $this->plannerWarm[$provider->baseUrl() . ' ' . $provider->model()] = true;
         }
 
         return $response;

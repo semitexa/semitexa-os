@@ -45,11 +45,15 @@ use Semitexa\Os\Application\Payload\Request\NotesSavePayload;
 use Semitexa\Os\Application\Payload\Request\OsLoginPayload;
 use Semitexa\Os\Application\Payload\Request\OsLogoutPayload;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
+use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Payload\Request\TokenRevokePayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
+use Semitexa\Os\Application\Service\ModelConnectionRequests;
 use Semitexa\Os\Application\Service\OsActAccess;
 use Semitexa\Os\Application\Service\OsActBanner;
 use Semitexa\Os\Application\Service\OsActReturn;
@@ -58,6 +62,7 @@ use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSiteAddress;
+use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Pipeline\OsActRecord;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -458,6 +463,29 @@ final class OsActingTest extends TestCase
         $acting->authResult = AuthResult::successAsUser(new \Semitexa\Platform\User\Auth\UserPrincipal($this->users->findById(self::ANNA) ?? self::fail()));
         $this->expectExceptionMessage('Replace the password your operator issued');
         $gate->handle($acting);
+    }
+
+    /** A provider is sent the platform's key on the word of such a request. */
+    #[Test]
+    public function the_connections_to_model_providers_are_the_owner_s_and_out_of_reach_while_acting(): void
+    {
+        $here = $this->owner();
+        $there = new ActSession();
+        $this->follow($there, $this->link($here));
+        $requests = $this->createWithDependencies(ModelConnectionRequests::class, ['scope' => $this->createWithDependencies(OsSkillScope::class, ['policy' => $this->policy, 'admins' => $this->admins])]);
+        $gate = $this->createWithDependencies(OsAdminGate::class, ['policy' => $this->policy, 'tenants' => $this->site]);
+
+        self::assertSame([true, false, false], array_map($requests->mayBeMadeBy(...), [$here, $there, new ActSession()]));
+        $refused = [];
+        foreach ([new ProvidersAppPayload(), new ProviderConnectionSavePayload(), new ProviderConnectionActPayload()] as $payload) {
+            $gate->handle($this->context($payload, 'POST', '/os/app/providers', $here));
+            try {
+                $gate->handle($this->context($payload, 'POST', '/os/app/providers', $there));
+            } catch (AccessDeniedException $e) {
+                $refused[] = $e->getMessage();
+            }
+        }
+        self::assertSame(array_fill(0, 3, 'Only an owner of this install opens this.'), $refused);
     }
 
     #[Test]

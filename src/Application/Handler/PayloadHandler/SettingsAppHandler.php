@@ -481,7 +481,12 @@ HTML;
     {
         // By value, so this file names no case newer than the released enum, and one added later
         // still reads as words, English ones, before the packs know it.
-        $what = $words->say('os.settings.activity.' . $event->kind->value, english: ucfirst(str_replace('_', ' ', $event->kind->value)));
+        $kind = 'os.settings.activity.' . $event->kind->value;
+        $what = $words->say($kind, english: ucfirst(str_replace('_', ' ', $event->kind->value)));
+        $did = $event->detail['did'] ?? null;
+        if (is_string($did)) {
+            $what = $words->say($kind . '.' . $did, english: $what);
+        }
         $name = $event->detail['name'] ?? null;
         if (is_string($name) && $name !== '') {
             $what .= ': ' . $name;
