@@ -14,15 +14,22 @@ var D=JSON.parse(document.getElementById('notes-data').textContent);
 // last words, until they are saved; `adopts` until the server has said what
 // became of the old one.
 var stored=D.text||'', wanted=stored, going=null, copy=null, adopts=false;
+// The last note the server is known to have had, and its mark there. Another device may have saved one since: a
+// save says which note it changed and what was typed in it, and that goes under another there is by now.
+var base=stored, version=D.version;
 // The last words of a closing window go beside a save on its way, and may come
 // before it: the server keeps the one of this page with the higher number.
 var page=Date.now().toString(36)+Math.random().toString(36).slice(2), turn=0;
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST is answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
-// What cannot be put right from here stays on the page until a save succeeds.
+// What cannot be put right from here stays on the page until a save succeeds; that the text itself has
+// changed, for as long as it takes to read, whatever is saved meanwhile.
+var told=0;
 function flash(text,ok,stays){
-  s.setAttribute('aria-live',ok?'off':'assertive');
+  if(ok&&!stays&&Date.now()<told) return;
+  told=ok&&stays?Date.now()+4000:0;
+  s.setAttribute('aria-live',ok?(stays?'polite':'off'):'assertive');
   s.textContent=text;s.classList.toggle('bad',!ok);s.classList.add('show');
   clearTimeout(tm);if(!stays) tm=setTimeout(function(){s.classList.remove('show')},ok?900:4000);
 }
@@ -30,21 +37,43 @@ function flash(text,ok,stays){
 // 64 KiB in all (bytes, not characters: a Cyrillic letter is two), so no other save asks for it, and a
 // longer note goes as a plain one. `alive` is what those on their way carry.
 var ROOM=60000, alive=0;
-function size(text){return new TextEncoder().encode(JSON.stringify(text)).length;}
+function size(save){return new TextEncoder().encode(JSON.stringify([save.text,save.lines])).length;}
+/**
+ * A save of the text: which note it changed, and which of its lines are new there. Those are told in pairs of
+ * numbers: the first of a run, and the one after its last. A line that was only moved is not new.
+ */
+function about(text){
+  var a=base.split('\n'), b=text.split('\n'), had={}, lines=[];
+  while(a.length&&b.length&&a[a.length-1]===b[b.length-1]){a.pop();b.pop();}
+  a.forEach(function(line){had['='+line]=(had['='+line]||0)+1;});
+  b.forEach(function(line,i){
+    if(had['='+line]) had['='+line]--;
+    else if(lines[lines.length-1]===i) lines[lines.length-1]++;
+    else lines.push(i,i+1);
+  });
+  return {text:text,lines:lines,over:version,adopt:adopts};
+}
+/** Those lines. The server reads them the same way: NotesSavePayload::getTyped(). */
+function typed(save){
+  var all=save.text.split('\n'), found=[];
+  for(var i=0;i<save.lines.length;i+=2) found=found.concat(all.slice(save.lines[i],save.lines[i+1]));
+  return found.join('\n').replace(/^\n+|\n+$/g,'');
+}
 // The text that a page closed now need not send: it is stored, or on its way without the page.
 function kept(){return going?(going.last?going.text:null):stored;}
 // What would go with the window: words that could not be saved, and a note for which a closing page has no room.
 // The desktop asks before it closes a window whose page says so (app-window-unsaved.js).
-function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==kept()&&alive+size(t.value)>=ROOM));}
+function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==kept()&&alive+size(about(t.value))>=ROOM));}
 function post(save){
   // `account` is whose page this is: the cookies are of whoever is signed in by now.
-  var body=JSON.stringify({text:save.text,adopt:save.adopt,account:D.account,page:page,turn:++turn}), bytes=save.last?size(save.text):0;
+  var body=JSON.stringify({text:save.text,lines:save.lines,over:save.over,adopt:save.adopt,account:D.account,page:page,turn:++turn}), bytes=save.last?size(save):0;
   alive+=bytes;
   return fetch('/os/notes',{method:'POST',keepalive:save.last,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body})
     .finally(function(){alive-=bytes;});
 }
 async function send(text,last){
-  var save=going={text:text,adopt:adopts,last:!!last&&size(text)<ROOM}, status=0, b={};
+  var save=going=about(text), status=0, b={};
+  save.last=!!last&&size(save)<ROOM;
   clearTimeout(rt);
   try{
     var r=await post(save); status=r.status;
@@ -53,13 +82,21 @@ async function send(text,last){
   if(going!==save) return; // a later one went in its place
   going=null;
   if(b.ok){
-    stored=text;adopts=false;
-    forget();
-    flash(say('saved'),true);
-  }else if(save.adopt&&status===409&&'text' in b){
-    // There is a note by now, saved elsewhere since this page was made.
     adopts=false;
-    under(b.text,t.value);
+    forget();
+    if('under' in b){
+      take(b.under,under(b.under,typed(save)),b.version);
+      flash(say('under'),true,true);
+    }else{
+      stored=base=text;version=b.version;
+      flash(say('saved'),true);
+    }
+  }else if(save.adopt&&status===409&&'text' in b){
+    // There is a note by now, saved elsewhere since this page was made. Another window may have put the old text there.
+    adopts=false;
+    if(has(b.text,t.value)) t.value='';
+    take(b.text,b.text,b.version);
+    if(wanted===stored) forget();
   }else if(status===422&&wanted!==text){
     // That one was too long. What is in the box by now is another text.
     stored=null;
@@ -84,11 +121,31 @@ function forget(){
 }
 /** Leaves a text in the browser for this account alone: first whose it is, in case there is no room for the text. */
 function leave(text){try{localStorage.setItem(K+'-for',D.account);localStorage.setItem(K,text);}catch(e){}}
-// The note there is, with the browser's text or what became of it under it, unless it has those lines already.
-function under(note,text){
-  stored=note;
-  t.value=wanted=!text||('\n'+note+'\n').indexOf('\n'+text+'\n')>=0?note:note?note+'\n\n'+text:text;
-  if(wanted===stored) forget();
+/** The note with a text under it. The server does the same: NotesStore::under(). */
+function under(note,text){return note&&text?note+'\n\n'+text:note+text;}
+/** Whether the note has these lines. */
+function has(note,text){return ('\n'+note+'\n').indexOf('\n'+text+'\n')>=0;}
+/** Shows another note there is by now, with what was typed here under it. `there` is what the server has of the two. */
+function take(note,there,mark){
+  t.value=wanted=under(note,typed(about(t.value)));
+  stored=base=there;version=mark;
+}
+// A page nobody has typed in shows the note there is by now, when somebody comes back to it.
+var looks=false;
+function untouched(){return !going&&t.value===stored;}
+async function look(){
+  if(looks||!untouched()) return;
+  var was=version;
+  looks=true;
+  try{
+    var r=await fetch(location.href), b=JSON.parse(new DOMParser().parseFromString(await r.text(),'text/html').getElementById('notes-data').textContent);
+    if(b.account===D.account&&version===was&&untouched()){
+      var at=t.selectionStart, same=b.text.slice(0,at)===stored.slice(0,at);
+      take(b.text,b.text,b.version);
+      if(same) t.setSelectionRange(at,at);
+    }
+  }catch(e){}
+  looks=false;
 }
 t.value=stored;
 var local=null, taker=null; try{local=localStorage.getItem(K);taker=localStorage.getItem(K+'-for');}catch(e){}
@@ -97,7 +154,7 @@ if(local&&(local===stored||(taker?taker===D.account:D.adoptDeviceNote))){
   leave(copy=local);
   adopts=D.adoptDeviceNote;
   // A note there is already means that a page before this one had the text, and closed before it heard what became of it.
-  if(!adopts) under(stored,local);
+  if(!adopts){t.value=wanted=has(stored,local)?stored:under(stored,local);if(wanted===stored) forget();}
   // Whatever is saved first, the adopted text or an edit of it, ends the browser copy.
   else t.value=wanted=local;
   pump();
@@ -114,6 +171,7 @@ function flush(){
 }
 window.addEventListener('pagehide',flush);
 document.addEventListener('visibilitychange',function(){
-  if(document.visibilityState==='hidden') flush(); else pump();
+  if(document.visibilityState==='hidden') flush(); else{pump();look();}
 });
 t.focus();
+window.addEventListener('focus',look);

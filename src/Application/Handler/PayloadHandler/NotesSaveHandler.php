@@ -27,18 +27,23 @@ final class NotesSaveHandler implements TypedHandlerInterface
             // Somebody else signed in on this browser since: their note stays, and so does the text in the page.
             return self::json($resource, 409, ['ok' => false, 'error' => OsWords::ofConsole()->say('os.notes.refused.another-account')]);
         }
+        $text = $payload->getText();
         try {
             if (!$payload->isAdopt()) {
-                $this->notes->write($payload->getText(), $payload->getPage(), $payload->getTurn());
-            } elseif (($note = $this->notes->adopt($payload->getText(), $payload->getPage(), $payload->getTurn())) !== null) {
+                $note = $this->notes->write($text, $payload->getPage(), $payload->getTurn(), $payload->getOver(), $payload->getTyped());
+                if ($note !== null) {
+                    // Another device's, saved since this page read the note: the page shows both as they are kept.
+                    return self::json($resource, 200, ['ok' => true, 'under' => $note, 'version' => NotesStore::version(NotesStore::under($note, $payload->getTyped()))]);
+                }
+            } elseif (($note = $this->notes->adopt($text, $payload->getPage(), $payload->getTurn())) !== null) {
                 // The page shows the note there is by now.
-                return self::json($resource, 409, ['ok' => false, 'text' => $note]);
+                return self::json($resource, 409, ['ok' => false, 'text' => $note, 'version' => NotesStore::version($note)]);
             }
         } catch (\InvalidArgumentException $e) {
             return self::json($resource, 422, ['ok' => false, 'error' => $e->getMessage()]);
         }
 
-        return self::json($resource, 200, ['ok' => true]);
+        return self::json($resource, 200, ['ok' => true, 'version' => NotesStore::version($text)]);
     }
 
     /** @param array<string, bool|string> $body */
