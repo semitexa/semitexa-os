@@ -181,6 +181,21 @@ final class ChatSaysWhatRanTest extends TestCase
         self::assertSame([], $this->ran);
     }
 
+    /** What follows a yes is kept as an answer of its own: without words here, the request would be told as one nobody answered. */
+    #[Test]
+    public function a_request_that_waits_for_a_yes_always_leaves_words(): void
+    {
+        $first = ['skill' => 'first', 'arguments' => []];
+        $sell = ['skill' => 'sell', 'arguments' => ['price' => '1']];
+
+        $reason = $this->turn(['call' => 'sell', 'with' => ['price' => '1']])->displayText();
+        self::assertSame('Tool call: sell', $reason, 'when the planner gave one');
+        self::assertSame(
+            ['Run sell?', 'Run first, sell?'],
+            [$this->turn(['chain' => [$sell]])->displayText(), $this->turn(['chain' => [$first, $sell]])->displayText()],
+        );
+    }
+
     /** @return iterable<string, array{array<string, mixed>, IntentDecision, string}> */
     public static function endings(): iterable
     {
@@ -223,7 +238,10 @@ final class ChatSaysWhatRanTest extends TestCase
         );
     }
 
-    /** A page whose request brought no answer looks for it in the conversation, by the mark it gave the message. */
+    /**
+     * A page whose request brought no answer looks for it in the conversation, by the mark it gave the message. The
+     * model is told an answer together with the words it answers, and the answer keeps those itself.
+     */
     #[Test]
     public function a_message_and_what_came_of_it_carry_the_mark_its_page_gave_it(): void
     {
@@ -232,9 +250,11 @@ final class ChatSaysWhatRanTest extends TestCase
         $asks->setIntent('hello');
         $asks->setRef('m-1');
         $yes = new ApproveSkillPayload();
+        $yes->setIntent('how are you?');
         $yes->setSkill('os:status');
         $yes->setRef('m-2');
         $chain = new ApprovePipelinePayload();
+        $chain->setIntent('how are you and what is new?');
         $chain->setSteps([['skill' => 'os:status']]);
         $chain->setRef('m-3');
 
@@ -243,9 +263,17 @@ final class ChatSaysWhatRanTest extends TestCase
         $this->createWithDependencies(ApproveSkillHandler::class, $by)->handle($yes, new ResourceResponse());
         $this->createWithDependencies(PipelineHandler::class, $by)->handle($chain, new ResourceResponse());
 
-        $marks = array_map(static fn (array $turn): array => [$turn['role'], $turn['meta']['decision'] ?? null, $turn['meta']['ref']], $this->conversation->turns());
+        $marks = array_map(
+            static fn (array $turn): array => [$turn['role'], $turn['meta']['decision'] ?? null, $turn['meta']['ref'], $turn['meta']['asked'] ?? null],
+            $this->conversation->turns(),
+        );
         sort($marks); // the ids of one millisecond are in no order
-        self::assertSame([['assistant', 'error', 'm-1'], ['assistant', 'executed', 'm-2'], ['assistant', 'executed', 'm-3'], ['user', null, 'm-1']], $marks);
+        self::assertSame([
+            ['assistant', 'error', 'm-1', 'hello'],
+            ['assistant', 'executed', 'm-2', 'how are you?'],
+            ['assistant', 'executed', 'm-3', 'how are you and what is new?'],
+            ['user', null, 'm-1', null],
+        ], $marks);
     }
 
     #[Test]

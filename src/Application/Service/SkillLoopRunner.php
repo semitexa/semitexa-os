@@ -9,7 +9,6 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\Application as ConsoleApplication;
 use Psr\Container\ContainerInterface;
 use Semitexa\Core\Container\SemitexaContainer;
-use Semitexa\Assistant\Application\Service\ConversationSummarizer;
 use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Assistant\Application\Service\PersonaRegistry;
@@ -51,7 +50,7 @@ use Semitexa\Os\Domain\Model\IntentOutcome;
  *
  * v0 scope: single skill per intent (no orchestration), skills run on the
  * `console` channel. The planner now also receives a bounded window of recent
- * transcript turns as conversation history ({@see plannerHistory()}), so it keeps
+ * transcript turns as conversation history ({@see ConversationMemory}), so it keeps
  * focus across turns instead of treating each message as first contact
  * (`ep-llm-orchestrator-v1 / tk-llm-mem-wire`); rolling-summary + a real
  * observe-act loop are the remaining tasks under that epic.
@@ -87,9 +86,9 @@ final class SkillLoopRunner
     #[InjectAsReadonly]
     protected ConversationStore $conversation;
 
-    /** Rolling summary of everything older than the verbatim window. */
+    /** What of it the model is told with each message. */
     #[InjectAsReadonly]
-    protected ConversationSummaryStore $summaries;
+    protected ConversationMemory $memory;
 
     /** Supplies the user's wall-clock timezone for the planner's date anchor. */
     #[InjectAsReadonly]
@@ -142,8 +141,7 @@ final class SkillLoopRunner
         // that a worker crash during processing (e.g. a concurrent SSE Redis-read
         // deadlock on the same Swoole worker) can never drop the user's message
         // from history. The assistant reply is still appended once the loop finishes.
-        // The returned id (not just the text) is how plannerHistory() recognises
-        // THIS turn later: another request may have written the same words in between.
+        // By the returned id the memory tells what was said before THIS message.
         $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent, ['ref' => $ref]);
 
         if (!$this->provider()->healthCheck()) {
@@ -173,6 +171,7 @@ final class SkillLoopRunner
             'skill' => $outcome->skill,
             'surface' => $outcome->surface()->value,
             'ref' => $ref,
+            'asked' => $outcome->intent,
         ]);
 
         return $outcome;
@@ -328,7 +327,7 @@ final class SkillLoopRunner
     {
         $maxSteps = $this->maxAgentSteps();
 
-        $working = $this->plannerHistory($intent, $currentTurnId); // summary + verbatim window
+        $working = $this->memory->before($currentTurnId, $this->provider()); // summary + verbatim window
         $userMessage = $intent;
 
         $ran = new SkillTrail();
@@ -394,7 +393,7 @@ final class SkillLoopRunner
             $ran = $this->runSkill($skill, $response->arguments, $manifest, $ran);
 
             // Fold results into a fresh USER message every step — $working (the
-            // plannerHistory() context) is NEVER mutated mid-loop. Two reasons:
+            // memory's context) is NEVER mutated mid-loop. Two reasons:
             // (1) a synthetic assistant/model turn between calls corrupts native
             // function-calling (Gemini answers with an empty STOP); (2) appending
             // the intent into $working once and then letting the provider append
@@ -657,231 +656,6 @@ final class SkillLoopRunner
      * paths MUST build it here, byte-identically, or the warm-up would cache a
      * prefix real turns never reuse.
      */
-    /**
-     * Verbatim window: the minimum number of most-recent turns always replayed to
-     * the planner word-for-word. Small on purpose — the model must see the recent
-     * thread (to fuse fragmented intents and stop treating each turn as first
-     * contact) WITHOUT the unbounded transcript blowing up prefill on the slow CPU
-     * model. Everything older is compressed into the rolling summary.
-     */
-    private const LIVE_WINDOW = 8;
-
-    /**
-     * Fold hysteresis: only compress once at least this many turns have piled up
-     * BEYOND the window. Folding on every turn would fire a summary LLM call each
-     * turn; batching keeps the verbatim tail between {@see LIVE_WINDOW} and
-     * `LIVE_WINDOW + FOLD_BATCH` while summarizing only once per batch.
-     */
-    private const FOLD_BATCH = 6;
-
-    /**
-     * Cap on fold rounds per {@see plannerHistory()} call. `turnsAfter()` is
-     * oldest-first, so a backlog bigger than one fetch (a tenant using this
-     * feature for the first time with existing history, or several turns of
-     * failed folds) would otherwise keep re-surfacing ancient turns as if they
-     * were "recent" — one round only drains {@see FOLD_BATCH} turns per real user
-     * turn. Looping catches up several batches within a single request instead;
-     * bounded so a very large backlog can't turn one request into an unbounded
-     * chain of blocking summarizer calls.
-     */
-    private const MAX_FOLD_ROUNDS = 4;
-
-    /**
-     * Assemble the planner's conversation context: the rolling summary (as a
-     * single leading context message) followed by the verbatim window of recent
-     * turns. Folds the oldest overflow into the summary when the uncovered tail
-     * grows past the window, so a long dialogue stays cheap to replay without ever
-     * leaving a gap between what the summary covers and what the window shows.
-     *
-     * {@see run()} persists the user's turn BEFORE planning (crash-safety), so the
-     * transcript's last row is already the current intent — and that same text is
-     * passed separately as {@see LlmRequest::$userMessage}. Replaying it here too
-     * would double it, so the just-appended current turn is dropped from the tail.
-     *
-     * Assistant turns carry the human-facing reply text (what the user actually
-     * saw), not the internal planner JSON — that is the dialogue as it happened.
-     *
-     * @return list<array{role: string, content: string}>
-     */
-    private function plannerHistory(string $currentIntent, string $currentTurnId): array
-    {
-        $summary = $this->summaries->get();
-        $cap = self::LIVE_WINDOW + self::FOLD_BATCH + 4;
-
-        $uncovered = $this->conversation->turnsAfter($summary['covered_through_id'], $cap);
-        $uncovered = $this->dropCurrentTurn($uncovered, $currentIntent, $currentTurnId);
-
-        for ($round = 0; $round < self::MAX_FOLD_ROUNDS; $round++) {
-            $overflow = count($uncovered) - self::LIVE_WINDOW;
-            if ($overflow < self::FOLD_BATCH) {
-                break;
-            }
-
-            // Fold exactly FOLD_BATCH turns per round, not the full overflow — a
-            // predictable, bounded summarizer-call size matching the documented
-            // hysteresis (verbatim tail between LIVE_WINDOW and LIVE_WINDOW +
-            // FOLD_BATCH). A larger overflow still catches up via more rounds
-            // (bounded by MAX_FOLD_ROUNDS), not one oversized summarization call.
-            $batch = array_slice($uncovered, 0, min($overflow, self::FOLD_BATCH));
-            $folded = $this->foldIntoSummary($summary, $batch);
-            if (!$folded['changed']) {
-                // Summarization failed (transient provider error) — do NOT
-                // advance the cursor. The batch stays uncovered and is retried
-                // on the next call instead of silently vanishing from context.
-                break;
-            }
-
-            $summary = $folded;
-            // Re-fetch from the new cursor rather than just slicing the old
-            // fetch: a backlog bigger than $cap has more turns waiting beyond
-            // what the first fetch could see.
-            $uncovered = $this->conversation->turnsAfter($summary['covered_through_id'], $cap);
-            $uncovered = $this->dropCurrentTurn($uncovered, $currentIntent, $currentTurnId);
-        }
-
-        $history = [];
-
-        // The summary rides as a single leading context message so the (large,
-        // static) system prompt stays byte-identical and prefix-cacheable.
-        $context = $this->summaryContextMessage($summary);
-        if ($context !== null) {
-            $history[] = $context;
-        }
-
-        foreach ($uncovered as $turn) {
-            $content = trim($turn['text']);
-            if ($content === '') {
-                continue;
-            }
-            $history[] = [
-                'role' => $turn['role'] === ConversationStore::ROLE_USER
-                    ? ConversationStore::ROLE_USER
-                    : ConversationStore::ROLE_ASSISTANT,
-                'content' => $content,
-            ];
-        }
-
-        return $history;
-    }
-
-    /**
-     * Drop the trailing current-intent user row (persisted just before planning)
-     * so it isn't replayed twice — once here, once as the separate userMessage.
-     * Prefers the exact turn id ({@see run()}'s `append()` return) over a
-     * text-equality heuristic: two concurrent same-tenant requests (double-submit,
-     * two open tabs) can each persist their own turn before either plans, and a
-     * text match can't tell them apart if that happens.
-     *
-     * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}> $turns
-     * @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}>
-     */
-    private function dropCurrentTurn(array $turns, string $currentIntent, string $currentTurnId): array
-    {
-        $last = $turns[count($turns) - 1] ?? null;
-        if ($last === null || $last['role'] !== ConversationStore::ROLE_USER) {
-            return $turns;
-        }
-
-        $isCurrentTurn = $currentTurnId !== ''
-            ? $last['id'] === $currentTurnId
-            : trim($last['text']) === trim($currentIntent);
-
-        if ($isCurrentTurn) {
-            array_pop($turns);
-        }
-
-        return $turns;
-    }
-
-    /**
-     * Compress a batch of aging turns into the running summary and persist it.
-     * Best-effort: the summarizer returns the PRIOR summary unchanged (`changed:
-     * false`) on any model/parse failure — the caller MUST check that flag before
-     * advancing its cursor, or a transient failure silently drops this batch from
-     * everything the planner ever sees again (the durable transcript still has it,
-     * but plannerHistory() would never surface it).
-     *
-     * @param array{summary: string, active_intent: string, covered_through_id: string} $summary
-     * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}> $batch
-     * @return array{summary: string, active_intent: string, covered_through_id: string, changed: bool}
-     */
-    private function foldIntoSummary(array $summary, array $batch): array
-    {
-        if ($batch === []) {
-            return $summary + ['changed' => false];
-        }
-
-        $turns = [];
-        foreach ($batch as $turn) {
-            $turns[] = [
-                'role' => $turn['role'] === ConversationStore::ROLE_USER ? 'user' : 'assistant',
-                'content' => $turn['text'],
-            ];
-        }
-
-        $folded = (new ConversationSummarizer())->summarize(
-            $this->summaryProvider(),
-            $summary['summary'],
-            $summary['active_intent'],
-            $turns,
-        );
-
-        if (!$folded['changed']) {
-            return $summary + ['changed' => false];
-        }
-
-        $coveredThroughId = $batch[count($batch) - 1]['id'];
-        $this->summaries->save($folded['summary'], $folded['active_intent'], $coveredThroughId);
-
-        return [
-            'summary' => $folded['summary'],
-            'active_intent' => $folded['active_intent'],
-            'covered_through_id' => $coveredThroughId,
-            'changed' => true,
-        ];
-    }
-
-    /**
-     * The rolling summary rendered as a single leading `user`-role context message,
-     * or null when there is nothing summarized yet. Kept as a plain history turn
-     * (not appended to the system prompt) so the static system prefix stays cached.
-     *
-     * @param array{summary: string, active_intent: string, covered_through_id: string} $summary
-     * @return array{role: string, content: string}|null
-     */
-    private function summaryContextMessage(array $summary): ?array
-    {
-        $text = trim($summary['summary']);
-        $intent = trim($summary['active_intent']);
-        if ($text === '' && $intent === '') {
-            return null;
-        }
-
-        $body = "[Summary of the earlier conversation]\n" . ($text !== '' ? $text : '(nothing notable yet)');
-        if ($intent !== '') {
-            $body .= "\n\n[The user's current focus]\n" . $intent;
-        }
-
-        return ['role' => ConversationStore::ROLE_USER, 'content' => $body];
-    }
-
-    /**
-     * Provider for the summary fold: token-capped and reasoning-trace off (we only
-     * consume the JSON), mirroring {@see plannerProvider()}. Falls back to the base
-     * provider for backends without a `withLimits()` seam.
-     */
-    private function summaryProvider(): LlmProviderInterface
-    {
-        $provider = $this->provider();
-        $maxTokens = (new ConversationSummarizer())->maxTokens();
-
-        if ($provider instanceof RemoteOllamaProvider || $provider instanceof GeminiProvider) {
-            return $provider->withLimits(60, 1, maxTokens: $maxTokens, thinking: false);
-        }
-
-        return $provider;
-    }
-
     /**
      * @param list<array{role: string, content: string}> $history recent transcript
      *        turns (oldest → newest) replayed so the model keeps conversational
