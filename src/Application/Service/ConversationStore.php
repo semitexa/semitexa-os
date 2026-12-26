@@ -17,6 +17,7 @@ use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Repository\DomainRepository;
 use Semitexa\Orm\Query\SystemScopeToken;
 use Semitexa\Os\Application\Db\MySQL\Model\ConversationTurnResource;
+use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Model\ConversationTurn;
 
 /**
@@ -41,7 +42,7 @@ use Semitexa\Os\Domain\Model\ConversationTurn;
  * to the desktop: whoever the console served then. Nobody else ever sees them.
  *
  * @phpstan-type Turn array{at: string, role: string, text: string, meta: array<string, mixed>}
- * @phpstan-type SpokenTurn array{id: string, role: string, text: string, ref: string, asked: string}
+ * @phpstan-type SpokenTurn array{id: string, role: string, text: string, ref: string, asked: string, ran: ?string}
  */
 #[AsService]
 final class ConversationStore
@@ -244,7 +245,7 @@ final class ConversationStore
     /**
      * What was said, and which message it is about: its mark (`ref`, '' = none) and its words (`asked`), those of the
      * turn itself or of the message it answers. '' = the turn answers nothing, is from before answers kept them, or its
-     * message was cleared before it came.
+     * message was cleared before it came. `ran` is the skill the answer comes from ('' = several), null when it comes from none.
      *
      * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> $turns
      * @return list<SpokenTurn>
@@ -254,8 +255,14 @@ final class ConversationStore
         return array_map(static function (array $turn): array {
             $ref = $turn['meta']['ref'] ?? '';
             $asked = $turn['role'] === self::ROLE_USER ? $turn['text'] : $turn['meta']['asked'] ?? '';
+            $skill = $turn['meta']['skill'] ?? '';
+            $ran = in_array($turn['meta']['decision'] ?? '', [IntentDecision::Executed->value, IntentDecision::OpenDialog->value], true);
 
-            return ['id' => $turn['id'], 'role' => $turn['role'], 'text' => $turn['text'], 'ref' => is_string($ref) ? $ref : '', 'asked' => is_string($asked) ? $asked : ''];
+            return [
+                'id' => $turn['id'], 'role' => $turn['role'], 'text' => $turn['text'],
+                'ref' => is_string($ref) ? $ref : '', 'asked' => is_string($asked) ? $asked : '',
+                'ran' => $ran ? (is_string($skill) ? $skill : '') : null,
+            ];
         }, $turns);
     }
 

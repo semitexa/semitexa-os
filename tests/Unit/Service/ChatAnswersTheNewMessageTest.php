@@ -64,6 +64,9 @@ final class ChatAnswersTheNewMessageTest extends TestCase
 
     private int $marks = 0;
 
+    /** How often the model was asked, summaries apart. */
+    private int $asked = 0;
+
     /** @var (\Closure(): void)|null what happens while the model answers the next request, once */
     private ?\Closure $meanwhile = null;
 
@@ -145,6 +148,38 @@ final class ChatAnswersTheNewMessageTest extends TestCase
         self::assertSame(['set-locale'], $this->ran);
     }
 
+    /**
+     * As the production model did it: it took the "switched" of the message before for a promise of its own that
+     * nothing confirmed, and proposed the switch again with every message until it saw a result beside it.
+     */
+    #[Test]
+    #[DataProvider('repeated')]
+    public function a_model_that_does_an_earlier_request_again_answers_the_message_all_the_same(string $request, string $skill, string $told): void
+    {
+        $this->talk([$request, $told, 'thank you', 'You are welcome.'], insists: self::REQUESTS[$request]);
+
+        self::assertSame(self::answers(self::QUESTIONS), $this->ask(self::QUESTIONS));
+        self::assertSame([$skill, $skill, $skill], $this->ran, 'once with each message');
+    }
+
+    /** @return iterable<string, array{string, string, string}> what was asked for, the skill for it, and what the chat said then */
+    public static function repeated(): iterable
+    {
+        yield 'the language' => ['Перейди на українську мову', 'set-locale', 'Done.'];
+        yield 'a thing to remember' => ['remember that I work with Anna', 'remember', 'Done.'];
+        yield 'a skill that says nothing' => ['find Anna in my world', 'show-in-world', 'Ran show-in-world.'];
+    }
+
+    /** One step more is for words that were said already. A request that is new ends with the words of its skill, as before. */
+    #[Test]
+    public function a_new_request_costs_one_question_to_the_model(): void
+    {
+        $this->talk(self::smallTalk(1), insists: self::REQUESTS['switch to dark theme']);
+        self::assertSame('Done.', $this->say('switch to dark theme')->displayText());
+
+        self::assertSame(['Done.', 1, ['set-theme-mode']], [$this->conversation->newestAfter('', 1)[0]['text'], $this->asked, $this->ran]);
+    }
+
     /** The person pressed Clear while the model was still at it. Its answer comes all the same. */
     #[Test]
     public function an_answer_brings_no_words_back_into_a_chat_that_was_cleared_meanwhile(): void
@@ -186,14 +221,24 @@ final class ChatAnswersTheNewMessageTest extends TestCase
         $this->talk([...self::smallTalk(8), 'I noticed the coastal house and wove it into your world.'], folds: false);
     }
 
-    /** @param list<string> $before what was said, the person first */
-    private function talk(array $before, bool $folds = true): void
+    /**
+     * @param list<string> $before what was said, the person first
+     * @param array<string, mixed> $insists what the model proposes with every message until it sees a result beside it; [] = nothing
+     */
+    private function talk(array $before, bool $folds = true, array $insists = []): void
     {
-        $this->model = new PlayedModel(function (LlmRequest $request) use ($folds): LlmResponse {
+        $this->model = new PlayedModel(function (LlmRequest $request) use ($folds, $insists): LlmResponse {
             [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
             $meanwhile?->__invoke();
             if (str_contains($request->userMessage, "NEW TURNS:\n")) {
                 return $folds ? new LlmResponse('{"summary":"They talked.","active_intent":""}', true) : new LlmResponse('', false, 'overloaded');
+            }
+            $this->asked++;
+            if ($insists !== []) {
+                [$question, $results] = explode("\n\nResults so far:\n", $request->userMessage, 2) + [1 => ''];
+                $says = $results !== '' ? ['type' => 'answer', 'message' => 'About: ' . $question] : $insists + ['reason' => 'Nothing confirmed it.'];
+
+                return new LlmResponse((string) json_encode($says), true);
             }
             // A provider hands the model what one side says in a row as one message.
             $beside = [$request->userMessage];
@@ -254,7 +299,11 @@ final class ChatAnswersTheNewMessageTest extends TestCase
         $played = function (string $class) use ($names): ToolResult {
             $this->ran[] = $names[$class] ?? $class;
 
-            return ($names[$class] ?? '') === 'recall' ? ToolResult::error('Nothing is known about Oleh.') : ToolResult::text('Done.');
+            return match ($names[$class] ?? '') {
+                'recall' => ToolResult::error('Nothing is known about Oleh.'),
+                'show-in-world' => ToolResult::text(''),
+                default => ToolResult::text('Done.'),
+            };
         };
         (new \ReflectionProperty($runner, 'executor'))->setValue($runner, new SkillExecutor(
             new Application(),
