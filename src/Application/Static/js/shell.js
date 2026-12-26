@@ -1062,25 +1062,29 @@
             }
             loadWeaveGraph(true);
         }
+        let weaveAsked = 0, weaveDrawn = 0; // requests for the graph: how many there were, and whose answer is on screen
         async function loadWeaveGraph(force) {
             if (!weaveGraph || (weaveLoaded && !force)) return;
+            // Contextual (ego) view: when focused, ask only for the local world.
+            // A pending focusQuery (intent path) resolves server-side and comes
+            // back as d.focus — one matcher for the skill, the feed and the UI.
+            const world = () => S.weaveFocusQuery
+                ? '&focusQuery=' + encodeURIComponent(S.weaveFocusQuery) + '&depth=1'
+                : (S.weaveFocus ? '&focus=' + encodeURIComponent(S.weaveFocus.id) + '&depth=1' : '');
+            const asked = ++weaveAsked, focusQ = world();
             try {
-                // Contextual (ego) view: when focused, ask only for the local world.
-                // A pending focusQuery (intent path) resolves server-side and comes
-                // back as d.focus — one matcher for the skill, the feed and the UI.
-                const focusQ = S.weaveFocusQuery
-                    ? '&focusQuery=' + encodeURIComponent(S.weaveFocusQuery) + '&depth=1'
-                    : (S.weaveFocus ? '&focus=' + encodeURIComponent(S.weaveFocus.id) + '&depth=1' : '');
-                const world = S.weaveFocus;
                 const r = await fetch('/os/weave/graph?t=' + Date.now() + focusQ, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
                 if (!r.ok) return; // what is on screen stays, and is asked for again
                 const d = await r.json();
+                // Older than what is on screen, or about another world than the one looked at by now.
+                if (asked < weaveDrawn || focusQ !== world()) return;
+                weaveDrawn = asked;
                 if (S.weaveFocusQuery) {
                     S.weaveFocusQuery = null;
                     if (d.focus) { S.weaveFocus = { id: d.focus.id, label: d.focus.label }; }
                 }
                 // The node whose world was asked for is gone, and this is the whole graph.
-                const gone = world && world === S.weaveFocus && !d.focus;
+                const gone = S.weaveFocus && !d.focus;
                 if (gone) S.weaveFocus = null;
                 weaveGraph.graphData({ nodes: d.nodes || [], links: d.links || [] });
                 weaveLoaded = true;
@@ -2301,14 +2305,17 @@
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
+            // The code of a key an input method took for the word it is putting together. Not isComposing:
+            // a phone's keyboard may send its Enter, which is meant for us, with the last word still open.
+            if (e.keyCode === 229) return;
             if (e.target.id === 'intent-input' && e.key === 'Enter') { e.preventDefault(); S._focusInput = true; submit(); }
             else if (e.target.id === 'launcher-input') {
                 if (e.key === 'Enter') { e.preventDefault(); openFirstLauncherMatch(); }
                 else if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; filterLauncher(''); }
             }
-            else if (e.target.id === 'pop-title' || e.target.id === 'we-add-title') {
-                if (e.key === 'Enter') { e.preventDefault(); if (S.nodePop) popAdd(); else weaveAddNode(); }
-                else if (e.key === 'Escape') { e.preventDefault(); S.nodePop = S.nodeEditor = null; render(); }
+            else if (e.target.closest('.os-nodepop, .os-nedit')) {
+                if (e.key === 'Escape') { e.preventDefault(); S.nodePop = S.nodeEditor = null; render(); }
+                else if (e.key === 'Enter' && ['pop-title', 'we-add-title'].includes(e.target.id)) { e.preventDefault(); if (S.nodePop) popAdd(); else weaveAddNode(); }
             }
         });
         root.addEventListener('input', (e) => {

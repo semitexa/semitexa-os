@@ -97,17 +97,31 @@ test('what is typed for an element stays until it is added, and it is added once
     const [graph, answer, added] = [later(), later(), later()];
     const sent: { parentId: string; title: string; description: string }[] = [];
     /** The one node beside the person's own. */
-    let other = { id: 'n2', label: 'Tom & Ann' };
+    let other = { id: 'n2', label: 'Tom' };
     let down = false;
+    /** The graph's answers that are kept back, while there is such a list. */
+    let late: (() => Promise<void>)[] | null = null;
     await page.route('**/os/weave/graph*', async (route) => {
         if (down) return route.fulfill({ status: 500, json: { error: 'Something went wrong' } });
         const focus = route.request().url().includes(`focus=${other.id}`) ? other : null;
-        await graph.here;
-        await route.fulfill({ json: {
-            nodes: [{ id: 'n1', label: 'You', kind: 'person', self: true, props: {} }, { ...other, kind: 'topic', self: false, props: {} }],
+        const node = { ...other, kind: 'topic', self: false, props: {} };
+        const json = focus ? { nodes: [node], links: [], self: 'n1', focus } : {
+            nodes: [{ id: 'n1', label: 'You', kind: 'person', self: true, props: {} }, node],
             links: [{ source: 'n1', target: other.id, relation: 'part_of' }], self: 'n1', focus,
-        } });
+        };
+        await graph.here;
+        if (late) late.push(() => route.fulfill({ json })); else await route.fulfill({ json });
     });
+    const labels = () => page.evaluate(() => (window as unknown as { __wg: Drawn }).__wg.graphData().nodes.map((n) => n.label));
+    /** What the graph shows once an answer that was kept back has come. */
+    const comes = async (answer: () => Promise<void>) => {
+        const come = page.waitForEvent('requestfinished', (request) => request.url().includes('/os/weave/graph'));
+        await answer();
+        await come;
+        await page.evaluate(() => new Promise((read) => { setTimeout(read, 50); }));
+
+        return labels();
+    };
     await page.route('**/os/weave/node/remove', async (route) => { other = { id: 'n3', label: 'The sea' }; await route.fulfill({ json: { ok: true } }); });
     await page.route('**/os/intent', async (route) => { await answer.here; await route.fulfill({ json: { decision: 'answer', message: 'Hello.', pipeline: [] } }); });
     await page.route('**/os/weave/node/add', async (route) => {
@@ -138,14 +152,32 @@ test('what is typed for an element stays until it is added, and it is added once
     await expect(page.locator('.os-intentbar__field')).not.toHaveClass(/is-busy/);
     await page.keyboard.type('ho');
     await expect(name).toHaveValue('A house');
+    // A key an input method takes for the word it is putting together is not the form's.
+    for (const key of ['Enter', 'Escape']) await name.dispatchEvent('keydown', { key, keyCode: 229, isComposing: true });
+    await about.press('Enter');
 
-    await save.click();
+    // A phone's keyboard may send its Enter with the last word still open.
+    await name.dispatchEvent('keydown', { key: 'Enter', keyCode: 13, isComposing: true });
     await expect(page.getByRole('alert')).toHaveText('The site answered with an error: 500.');
     await expect(name).toHaveValue('A house');
-    await expect(about).toHaveValue('By the sea');
+    await expect(about).toHaveValue('By the sea\n');
     await save.dblclick();
     added.come();
     await expect(title).toHaveCount(0);
+
+    // The world of a node that was left again is not drawn, though there is nothing newer yet, nor an older graph over a newer.
+    const chip = page.locator('.os-weave-focuschip');
+    await pick(page, 'Tom');
+    const kept: (() => Promise<void>)[] = late = [];
+    await page.locator('[data-act="pop-focus"]').click();
+    await chip.getByRole('button').click();
+    await expect.poll(() => kept.length).toBe(2);
+    expect(await comes(kept[0])).toEqual(['You', 'Tom']);
+    late = null;
+    other = { ...other, label: 'Tom & Ann' };
+    await page.evaluate(() => window.postMessage({ type: 'os:weave-changed' }, window.location.origin));
+    await expect.poll(labels).toEqual(['You', 'Tom & Ann']);
+    expect(await comes(kept[1])).toEqual(['You', 'Tom & Ann']);
 
     // The graph that shows the world of one node alone has it picked.
     await pick(page, 'Tom & Ann');
@@ -158,7 +190,6 @@ test('what is typed for an element stays until it is added, and it is added once
     await expect(title).toHaveCount(0);
 
     // A graph the site cannot give now is not one without this node.
-    const world = page.locator('.os-weave-focuschip');
     down = true;
     const failed = page.waitForResponse((response) => response.url().includes('/os/weave/graph') && response.status() === 500);
     for (const view of ['chat', 'workspace']) await page.locator(`[data-act="ambient-view"][data-view="${view}"]`).click();
@@ -166,13 +197,13 @@ test('what is typed for an element stays until it is added, and it is added once
     down = false;
     await add.click();
     await expect(title).toHaveText('Add to “Tom & Ann”');
-    await name.press('Escape');
-    await expect(world).toContainText('Tom & Ann');
+    await about.press('Escape');
+    await expect(chip).toContainText('Tom & Ann');
 
     // Removed, it leaves the whole graph, and the person as the one who is added to.
     await pick(page, 'Tom & Ann');
     await page.locator('[data-act="pop-remove"]').click();
-    await expect(world).toHaveCount(0);
+    await expect(chip).toHaveCount(0);
     await add.click();
     await expect(title).toHaveText('Add to your own node');
     const house = { parentId: 'n1', kind: 'project', title: 'A house', description: 'By the sea', relation: 'part_of' };
@@ -185,6 +216,7 @@ test('the button is seen by its name and is apart from the zoom, on a wide scree
     const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     const zoom = () => page.evaluate(() => (window as unknown as { __wg: Drawn }).__wg.zoom());
     const words = { en: ['Add element', 'Zoom in', 'Zoom out'], uk: ['Додати елемент', 'Наблизити', 'Віддалити'] };
+    const found = await page.evaluate(async () => (await (await fetch('/os/preferences', { headers: { Accept: 'application/json' } })).json()).locale) || 'en';
 
     try {
         for (const [language, [adds, closer, farther]] of Object.entries(words)) {
@@ -209,6 +241,6 @@ test('the button is seen by its name and is apart from the zoom, on a wide scree
             }
         }
     } finally {
-        await speak(page, 'en');
+        await speak(page, found);
     }
 });
