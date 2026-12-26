@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { assistantIsOff, closeKeptWindows, signIn } from './support/shell';
 
 /**
@@ -72,40 +72,49 @@ for (const ending of ENDINGS) {
     });
 }
 
-/** The server opened it: the shell learns of it from the list of windows, which it looks at once more after a skill ran. */
+/** The server opened it: the shell learns of it from the list of windows, which it looks at once more when nothing is asked any more. */
+const opened = [{ skill: 'open-web-app', arguments: { url: 'https://example.com' } }];
+const asks = { decision: 'needs_confirmation', skill: 'sell', message: 'It costs money.' };
 const REVEALS = [
-    { name: 'the assistant ended with words of its own', outcome: { decision: 'answer', message: 'It is open.' }, approved: false },
-    { name: 'it was approved', outcome: { decision: 'executed', exit_code: 0, output: 'It is open.' }, approved: true },
+    { name: 'after the words the assistant ended with', first: { decision: 'answer', message: 'It is open.', done: opened }, by: 'intent' },
+    { name: 'after the yes it waited for', first: asks, press: 'approve', by: 'skill' },
+    { name: 'after a yes to what was asked next', first: { ...asks, done: opened }, press: 'approve', by: 'intent' },
+    { name: 'after a no to what was asked next', first: { ...asks, done: opened }, press: 'dismiss', by: 'intent' },
 ];
 for (const reveal of REVEALS) {
-    test(`a window that a skill opened is shown when ${reveal.name}`, async ({ page }) => {
+    test(`a window that a skill opened is shown ${reveal.name}`, async ({ page }) => {
         await signIn(page);
         await page.goto('/os', { waitUntil: 'domcontentloaded' });
         test.skip(await assistantIsOff(page), 'this site has no assistant, so no skill runs');
         await closeKeptWindows(page);
         await page.reload({ waitUntil: 'domcontentloaded' });
-        const opened = (route: Route) => page.evaluate(async () => {
-            const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
-            const answer = await fetch('/os/dialog/open', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ skill: 'Notes' }) });
+        const answers = (request: string, outcome: object) => page.route(`**/os/${request}`, async (route) => {
+            if (reveal.by === request) {
+                expect(await page.evaluate(async () => {
+                    const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+                    const answer = await fetch('/os/dialog/open', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ skill: 'Notes' }) });
 
-            return answer.status;
-        }).then(async (status) => {
-            expect(status).toBe(200);
-            const step = { skill: 'open-web-app', arguments: { url: 'https://example.com' } };
-            await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'open it', surface: 'none', skill: null, arguments: [], ...reveal.outcome, pipeline: [step], done: [step] }) });
+                    return answer.status;
+                })).toBe(200);
+            }
+            await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'open it', surface: 'none', skill: null, arguments: {}, pipeline: [], done: [], ...outcome }) });
         });
-        await page.route('**/os/intent', (route) => reveal.approved
-            ? route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'open it', decision: 'needs_confirmation', skill: 'open-web-app', arguments: {}, pipeline: [], done: [] }) })
-            : opened(route));
-        await page.route('**/os/skill', opened);
+        await answers('intent', reveal.first);
+        await answers('skill', { decision: 'executed', exit_code: 0, output: 'Done.', done: reveal.by === 'skill' ? opened : [] });
         await page.locator('.os-modebtn[data-mode="ambient"]').click(); // Chat
-        await expect(page.locator('#wm-layer .os-win')).toHaveCount(0);
+        const windows = page.locator('#wm-layer .os-win .os-win__title', { hasText: 'Notes' });
+        await expect(windows).toHaveCount(0);
 
         await page.locator('#intent-input').fill('open it');
         await page.locator('#intent-input').press('Enter');
-        if (reveal.approved) await page.locator('.os-confirm [data-act="approve"]').click();
+        if (reveal.press) {
+            // The question comes first: the window does not take it off the screen.
+            await expect(page.locator('.os-confirm')).toBeVisible();
+            await expect(windows).toHaveCount(0);
+            await page.locator(`.os-confirm [data-act="${reveal.press}"]`).click();
+        }
 
-        await expect(page.locator('#wm-layer .os-win .os-win__title', { hasText: 'Notes' })).toBeVisible();
+        await expect(windows).toBeVisible();
         await expect(page.locator('.os-modebtn[data-mode="focus"]')).toHaveClass(/\bactive\b/);
         await closeKeptWindows(page);
     });

@@ -1427,7 +1427,8 @@
             processQueue(); // next queued message, if any
         }
         // A skill may have opened a window as a side effect (e.g. open-web-app
-        // wraps a site as a dialog). If a new dialog appeared, reveal it.
+        // wraps a site as a dialog). If a new dialog appeared, reveal it: once
+        // nothing is asked any more, since Focus takes the question off the screen.
         async function showNewWindows() {
             const beforeIds = (S.dialogs || []).map(x => x.id);
             await fetchDialogs();
@@ -2307,7 +2308,7 @@
             }
             else if (act === 'approve') approve();
             else if (act === 'send-again') { S.run = null; processQueue(); }
-            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); processQueue(); }
+            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); showNewWindows(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
