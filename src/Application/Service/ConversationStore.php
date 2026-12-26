@@ -293,7 +293,9 @@ final class ConversationStore
             $query = $query->where(ConversationTurnResource::column('id'), Operator::GreaterThan, $afterId);
         }
         if ($beforeId !== '') {
-            $query = $query->where(ConversationTurnResource::column('id'), Operator::LessThan, $beforeId);
+            // Up to the end of its millisecond, the first 13 characters: the ids of one millisecond are in no order.
+            $query = $query->where(ConversationTurnResource::column('id'), Operator::LessThan, substr($beforeId, 0, 13) . '-8')
+                ->where(ConversationTurnResource::column('id'), Operator::NotEquals, $beforeId);
         }
 
         /** @var list<ConversationTurn> $rows */

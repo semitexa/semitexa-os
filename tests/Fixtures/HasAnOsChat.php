@@ -27,10 +27,12 @@ trait HasAnOsChat
 
     private ConversationSummaryStore $summaries;
 
+    private OrmManager $chatOrm;
+
     /** @return array<string, object> the runner's properties, for createWithDependencies() */
     private function osChat(?LlmProviderInterface $model = null): array
     {
-        $orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $this->chatOrm = $orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
         $orm->getAdapter()->execute('CREATE TABLE os_conversation_turn (id TEXT PRIMARY KEY, tenant_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT "[]", created_at TEXT NOT NULL, owner_id TEXT)');
         $orm->getAdapter()->execute('CREATE TABLE os_conversation_owner_summary (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, summary_text TEXT NOT NULL, active_intent TEXT NOT NULL, covered_through_id TEXT NOT NULL, updated_at TEXT NOT NULL)');
         $this->conversation = (new ConversationStore())->withOrmManager($orm);

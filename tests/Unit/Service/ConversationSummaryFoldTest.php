@@ -39,11 +39,11 @@ final class ConversationSummaryFoldTest extends TestCase
 
     private PlayedModel $model;
 
-    private string $errorLogBefore = '';
+    private ?string $errorLogBefore = null;
 
     protected function tearDown(): void
     {
-        if ($this->errorLogBefore !== '') {
+        if ($this->errorLogBefore !== null) {
             ini_set('error_log', $this->errorLogBefore);
         }
     }
@@ -100,7 +100,7 @@ final class ConversationSummaryFoldTest extends TestCase
 
         self::assertSame('', $this->summaries->get()['covered_through_id'], 'nothing may be recorded as covered');
         self::assertCount(self::TURNS, $history, 'every turn stays verbatim rather than being lost');
-        self::assertStringContainsString('Conversation could not be summarised turns=8 provider=played model=played', (string) file_get_contents($log), 'and somebody can see it');
+        self::assertStringContainsString('Conversation could not be summarised turns=8 waiting=16 provider=played model=played', (string) file_get_contents($log), 'and somebody can see it');
         unlink($log);
     }
 
@@ -198,80 +198,86 @@ final class ConversationSummaryFoldTest extends TestCase
         ];
     }
 
-    /** Kept without its answer, a request that was done long ago would stand in the summary as the person's present wish. */
+    /** The two ids share their first part, the time, and the rest of an id is random: the answer's may be the greater one. */
     #[Test]
-    public function what_is_folded_ends_with_an_answer(): void
+    public function an_answer_of_the_same_millisecond_as_the_message_is_told(): void
     {
-        $history = $this->memory(turns: 15)->before('', $this->model);
+        $memory = $this->memory(turns: 0);
+        $this->append(['user a: one']);
+        $answer = $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'of one', ['ref' => 'a']);
+        $message = $this->conversation->append(ConversationStore::ROLE_USER, 'two', ['ref' => 'b']);
+        $this->chatOrm->getQueryAdapter()->execute(
+            'UPDATE os_conversation_turn SET id = :same WHERE id = :id',
+            ['same' => substr($message, 0, 13) . '-7fff-bfff-ffffffffffff', 'id' => $answer],
+        );
 
-        self::assertStringEndsWith("User: turn number 7\nAssistant: turn number 8", $this->model->summaries[0]->userMessage);
-        self::assertSame('turn number 9', $history[1]['content']);
+        self::assertSame(['one', 'of one'], array_column($memory->before($message, $this->model), 'content'));
     }
 
     /**
-     * The weaver, or an answer to another page, may stand between a message and its answer: wherever among them the
-     * eight newest turns begin, all of them are folded.
+     * What is folded is told with the answers, wherever they stand. A message alone would stay in the summary as the
+     * person's present wish, though it was done long ago. The eight newest turns are told word for word all the same.
      *
      * @param list<string> $said
+     * @param int $old how many of them are folded, after six other turns
      */
     #[Test]
-    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], "User: Speak Ukrainian\nAssistant: by itself\nAssistant: Done."])]
-    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant a: Done.', 'assistant b: Dark.'], "User: Speak Ukrainian\nUser: Make it dark\nAssistant: Done.\nAssistant: Dark."])]
-    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], "User: Speak Ukrainian\nUser: Make it dark\nAssistant: Dark.\nAssistant: Done."])]
-    public function a_message_is_folded_with_its_answer_wherever_that_stands(array $said, string $told): void
+    #[TestWith([['user: Speak Ukrainian', 'assistant: Done.'], 1, "User: Speak Ukrainian\nAssistant: Done."])]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 1, "User: Speak Ukrainian\nAssistant: Done."])]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nAssistant: by itself"])]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 3, "User: Speak Ukrainian\nAssistant: by itself\nAssistant: Done."])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant a: Done.', 'assistant b: Dark.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nUser: Make it dark\nAssistant: Dark."])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 3, "User: Speak Ukrainian\nAssistant: Done.\nUser: Make it dark\nAssistant: Dark."])]
+    #[TestWith([['user a: Speak Ukrainian', 'user a: Speak Ukrainian', 'assistant a: Done.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nUser: Speak Ukrainian\nAssistant: Done."])]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant a: Done.', 'user a: Speak Ukrainian', 'assistant a: Done already.'], 2, "User: Speak Ukrainian\nAssistant: Done."])]
+    public function a_message_is_folded_with_its_answer_wherever_that_stands(array $said, int $old, string $told): void
     {
-        foreach (range(1, count($said)) as $old) {
-            $memory = $this->memory(turns: 6);
-            $this->append($said);
-            $this->saidBefore(array_map(static fn (int $i): string => 'later turn ' . $i, range(1, 8 - count($said) + $old)));
-
-            $history = $memory->before('', $this->model);
-
-            self::assertStringEndsWith("Assistant: turn number 6\n" . $told, $this->model->summaries[0]->userMessage, "{$old} of them old");
-            self::assertSame('later turn 1', $history[1]['content']);
-        }
-    }
-
-    /** Folding that waits until the answer is old enough would wait for good here: as many turns are read each time. */
-    #[Test]
-    public function a_message_sent_many_times_until_it_was_answered_does_not_stop_the_folding(): void
-    {
-        $memory = $this->memory(turns: 4);
-        $this->append([...array_fill(0, 8, 'user again: Switch to Ukrainian'), 'assistant again: It speaks Ukrainian.', 'user a: Thanks']);
-        $this->saidBefore(array_map(static fn (int $i): string => 'later turn ' . $i, range(1, 8)));
+        $memory = $this->memory(turns: 6);
+        $this->append($said);
+        $this->append(array_map(static fn (int $i): string => 'assistant: later ' . $i, range(1, 8 - count($said) + $old)));
 
         $history = $memory->before('', $this->model);
 
-        self::assertStringEndsWith("User: Switch to Ukrainian\nAssistant: It speaks Ukrainian.", $this->model->summaries[0]->userMessage);
-        self::assertSame('Thanks', $history[1]['content']);
+        self::assertStringEndsWith("Assistant: turn number 6\n" . $told, $this->model->summaries[0]->userMessage);
+        self::assertSame(
+            [...array_map(static fn (string $turn): string => explode(': ', $turn)[1], array_slice($said, $old)), 'later 1'],
+            array_column(array_slice($history, 1, count($said) - $old + 1), 'content'),
+        );
+        self::assertCount(1 + 8, $history, 'the summary and the eight newest');
     }
 
+    /** It may be in work on another page: "nobody answered" would be untrue, and a wish that was met would be left in the summary. */
     #[Test]
-    public function the_summary_is_told_too_that_a_message_got_no_answer(): void
+    public function a_message_without_an_answer_is_left_out_of_the_summary_and_the_answer_is_told_once_it_is_there(): void
     {
         $memory = $this->memory(turns: 0);
-        $this->append(['user broke: Switch to Ukrainian', 'user a: How are you?', 'assistant a: Well.']);
+        $this->append(['user slow: Switch to Ukrainian', 'user a: How are you?', 'assistant a: Well.']);
         $this->saidBefore(array_map(static fn (int $i): string => 'turn number ' . $i, range(1, 12)));
 
         $memory->before('', $this->model);
+        $this->append(['assistant slow: It speaks Ukrainian.']);
+        $history = $memory->before('', $this->model);
 
-        self::assertStringContainsString(
-            "NEW TURNS:\nUser: Switch to Ukrainian\nAssistant: [No answer was given to this message.]\nUser: How are you?\nAssistant: Well.\nUser: turn number 1\n",
+        self::assertCount(1, $this->model->summaries);
+        self::assertStringEndsWith(
+            "NEW TURNS:\nUser: How are you?\nAssistant: Well.\nUser: turn number 1\nAssistant: turn number 2\nUser: turn number 3\nAssistant: turn number 4",
             $this->model->summaries[0]->userMessage,
         );
+        self::assertSame(['turn number 5', 'It speaks Ukrainian.'], [$history[1]['content'], $history[count($history) - 1]['content']]);
     }
 
-    /** A provider was down for a while. Kept back until they have an answer, such messages would fill the window for good. */
+    /** A provider was down for a while. Kept back until they have an answer, such messages would hold the summary for good. */
     #[Test]
-    public function messages_without_an_answer_are_folded_when_nothing_else_is_there(): void
+    public function messages_without_an_answer_are_passed_over_without_a_summary(): void
     {
         $memory = $this->memory(turns: 0);
         $this->append(array_map(static fn (int $i): string => 'user m' . $i . ': message ' . $i, range(1, 14)));
 
-        $memory->before('', $this->model);
+        $history = $memory->before('', $this->model);
 
-        self::assertCount(1, $this->model->summaries);
-        self::assertStringEndsWith("User: message 6\nAssistant: [No answer was given to this message.]", $this->model->summaries[0]->userMessage);
+        self::assertSame([[], 16, 'message 7'], [$this->model->summaries, count($history), $history[0]['content']]);
+        $this->append(['user again: message 15', 'assistant again: of 15']);
+        self::assertSame('message 7', $memory->before('', $this->model)[0]['content'], 'and are not read once more');
     }
 
     /** @param list<string> $said "<role>: <text>", or "<role> <mark>: <text>" */

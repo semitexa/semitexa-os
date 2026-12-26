@@ -40,8 +40,8 @@ final class ConversationMemory
     private const WINDOW = 18;
 
     /**
-     * Stands where a message got no answer (its request broke, or is still running elsewhere). Without it the
-     * message and the next one reach the model as one, and it does both, or only the old one.
+     * Stands among the newest turns where a message has no answer (its request broke, or is still running elsewhere).
+     * Without it the message and the next one reach the model as one, and it does both, or only the old one.
      */
     private const NO_ANSWER = '[No answer was given to this message.]';
 
@@ -60,34 +60,42 @@ final class ConversationMemory
     {
         $summary = $this->folded($this->summaries->get(), $messageId, $provider);
         $turns = $this->conversation->newestAfter($summary['covered_through_id'], self::WINDOW, $messageId);
+        $answers = self::answers($turns);
+        $told = self::context($summary);
+        foreach ($turns as $i => $turn) {
+            $told[] = self::words($turn);
+            if ($turn['role'] === ConversationStore::ROLE_USER && !isset($answers[$i])) {
+                $told[] = ['role' => ConversationStore::ROLE_ASSISTANT, 'content' => self::NO_ANSWER];
+            }
+        }
 
-        return array_merge(self::context($summary), ...self::told($turns));
+        return $told;
     }
 
     /**
-     * What a model is told of each turn: its words, and after a message without an answer that it has none. An
+     * Where each message has its answer, both as places among $turns; one that has none there is not listed. An
      * answer carries the mark of its message, and may stand further on: two pages can ask at once, and the weaver
      * speaks in between. For a message without a mark it is the turn right after it.
      *
-     * @param list<SpokenTurn> $turns oldest first; after the last of them comes a message of the person's
-     * @return list<non-empty-list<array{role: string, content: string}>>
+     * @param list<SpokenTurn> $turns oldest first
+     * @return array<int, int>
      */
-    private static function told(array $turns): array
+    private static function answers(array $turns): array
     {
-        $told = $answered = [];
-        $next = ConversationStore::ROLE_USER;
-        foreach (array_reverse($turns) as $turn) {
-            $words = [['role' => $turn['role'], 'content' => $turn['text']]];
+        $answers = $marked = [];
+        foreach (array_reverse($turns, true) as $i => $turn) {
             if ($turn['role'] === ConversationStore::ROLE_ASSISTANT) {
-                $answered[$turn['ref']] = true;
-            } elseif ($turn['ref'] !== '' ? !isset($answered[$turn['ref']]) : $next !== ConversationStore::ROLE_ASSISTANT) {
-                $words[] = ['role' => ConversationStore::ROLE_ASSISTANT, 'content' => self::NO_ANSWER];
+                $marked[$turn['ref']] = $i;
+                continue;
             }
-            $next = $turn['role'];
-            $told[] = $words;
+            $next = ($turns[$i + 1]['role'] ?? '') === ConversationStore::ROLE_ASSISTANT ? $i + 1 : null;
+            $answer = $turn['ref'] !== '' ? $marked[$turn['ref']] ?? null : $next;
+            if ($answer !== null) {
+                $answers[$i] = $answer;
+            }
         }
 
-        return array_reverse($told);
+        return $answers;
     }
 
     /**
@@ -104,28 +112,55 @@ final class ConversationMemory
         if ($old < self::FOLD_BATCH) {
             return $summary;
         }
-        $told = self::told($waiting);
-        // A message is folded with its answer: alone it would be remembered as what the person still asks for.
-        while (self::told(array_slice($waiting, 0, $old)) !== array_slice($told, 0, $old)) {
-            $old++;
+
+        $said = self::withAnswers($waiting, $old);
+        if ($said !== []) {
+            $folded = (new ConversationSummarizer())->summarize(self::summarizing($provider), $summary['summary'], $summary['active_intent'], $said);
+            if (!$folded['changed']) {
+                FallbackErrorLogger::log('Conversation could not be summarised', ['turns' => $old, 'waiting' => count($waiting), 'provider' => $provider->name(), 'model' => $provider->model()]);
+
+                return $summary;
+            }
+            $summary = ['summary' => $folded['summary'], 'active_intent' => $folded['active_intent'], 'covered_through_id' => ''];
+        }
+        $summary['covered_through_id'] = $waiting[$old - 1]['id'];
+        $this->summaries->save($summary['summary'], $summary['active_intent'], $summary['covered_through_id']);
+
+        return $summary;
+    }
+
+    /**
+     * What the summary is told of the $old oldest turns: each message with its answer, also when that is among the
+     * newer ones, where it is told once more. A message without one is left out: the summary would keep it as what
+     * the person still asks for, or say that nobody answered while its request is still running elsewhere.
+     *
+     * @param list<SpokenTurn> $waiting oldest first
+     * @return list<array{role: string, content: string}>
+     */
+    private static function withAnswers(array $waiting, int $old): array
+    {
+        $answers = self::answers($waiting);
+        $said = [];
+        foreach (array_slice($waiting, 0, $old) as $i => $turn) {
+            if ($turn['role'] === ConversationStore::ROLE_USER && !isset($answers[$i])) {
+                continue;
+            }
+            $said[] = self::words($turn);
+            if (isset($answers[$i]) && $answers[$i] >= $old) {
+                $said[] = self::words($waiting[$answers[$i]]);
+            }
         }
 
-        $folded = (new ConversationSummarizer())->summarize(
-            self::summarizing($provider),
-            $summary['summary'],
-            $summary['active_intent'],
-            array_merge(...array_slice($told, 0, $old)),
-        );
-        if (!$folded['changed']) {
-            FallbackErrorLogger::log('Conversation could not be summarised', ['turns' => $old, 'provider' => $provider->name(), 'model' => $provider->model()]);
+        return $said;
+    }
 
-            return $summary;
-        }
-
-        $through = $waiting[$old - 1]['id'];
-        $this->summaries->save($folded['summary'], $folded['active_intent'], $through);
-
-        return ['summary' => $folded['summary'], 'active_intent' => $folded['active_intent'], 'covered_through_id' => $through];
+    /**
+     * @param SpokenTurn $turn
+     * @return array{role: string, content: string}
+     */
+    private static function words(array $turn): array
+    {
+        return ['role' => $turn['role'], 'content' => $turn['text']];
     }
 
     /**
