@@ -41,7 +41,7 @@ use Semitexa\Os\Domain\Model\ConversationTurn;
  * to the desktop: whoever the console served then. Nobody else ever sees them.
  *
  * @phpstan-type Turn array{at: string, role: string, text: string, meta: array<string, mixed>}
- * @phpstan-type SpokenTurn array{id: string, role: string, text: string, ref: string}
+ * @phpstan-type SpokenTurn array{id: string, role: string, text: string, ref: string, asked: string}
  */
 #[AsService]
 final class ConversationStore
@@ -238,7 +238,8 @@ final class ConversationStore
     }
 
     /**
-     * What was said, and under which mark (`ref`, '' = none): a message and what came of it have the same one.
+     * What was said, and which message it is about: its mark (`ref`, '' = none) and its words (`asked`), those of the
+     * turn itself or of the message it answers. '' = the turn answers nothing, or is from before answers kept them.
      *
      * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> $turns
      * @return list<SpokenTurn>
@@ -247,8 +248,9 @@ final class ConversationStore
     {
         return array_map(static function (array $turn): array {
             $ref = $turn['meta']['ref'] ?? '';
+            $asked = $turn['role'] === self::ROLE_USER ? $turn['text'] : $turn['meta']['asked'] ?? '';
 
-            return ['id' => $turn['id'], 'role' => $turn['role'], 'text' => $turn['text'], 'ref' => is_string($ref) ? $ref : ''];
+            return ['id' => $turn['id'], 'role' => $turn['role'], 'text' => $turn['text'], 'ref' => is_string($ref) ? $ref : '', 'asked' => is_string($asked) ? $asked : ''];
         }, $turns);
     }
 

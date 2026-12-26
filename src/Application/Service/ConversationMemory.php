@@ -60,42 +60,49 @@ final class ConversationMemory
     {
         $summary = $this->folded($this->summaries->get(), $messageId, $provider);
         $turns = $this->conversation->newestAfter($summary['covered_through_id'], self::WINDOW, $messageId);
-        $answers = self::answers($turns);
-        $told = self::context($summary);
+
+        return [...self::context($summary), ...self::told($turns, self::NO_ANSWER)];
+    }
+
+    /**
+     * $turns as the model is told them: each answer after the words it answers. The answer keeps those itself, so
+     * the two stay together however they were stored: two pages ask at once, the weaver speaks in between, an
+     * answer comes long after its message was folded, or has the smaller id of one millisecond.
+     *
+     * @param list<SpokenTurn> $turns oldest first
+     * @param string $noAnswer told where a message has no answer among $turns; '' = such a message is left out
+     * @return list<array{role: string, content: string}>
+     */
+    private static function told(array $turns, string $noAnswer = ''): array
+    {
+        $person = static fn (string $words): array => ['role' => ConversationStore::ROLE_USER, 'content' => $words];
+        $assistant = static fn (string $words): array => ['role' => ConversationStore::ROLE_ASSISTANT, 'content' => $words];
+        $answered = array_map(self::message(...), array_filter($turns, static fn (array $turn): bool => $turn['role'] === ConversationStore::ROLE_ASSISTANT && $turn['asked'] !== ''));
+        $told = [];
         foreach ($turns as $i => $turn) {
-            $told[] = self::words($turn);
-            if ($turn['role'] === ConversationStore::ROLE_USER && !isset($answers[$i])) {
-                $told[] = ['role' => ConversationStore::ROLE_ASSISTANT, 'content' => self::NO_ANSWER];
-            }
+            // From before answers kept the words: the turn right after a message, with its mark or both with none, is its answer.
+            $isAnsweredNext = ($turns[$i + 1]['asked'] ?? null) === '' && $turns[$i + 1]['ref'] === $turn['ref'];
+            array_push($told, ...match (true) {
+                $turn['role'] === ConversationStore::ROLE_ASSISTANT && $turn['asked'] === '' => [$assistant($turn['text'])],
+                $turn['role'] === ConversationStore::ROLE_ASSISTANT => [$person($turn['asked']), $assistant($turn['text'])],
+                in_array(self::message($turn), $answered, true) => [],
+                $isAnsweredNext => [$person($turn['text'])],
+                $noAnswer === '' => [],
+                default => [$person($turn['text']), $assistant($noAnswer)],
+            });
         }
 
         return $told;
     }
 
     /**
-     * Where each message has its answer, both as places among $turns; one that has none there is not listed. An
-     * answer carries the mark of its message, and may stand further on: two pages can ask at once, and the weaver
-     * speaks in between. For a message without a mark it is the turn right after it.
+     * What a message and its answers have in common: the mark its page gave it, or its words where it has none.
      *
-     * @param list<SpokenTurn> $turns oldest first
-     * @return array<int, int>
+     * @param SpokenTurn $turn
      */
-    private static function answers(array $turns): array
+    private static function message(array $turn): string
     {
-        $answers = $marked = [];
-        foreach (array_reverse($turns, true) as $i => $turn) {
-            if ($turn['role'] === ConversationStore::ROLE_ASSISTANT) {
-                $marked[$turn['ref']] = $i;
-                continue;
-            }
-            $next = ($turns[$i + 1]['role'] ?? '') === ConversationStore::ROLE_ASSISTANT ? $i + 1 : null;
-            $answer = $turn['ref'] !== '' ? $marked[$turn['ref']] ?? null : $next;
-            if ($answer !== null) {
-                $answers[$i] = $answer;
-            }
-        }
-
-        return $answers;
+        return $turn['ref'] !== '' ? $turn['ref'] : $turn['asked'];
     }
 
     /**
@@ -113,7 +120,10 @@ final class ConversationMemory
             return $summary;
         }
 
-        $said = self::withAnswers($waiting, $old);
+        // Not between a message and the turn after it, most often its answer. A message without an answer is left out: it
+        // would stay in the summary as what the person still asks for. An answer that comes later brings its words along.
+        $old -= $waiting[$old - 1]['role'] === ConversationStore::ROLE_USER ? 1 : 0;
+        $said = self::told(array_slice($waiting, 0, $old));
         if ($said !== []) {
             $folded = (new ConversationSummarizer())->summarize(self::summarizing($provider), $summary['summary'], $summary['active_intent'], $said);
             if (!$folded['changed']) {
@@ -127,40 +137,6 @@ final class ConversationMemory
         $this->summaries->save($summary['summary'], $summary['active_intent'], $summary['covered_through_id']);
 
         return $summary;
-    }
-
-    /**
-     * What the summary is told of the $old oldest turns: each message with its answer, also when that is among the
-     * newer ones, where it is told once more. A message without one is left out: the summary would keep it as what
-     * the person still asks for, or say that nobody answered while its request is still running elsewhere.
-     *
-     * @param list<SpokenTurn> $waiting oldest first
-     * @return list<array{role: string, content: string}>
-     */
-    private static function withAnswers(array $waiting, int $old): array
-    {
-        $answers = self::answers($waiting);
-        $said = [];
-        foreach (array_slice($waiting, 0, $old) as $i => $turn) {
-            if ($turn['role'] === ConversationStore::ROLE_USER && !isset($answers[$i])) {
-                continue;
-            }
-            $said[] = self::words($turn);
-            if (isset($answers[$i]) && $answers[$i] >= $old) {
-                $said[] = self::words($waiting[$answers[$i]]);
-            }
-        }
-
-        return $said;
-    }
-
-    /**
-     * @param SpokenTurn $turn
-     * @return array{role: string, content: string}
-     */
-    private static function words(array $turn): array
-    {
-        return ['role' => $turn['role'], 'content' => $turn['text']];
     }
 
     /**

@@ -171,6 +171,7 @@ final class SkillLoopRunner
             'skill' => $outcome->skill,
             'surface' => $outcome->surface()->value,
             'ref' => $ref,
+            'asked' => $outcome->intent,
         ]);
 
         return $outcome;

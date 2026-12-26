@@ -41,6 +41,9 @@ final class ConversationSummaryFoldTest extends TestCase
 
     private ?string $errorLogBefore = null;
 
+    /** @var array<string, string> the words last said under each mark */
+    private array $asked = [];
+
     protected function tearDown(): void
     {
         if ($this->errorLogBefore !== null) {
@@ -161,15 +164,15 @@ final class ConversationSummaryFoldTest extends TestCase
     }
 
     /**
-     * Two messages of one side in a row reach a provider as one, and the model does what the first asks for. A mark
-     * tells an answer wherever it stands: two pages ask at once, and the weaver speaks where an answer is missing.
+     * Two messages of one side in a row reach a provider as one, and the model does what the first asks for. Told are
+     * the answers, each after the words it answers, and a message only where it has none.
      *
-     * @param list<string> $said "<role>: <text>", or "<role> <mark>: <text>"
+     * @param list<string> $said
      * @param list<string> $told
      */
     #[Test]
     #[DataProvider('messagesAndAnswers')]
-    public function a_message_that_got_no_answer_is_told_as_such(array $said, array $told): void
+    public function each_message_is_told_with_its_own_answer(array $said, array $told): void
     {
         $memory = $this->memory(turns: 0);
         $this->append($said);
@@ -180,57 +183,75 @@ final class ConversationSummaryFoldTest extends TestCase
     /** @return iterable<string, array{list<string>, list<string>}> */
     public static function messagesAndAnswers(): iterable
     {
-        yield 'without marks the answer is the next turn' => [
+        yield 'from before answers kept the words: the answer is the next turn' => [
             ['user: one', 'user: two', 'assistant: of two', 'assistant: by itself', 'user: three'],
             ['user: one', self::NONE, 'user: two', 'assistant: of two', 'assistant: by itself', 'user: three', self::NONE],
         ];
+        yield 'from the days when an answer kept the mark alone' => [
+            ['user a: one', 'assistant a*: of one', 'user b: two', 'assistant b: of two'],
+            ['user: one', 'assistant: of one', 'user: two', 'assistant: of two'],
+        ];
         yield 'two pages that ask at once' => [
             ['user a: one', 'user b: two', 'assistant a: of one', 'assistant b: of two'],
-            ['user: one', 'user: two', 'assistant: of one', 'assistant: of two'],
+            ['user: one', 'assistant: of one', 'user: two', 'assistant: of two'],
         ];
         yield 'words of the assistant that answer nothing' => [
-            ['user a: broke', 'assistant: by itself', 'user b: two', 'assistant c: of a yes'],
-            ['user: broke', self::NONE, 'assistant: by itself', 'user: two', self::NONE, 'assistant: of a yes'],
+            ['user a: broke', 'assistant: by itself', 'user b: two', 'assistant: by itself', 'assistant b: of two'],
+            ['user: broke', self::NONE, 'assistant: by itself', 'assistant: by itself', 'user: two', 'assistant: of two'],
         ];
-        yield 'sent again after its answer, and broke' => [
+        yield 'a page that gives no marks' => [
+            ['user -: next', 'assistant -: first', 'user -: next', 'assistant: by itself', 'assistant -: second', 'user -: back'],
+            ['user: next', 'assistant: first', 'assistant: by itself', 'user: next', 'assistant: second', 'user: back', self::NONE],
+        ];
+        yield 'the same words twice, and the second request broke' => [
+            ['user a: next', 'assistant a: first', 'user b: next'],
+            ['user: next', 'assistant: first', 'user: next', self::NONE],
+        ];
+        yield 'a question whether to go on, and what came of the yes' => [
+            ['user a: one', 'assistant a: Go on?', 'user b: two', 'assistant b: of two', 'assistant a: of one'],
+            ['user: one', 'assistant: Go on?', 'user: two', 'assistant: of two', 'user: one', 'assistant: of one'],
+        ];
+        yield 'sent once more after its answer, and broke' => [
             ['user a: one', 'assistant a: of one', 'user a: one', 'user b: two', 'assistant b: of two'],
-            ['user: one', 'assistant: of one', 'user: one', self::NONE, 'user: two', 'assistant: of two'],
+            ['user: one', 'assistant: of one', 'user: two', 'assistant: of two'],
         ];
     }
 
-    /** The two ids share their first part, the time, and the rest of an id is random: the answer's may be the greater one. */
+    /** Ids share their first part, the time, and the rest is random: an answer's may be above the next message's, or below its own one's. */
     #[Test]
-    public function an_answer_of_the_same_millisecond_as_the_message_is_told(): void
+    #[TestWith(['-7fff-bfff-ffffffffffff'])]
+    #[TestWith(['-7000-8000-000000000000'])]
+    public function an_answer_of_the_same_millisecond_is_told_once_with_its_message(string $rest): void
     {
         $memory = $this->memory(turns: 0);
-        $this->append(['user a: one']);
-        $answer = $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'of one', ['ref' => 'a']);
+        $asked = $this->conversation->append(ConversationStore::ROLE_USER, 'one', ['ref' => 'a']);
+        $answer = $this->conversation->append(ConversationStore::ROLE_ASSISTANT, 'of one', ['ref' => 'a', 'asked' => 'one']);
         $message = $this->conversation->append(ConversationStore::ROLE_USER, 'two', ['ref' => 'b']);
-        $this->chatOrm->getQueryAdapter()->execute(
-            'UPDATE os_conversation_turn SET id = :same WHERE id = :id',
-            ['same' => substr($message, 0, 13) . '-7fff-bfff-ffffffffffff', 'id' => $answer],
-        );
+        foreach ([$asked => '-7aaa-9aaa-aaaaaaaaaaaa', $answer => $rest] as $id => $of) {
+            $this->chatOrm->getQueryAdapter()->execute('UPDATE os_conversation_turn SET id = :same WHERE id = :id', ['same' => substr($message, 0, 13) . $of, 'id' => $id]);
+        }
 
         self::assertSame(['one', 'of one'], array_column($memory->before($message, $this->model), 'content'));
     }
 
     /**
-     * What is folded is told with the answers, wherever they stand. A message alone would stay in the summary as the
-     * person's present wish, though it was done long ago. The eight newest turns are told word for word all the same.
+     * Wherever the fold ends, a message and its answer are told together and once: to the summary, or word for word.
+     * A message alone would stay in the summary as the person's present wish, though it was done long ago.
      *
      * @param list<string> $said
-     * @param int $old how many of them are folded, after six other turns
+     * @param int $old how many of them are old enough to be folded, after six other turns
+     * @param string $folded what the summary is told of them
+     * @param list<string> $told and what is told word for word
      */
     #[Test]
-    #[TestWith([['user: Speak Ukrainian', 'assistant: Done.'], 1, "User: Speak Ukrainian\nAssistant: Done."])]
-    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 1, "User: Speak Ukrainian\nAssistant: Done."])]
-    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nAssistant: by itself"])]
-    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 3, "User: Speak Ukrainian\nAssistant: by itself\nAssistant: Done."])]
-    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant a: Done.', 'assistant b: Dark.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nUser: Make it dark\nAssistant: Dark."])]
-    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 3, "User: Speak Ukrainian\nAssistant: Done.\nUser: Make it dark\nAssistant: Dark."])]
-    #[TestWith([['user a: Speak Ukrainian', 'user a: Speak Ukrainian', 'assistant a: Done.'], 2, "User: Speak Ukrainian\nAssistant: Done.\nUser: Speak Ukrainian\nAssistant: Done."])]
-    #[TestWith([['user a: Speak Ukrainian', 'assistant a: Done.', 'user a: Speak Ukrainian', 'assistant a: Done already.'], 2, "User: Speak Ukrainian\nAssistant: Done."])]
-    public function a_message_is_folded_with_its_answer_wherever_that_stands(array $said, int $old, string $told): void
+    #[TestWith([['user: Speak Ukrainian', 'assistant: Done.'], 1, '', ['Speak Ukrainian', 'Done.']])]
+    #[TestWith([['user: Speak Ukrainian', 'assistant: Done.'], 2, "\nUser: Speak Ukrainian\nAssistant: Done.", []])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 1, '', ['Make it dark', 'Dark.', 'Speak Ukrainian', 'Done.']])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 2, '', ['Make it dark', 'Dark.', 'Speak Ukrainian', 'Done.']])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 3, "\nUser: Make it dark\nAssistant: Dark.", ['Speak Ukrainian', 'Done.']])]
+    #[TestWith([['user a: Speak Ukrainian', 'user b: Make it dark', 'assistant b: Dark.', 'assistant a: Done.'], 4, "\nUser: Make it dark\nAssistant: Dark.\nUser: Speak Ukrainian\nAssistant: Done.", []])]
+    #[TestWith([['user a: Speak Ukrainian', 'assistant: by itself', 'assistant a: Done.'], 2, "\nAssistant: by itself", ['Speak Ukrainian', 'Done.']])]
+    public function a_message_and_its_answer_are_folded_together_or_not_at_all(array $said, int $old, string $folded, array $told): void
     {
         $memory = $this->memory(turns: 6);
         $this->append($said);
@@ -238,24 +259,23 @@ final class ConversationSummaryFoldTest extends TestCase
 
         $history = $memory->before('', $this->model);
 
-        self::assertStringEndsWith("Assistant: turn number 6\n" . $told, $this->model->summaries[0]->userMessage);
-        self::assertSame(
-            [...array_map(static fn (string $turn): string => explode(': ', $turn)[1], array_slice($said, $old)), 'later 1'],
-            array_column(array_slice($history, 1, count($said) - $old + 1), 'content'),
-        );
-        self::assertCount(1 + 8, $history, 'the summary and the eight newest');
+        self::assertStringEndsWith("NEW TURNS:\nUser: turn number 1\nAssistant: turn number 2\nUser: turn number 3\nAssistant: turn number 4\nUser: turn number 5\nAssistant: turn number 6" . $folded, $this->model->summaries[0]->userMessage);
+        self::assertSame([...$told, 'later 1'], array_column(array_slice($history, 1, count($told) + 1), 'content'));
     }
 
-    /** It may be in work on another page: "nobody answered" would be untrue, and a wish that was met would be left in the summary. */
+    /**
+     * It may be in work on another page: "nobody answered" would be untrue, and a wish that was met would stay in the
+     * summary. Told alone, an answer like "42" would answer nothing the model knows of.
+     */
     #[Test]
-    public function a_message_without_an_answer_is_left_out_of_the_summary_and_the_answer_is_told_once_it_is_there(): void
+    public function an_answer_that_comes_long_after_its_message_brings_the_words_along(): void
     {
         $memory = $this->memory(turns: 0);
-        $this->append(['user slow: Switch to Ukrainian', 'user a: How are you?', 'assistant a: Well.']);
+        $this->append(['user slow: What is six by seven?', 'user a: How are you?', 'assistant a: Well.']);
         $this->saidBefore(array_map(static fn (int $i): string => 'turn number ' . $i, range(1, 12)));
 
         $memory->before('', $this->model);
-        $this->append(['assistant slow: It speaks Ukrainian.']);
+        $this->append(['assistant slow: 42']);
         $history = $memory->before('', $this->model);
 
         self::assertCount(1, $this->model->summaries);
@@ -263,7 +283,22 @@ final class ConversationSummaryFoldTest extends TestCase
             "NEW TURNS:\nUser: How are you?\nAssistant: Well.\nUser: turn number 1\nAssistant: turn number 2\nUser: turn number 3\nAssistant: turn number 4",
             $this->model->summaries[0]->userMessage,
         );
-        self::assertSame(['turn number 5', 'It speaks Ukrainian.'], [$history[1]['content'], $history[count($history) - 1]['content']]);
+        self::assertSame(['turn number 5', 'turn number 12', 'What is six by seven?', '42'], array_column([$history[1], ...array_slice($history, -3)], 'content'));
+    }
+
+    /** The first of 30 turns is answered by the last one, and a fold reads twenty. */
+    #[Test]
+    public function an_answer_beyond_what_a_fold_reads_brings_the_words_along(): void
+    {
+        $memory = $this->memory(turns: 0);
+        $this->append(['user slow: What is six by seven?']);
+        $this->saidBefore(array_map(static fn (int $i): string => 'turn number ' . $i, range(1, 28)));
+        $this->append(['assistant slow: 42']);
+
+        $history = $memory->before('', $this->model);
+
+        self::assertStringContainsString("NEW TURNS:\nUser: turn number 1\n", $this->model->summaries[0]->userMessage);
+        self::assertSame(['turn number 28', 'What is six by seven?', '42'], array_column(array_slice($history, -3), 'content'));
     }
 
     /** A provider was down for a while. Kept back until they have an answer, such messages would hold the summary for good. */
@@ -275,18 +310,29 @@ final class ConversationSummaryFoldTest extends TestCase
 
         $history = $memory->before('', $this->model);
 
-        self::assertSame([[], 16, 'message 7'], [$this->model->summaries, count($history), $history[0]['content']]);
+        self::assertSame([[], 18, 'message 6'], [$this->model->summaries, count($history), $history[0]['content']]);
         $this->append(['user again: message 15', 'assistant again: of 15']);
-        self::assertSame('message 7', $memory->before('', $this->model)[0]['content'], 'and are not read once more');
+        self::assertSame('message 6', $memory->before('', $this->model)[0]['content'], 'and are not read once more');
     }
 
-    /** @param list<string> $said "<role>: <text>", or "<role> <mark>: <text>" */
+    /**
+     * Stored as the chat stores them: an answer keeps the mark and the words of its message.
+     *
+     * @param list<string> $said "<role> <mark>: <text>", with "-" for no mark; "<role>: <text>" is a turn from before
+     *                           answers kept the words, or one that answers nothing, "<mark>*" a mark without the words
+     */
     private function append(array $said): void
     {
         foreach ($said as $turn) {
             [$who, $text] = explode(': ', $turn, 2);
             [$role, $mark] = explode(' ', $who . ' ');
-            $this->conversation->append($role, $text, ['ref' => $mark]);
+            if ($role === ConversationStore::ROLE_USER) {
+                $this->asked[$mark] = $text;
+            }
+            $this->conversation->append($role, $text, [
+                'ref' => trim($mark, '-*'),
+                ...($role === ConversationStore::ROLE_ASSISTANT && trim($mark, '*') === $mark && $mark !== '' ? ['asked' => $this->asked[$mark]] : []),
+            ]);
             usleep(1100);
         }
     }
