@@ -14,7 +14,7 @@ use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 /**
  * What the AI providers window is told of the connections. Of a key only that there is one, since when and from whom.
  *
- * @phpstan-type Shown array{id: string, revision: int, name: string, provider: string, title: string, address: string, models: non-empty-list<string>, inUse: bool, key: string, broken: bool}
+ * @phpstan-type Shown array{id: string, revision: int, name: string, provider: string, title: string, address: string, models: non-empty-list<string>, inUse: bool, hasKey: bool, key: string, broken: bool}
  */
 #[AsService]
 final class ModelConnectionsView
@@ -56,6 +56,7 @@ final class ModelConnectionsView
                 'address' => $connection->getAddress(),
                 'models' => $connection->getModels(),
                 'inUse' => $i === 0,
+                'hasKey' => $connection->hasKey(),
                 'key' => $opens ? self::keySaid($connection, $names[$connection->getKeySetBy()], $words) : $words->say('os.providers.refused.key-does-not-open'),
                 'broken' => !$opens,
             ];

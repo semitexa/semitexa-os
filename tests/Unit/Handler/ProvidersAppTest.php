@@ -39,7 +39,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  * The AI providers window and what it asks for: the server's owner alone, and a key goes in and never comes out.
  *
  * @phpstan-import-type Shown from ModelConnectionsView
- * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>}
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>}
  */
 final class ProvidersAppTest extends TestCase
 {
@@ -127,7 +127,7 @@ final class ProvidersAppTest extends TestCase
         $second = $this->save(['name' => 'Second', 'provider' => 'anthropic', 'models' => 'claude', 'apiKey' => self::KEY], 'boss')[1];
         self::assertSame([['Main', true], ['Second', false]], array_map(static fn (array $one): array => [$one['name'], $one['inUse']], self::shown($second)));
         $id = self::shown($second)[1]['id'];
-        self::assertSame('The provider accepts the key and knows the models. Whether the account has credit left, a check does not show.', $this->act(ProviderConnectionActPayload::CHECK, $id, 0, 'boss')[1]['said'] ?? null);
+        self::assertSame('The provider accepts the key and knows the models. Whether the account has credit left, a check does not always show.', $this->act(ProviderConnectionActPayload::CHECK, $id, 0, 'boss')[1]['said'] ?? null);
         self::assertSame(['Second', 'Main'], array_column(self::shown($this->act(ProviderConnectionActPayload::USE, $id, 0, 'boss')[1]), 'name'));
         $this->save(['id' => $main['id'], 'revision' => $main['revision'], 'name' => 'First', 'provider' => 'gemini', 'models' => "one\ntwo", 'apiKey' => ''], 'boss');
         $this->save(['id' => $main['id'], 'revision' => self::shown($this->page('boss'))[1]['revision'], 'name' => 'First', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::OTHER_KEY], 'boss');
@@ -153,6 +153,24 @@ final class ProvidersAppTest extends TestCase
 
         [$theirs] = self::shown($said);
         self::assertSame([200, 'Acme AI', ['large'], true], [$status, $theirs['title'], $theirs['models'], $theirs['inUse']]);
+    }
+
+    /** The form offers a field for the key of such a kind, and the card a key to change only when there is one. */
+    #[Test]
+    public function a_kind_whose_key_is_optional_is_connected_with_a_key_and_without(): void
+    {
+        $this->providersAgree();
+        $form = ['provider' => 'openai_compatible', 'models' => 'one'];
+
+        $types = array_column($this->page('boss')['types'] ?? [], 'keyIsOptional', 'name');
+        self::assertSame([true, false], [$types['openai_compatible'] ?? null, $types['remote_ollama'] ?? null]);
+
+        $this->save(['name' => 'Open', 'address' => 'http://203.0.113.7:8000/v1'] + $form, 'boss');
+        [, $said] = $this->save(['name' => 'Keyed', 'address' => 'https://ai.example.com/v1', 'apiKey' => self::KEY] + $form, 'boss');
+
+        self::assertSame(['Open' => false, 'Keyed' => true], array_column(self::shown($said), 'hasKey', 'name'));
+        $keys = array_column(self::shown($said), 'key', 'name');
+        self::assertSame(['Works without a key.', true], [$keys['Open'], str_starts_with($keys['Keyed'], 'The key was set ')]);
     }
 
     /** The one place a key could come back by is an answer; every one of them is looked through, those that refuse too. */

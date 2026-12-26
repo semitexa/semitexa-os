@@ -478,6 +478,108 @@ final class ModelConnectionsTest extends TestCase
         self::assertSame(['changed', '', '', null, ''], [$did, $changed->getSealedKey(), $changed->getSealedWith(), $changed->getKeySetAt(), $changed->getKeySetBy()]);
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function keysThatMayBeLeftOut(): iterable
+    {
+        yield 'a server of one\'s own, without a key' => ['', 'http://203.0.113.7:8000'];
+        yield 'a service that asks for one' => [self::KEY, 'https://ai.example.com'];
+    }
+
+    #[Test]
+    #[DataProvider('keysThatMayBeLeftOut')]
+    public function a_service_that_may_do_without_a_key_is_connected_either_way(#[\SensitiveParameter] string $key, string $host): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+
+        [$stored, $did] = $desk->save($this->compatible($host . '/v1'), $key, 'account-1', new \DateTimeImmutable('2026-12-26 10:00'));
+
+        self::assertSame(['added', $key !== '', $key === '' ? '' : 'account-1'], [$did, $stored->hasKey(), $stored->getKeySetBy()]);
+        self::assertSame('hi', $this->ask()->content);
+        self::assertSame($desk->check($stored->getId())->getId(), $stored->getId());
+        // Tried, asked and checked with that key or with none, and never with the one of the settings.
+        self::assertSame([[$host, $key], [$host, $key], [$host, $key]], [$this->callOf(0), $this->callOf(1), $this->callOf(2)]);
+    }
+
+    #[Test]
+    public function a_key_that_may_be_left_out_stays_with_its_address(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        $desk->save($this->compatible('https://ai.example.com/v1'), self::KEY, 'account-1', new \DateTimeImmutable());
+
+        [$changed, $did] = $desk->save($this->wanted($desk->all()[0], models: ['two']), '', 'account-2', new \DateTimeImmutable());
+        self::assertSame(['changed', true, 'account-1', ['https://ai.example.com', self::KEY]], [$did, $changed->hasKey(), $changed->getKeySetBy(), $this->callOf(1)]);
+
+        // Another address is another service: it is asked without the key, and does without one from then on.
+        [$moved, $did] = $desk->save($this->wanted($desk->all()[0], address: 'https://other.example.com/v1'), '', 'account-2', new \DateTimeImmutable());
+        self::assertSame(['changed', false, null, ''], [$did, $moved->hasKey(), $moved->getKeySetAt(), $moved->getKeySetBy()]);
+        self::assertSame(['https://other.example.com', ''], $this->callOf(2));
+
+        [$keyed, $did] = $desk->save($this->wanted($desk->all()[0]), self::OTHER_KEY, 'account-2', new \DateTimeImmutable());
+        self::assertSame(['key_changed', true, 'account-2', ['https://other.example.com', self::OTHER_KEY]], [$did, $keyed->hasKey(), $keyed->getKeySetBy(), $this->callOf(3)]);
+    }
+
+    #[Test]
+    public function a_key_that_may_be_left_out_goes_outside_over_https_alone(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        self::assertSame(Refusal::KeyOverHttp, $this->refused(fn () => $desk->save($this->compatible('http://203.0.113.7:8000/v1'), self::KEY, '', new \DateTimeImmutable()))->refusal);
+        self::assertSame([], $this->http->recorded());
+        [$open] = $desk->save($this->compatible('http://203.0.113.7:8000/v1'), '', '', new \DateTimeImmutable());
+        $this->http->reset();
+
+        self::assertSame(Refusal::KeyOverHttp, $this->refused(fn () => $desk->save($this->wanted($open), self::KEY, '', new \DateTimeImmutable()))->refusal);
+        // Nor is one from a time of other rules left out in silence.
+        $this->orm->getAdapter()->execute("UPDATE os_model_connection SET sealed_key = 'sealed then'");
+        self::assertSame(Refusal::KeyOverHttp, $this->refused(fn () => $desk->save($this->wanted($open, models: ['two']), '', '', new \DateTimeImmutable()))->refusal);
+        self::assertSame([], $this->http->recorded());
+    }
+
+    /** The form shows a field for the key of the first alone: of the other it has to be said where it is asked for. */
+    #[Test]
+    #[TestWith(['openai_compatible', '', 401, Refusal::NoKey, 'apiKey'])]
+    #[TestWith(['openai_compatible', '', 404, Refusal::ModelUnknown, 'models'])]
+    #[TestWith(['openai_compatible', self::KEY, 401, Refusal::KeyRefused, 'apiKey'])]
+    #[TestWith(['remote_ollama', '', 401, Refusal::AsksForAKey, 'address'])]
+    public function who_asks_for_a_key_that_is_not_there_is_named(string $provider, #[\SensitiveParameter] string $key, int $status, Refusal $refusal, string $field): void
+    {
+        $desk = $this->worker();
+        $this->http->queue(HttpResponse::make($status, '{}'));
+
+        $said = $this->refused(fn () => $desk->save($this->wanted(provider: $provider, address: 'https://ai.example.com/v1'), $key, '', new \DateTimeImmutable()))->refusal;
+
+        self::assertSame([$refusal, $field, []], [$said, $said->field(), $this->rows()]);
+    }
+
+    /** As one of a kind that needed none when it was stored. */
+    #[Test]
+    public function a_connection_whose_kind_needs_a_key_by_now_is_asked_for_one(): void
+    {
+        $desk = $this->worker();
+        $this->stored->add(new ModelConnection('01a2b000-0000-7000-8000-000000000001', ModelConnections::PLATFORM, 'Bare', 'gemini', '', ['one']));
+
+        self::assertSame([Refusal::NoKey, []], [$this->refused(fn () => $desk->check('01a2b000-0000-7000-8000-000000000001'))->refusal, $this->http->recorded()]);
+    }
+
+    /** Asked without it, a service that needs none would seem to work, and the owner would not learn of it. */
+    #[Test]
+    public function a_key_that_may_be_left_out_and_does_not_open_is_said(): void
+    {
+        $this->providersAgree();
+        [$stored] = $this->worker()->save($this->compatible('https://ai.example.com/v1'), self::KEY, '', new \DateTimeImmutable());
+        $this->http->reset();
+        $this->set('APP_SECRET', str_repeat('n', 32));
+        $desk = $this->worker();
+
+        self::assertSame(
+            [Refusal::KeyDoesNotOpen, Refusal::KeyDoesNotOpen],
+            [$this->refused(fn () => $desk->check($stored->getId()))->refusal, $this->refused(fn () => $desk->save($this->wanted($stored, models: ['two']), '', '', new \DateTimeImmutable()))->refusal],
+        );
+        self::assertSame([], $this->http->recorded());
+    }
+
     #[Test]
     public function before_the_table_is_there_the_settings_serve_and_a_table_that_cannot_be_read_stops_the_call(): void
     {
@@ -522,6 +624,11 @@ final class ModelConnectionsTest extends TestCase
         );
     }
 
+    private function compatible(string $address): ModelConnection
+    {
+        return $this->wanted(provider: 'openai_compatible', address: $address);
+    }
+
     private function refused(\Closure $do): ModelConnectionRefusedException
     {
         try {
@@ -557,7 +664,7 @@ final class ModelConnectionsTest extends TestCase
         $calls = array_values(array_filter($this->http->recorded(), static fn (HttpRequest $request): bool => $request->method === 'POST'));
         self::assertArrayHasKey($n, $calls);
 
-        return [(string) preg_replace('#(?<=[^/])/(?!/).*#', '', $calls[$n]->url), (string) ($calls[$n]->header('x-goog-api-key') ?? $calls[$n]->header('x-api-key'))];
+        return [(string) preg_replace('#(?<=[^/])/(?!/).*#', '', $calls[$n]->url), (string) ($calls[$n]->header('x-goog-api-key') ?? $calls[$n]->header('x-api-key') ?? preg_replace('/^Bearer /', '', (string) $calls[$n]->header('Authorization')))];
     }
 
     /** @return list<string> the requests to $host */

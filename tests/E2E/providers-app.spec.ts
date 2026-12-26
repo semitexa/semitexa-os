@@ -19,6 +19,8 @@ let address = '';
 let asked: { path: string; key: string }[] = [];
 /** What its answers wait for. */
 let ready: Promise<void> | null = null;
+/** It answers whoever asks, with a key or without. */
+let open = false;
 
 /** From now on the provider thinks, until what this gives back is called. */
 function think(): () => void {
@@ -31,12 +33,16 @@ function think(): () => void {
 test.beforeAll(async () => {
     provider = createServer(async (request, response) => {
         const path = request.url ?? '';
-        const key = String(request.headers['x-goog-api-key'] ?? '');
+        const key = String(request.headers['x-goog-api-key'] ?? request.headers.authorization ?? '').replace('Bearer ', '');
         asked.push({ path, key });
         await ready;
-        const model = /^\/models\/([^/:]+)/.exec(path)?.[1] ?? '';
-        const [status, said] = ![KEY, NEW_KEY].includes(key) ? [401, { error: { message: `API key not valid: ${key}` } }]
+        let body = '';
+        for await (const part of request) body += part;
+        const chats = path === '/v1/chat/completions'; // as a service compatible with OpenAI does
+        const model = chats ? JSON.parse(body).model : /^\/models\/([^/:]+)/.exec(path)?.[1] ?? '';
+        const [status, said] = !open && ![KEY, NEW_KEY].includes(key) ? [401, { error: { message: `API key not valid: ${key}` } }]
             : !['e2e-one', 'e2e-two'].includes(model) ? [404, { error: { message: 'no such model' } }]
+            : chats ? [200, { choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] }]
             : path.endsWith(':generateContent') ? [200, { candidates: [{ content: { role: 'model', parts: [{ text: ANSWER }] }, finishReason: 'STOP' }] }]
             : [200, { name: `models/${model}` }];
         response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(said));
@@ -54,6 +60,7 @@ test.beforeEach(async ({ page }) => {
     await clear(page);
     asked = [];
     ready = null;
+    open = false;
 });
 test.afterEach(({ page }) => clear(page));
 
@@ -178,7 +185,7 @@ test('a new key that is refused leaves the old one at work', async ({ page }) =>
     await expect(hint('apiKey')).toHaveText('The provider does not accept this key.');
     await cancel.click();
     await main.getByRole('button', { name: 'Check' }).click();
-    const good = 'The provider accepts the key and knows the models. Whether the account has credit left, a check does not show.';
+    const good = 'The provider accepts the key and knows the models. Whether the account has credit left, a check does not always show.';
     await expect(main.locator('.hint')).toHaveText(good);
     await expect(spoken).toHaveText(good);
     await expect(main.getByRole('button', { name: 'Check' })).toBeFocused();
@@ -231,6 +238,63 @@ test('one of two is chosen, and removing one says what is used after it', async 
     await expect(card('E2E Main')).toContainText('After that the models named in the server’s settings are asked, if there are any.');
     await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByText('Nothing is connected yet.')).toBeVisible();
+});
+
+test('a service that may need no key is connected without one, and with one when it asks', async ({ page }) => {
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, card, kind, name, key, models, address: where, save, hint } = parts(at);
+    open = true;
+    await add.click();
+    await kind.selectOption({ label: 'OpenAI-compatible' });
+    await expect(key).toBeVisible();
+    await expect(hint('apiKey')).toHaveText('It is checked with the provider, stored encrypted and never shown again. Leave this empty if the service asks for none.');
+    // It has no model and no address of its own to be left with.
+    await expect(hint('models')).toHaveText('One to a line; the first is the one used.');
+    await expect(hint('address')).toHaveText('The address this provider answers at.');
+    await expect(where).toHaveAttribute('placeholder', 'https://ai.example.com/v1');
+    await name.fill('E2E Own');
+    await models.fill('e2e-one');
+    await where.fill(`${address}/v1`);
+    await save.click();
+
+    await expect(note).toHaveText('“E2E Own” is connected.');
+    expect(asked).toEqual([{ path: '/v1/chat/completions', key: '' }]);
+    const own = card('E2E Own');
+    await expect(own.getByText('Works without a key.')).toBeVisible();
+    await expect(own.getByRole('button', { name: 'Change the key' })).toHaveCount(0);
+
+    // Now it asks for one: that is said where the key goes, and nothing is lost.
+    open = false;
+    asked = [];
+    await own.getByRole('button', { name: 'Edit' }).click();
+    await expect(hint('apiKey')).toHaveText('Works without a key.');
+    await models.fill('e2e-one\ne2e-two');
+    await save.click();
+    await expect(hint('apiKey')).toHaveText('Paste the provider’s API key.');
+    await expect(key).toBeFocused();
+    await key.fill(KEY);
+    await save.click();
+    await expect(note).toHaveText('“E2E Own” works with the new key.');
+    expect(asked.map((one) => one.key)).toEqual(['', KEY, KEY]);
+    await expect(own.getByText(/^The key was set /)).toBeVisible();
+
+    // From then on it is one to change or to keep; for another address it is given again, or left out.
+    await own.getByRole('button', { name: 'Change the key' }).click();
+    await expect(hint('apiKey')).toHaveText(/^The key was set .* Leave this empty to keep it\.$/);
+    await where.fill('https://elsewhere.example.com/v1');
+    await expect(hint('apiKey')).toHaveText('For another provider or address the key has to be given again. Leave this empty if the service asks for none.');
+    // An Ollama server takes none, so its form has no field to say it in, and what was typed there before goes nowhere.
+    await key.fill(NEW_KEY);
+    await kind.selectOption({ label: 'Ollama' });
+    await expect(key).toBeHidden();
+    await expect(hint('models')).toHaveText('One to a line; the first is the one used. Empty: the one shown here.');
+    await where.fill(address);
+    await models.fill('e2e-one');
+    const sent = page.waitForRequest(/\/os\/app\/providers\/save$/);
+    await save.click();
+    expect((await sent).postDataJSON().apiKey).toBe('');
+    await expect(hint('address')).toHaveText('A key is asked for at this address, and a connection of this kind has none.');
+    await expect(where).toBeFocused();
 });
 
 test('a form that is late keeps what was typed and says what there is now', async ({ page }) => {

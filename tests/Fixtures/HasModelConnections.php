@@ -14,6 +14,7 @@ use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
+use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
@@ -79,11 +80,12 @@ trait HasModelConnections
         $this->source = $this->createWithDependencies(StoredModelConnections::class, ['stored' => $this->stored, 'keys' => $keys, 'tenants' => $tenants]);
 
         $providers = ['acme' => new AcmeProvider($this->http, self::KEY_OF_SETTINGS)];
-        foreach (['local' => LocalOllamaProvider::class, 'remote_ollama' => RemoteOllamaProvider::class, 'gemini' => GeminiProvider::class, 'anthropic' => AnthropicProvider::class] as $name => $class) {
+        foreach (['local' => LocalOllamaProvider::class, 'remote_ollama' => RemoteOllamaProvider::class, 'gemini' => GeminiProvider::class, 'anthropic' => AnthropicProvider::class, 'openai_compatible' => OpenAiCompatibleProvider::class] as $name => $class) {
             $of = ['http' => $this->http, 'baseUrl' => "https://{$name}.settings.test", 'model' => 'model-of-settings', 'timeout' => 9, 'maxRetries' => 0, 'connectTimeout' => 2];
             $of += match ($class) {
                 GeminiProvider::class => ['apiKey' => self::KEY_OF_SETTINGS, 'contextCache' => false],
                 AnthropicProvider::class => ['apiKey' => self::KEY_OF_SETTINGS, 'maxTokens' => 2000, 'effort' => ''],
+                OpenAiCompatibleProvider::class => ['apiKey' => self::KEY_OF_SETTINGS],
                 default => [],
             };
             $providers[$name] = $this->createWithDependencies($class, $of);
@@ -100,6 +102,7 @@ trait HasModelConnections
             ->when('GET', '#/api/tags$#', HttpResponse::make(200, '{"models":[{"name":"gemma4:e2b"}]}'))
             ->when('GET', '#/models/#', HttpResponse::make(200, '{"name":"models/x","id":"x"}'))
             ->when('POST', '#:generateContent$#', HttpResponse::make(200, '{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}'))
+            ->when('POST', '#/chat/completions$#', HttpResponse::make(200, '{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}'))
             ->when('POST', '#/messages$#', HttpResponse::make(200, '{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}'));
     }
 
