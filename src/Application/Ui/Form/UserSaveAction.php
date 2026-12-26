@@ -176,6 +176,8 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
 
             return true;
         } catch (\Throwable $e) {
+            // The first failure only, where several of its parts could not be ended. The card tells of it when the account
+            // is being let in, and nobody but the log when it is switched off: "Saved." is true then, and its status refuses the rest.
             StaticLoggerBridge::error('os', 'Not all that a switched-off account had could be ended', ['user' => $user->getId(), 'error' => $e::class . ': ' . $e->getMessage()]);
 
             return false;
