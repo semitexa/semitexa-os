@@ -412,14 +412,18 @@ final class NotesPerAccountTest extends TestCase
         self::assertSame(200, $this->answer($this->payload($typed, page: 'desk', turn: 1, over: 'another'))[0]);
         self::assertSame("{$newer}\n\n{$typed}", $both = $this->notes->read());
 
-        self::assertSame(
-            [422, ['ok' => false, 'error' => 'Not saved: the note was changed elsewhere meanwhile, and the two together are longer than 64 KiB. Copy your text, then load this page again.']],
-            $this->answer($this->payload('milk', page: 'tablet', turn: 1, over: 'another')),
-        );
-        // Whoever sees them shortens them: as one note they are too long.
+        $refused = [422, ['ok' => false, 'error' => 'Not saved: the note was changed elsewhere meanwhile, and the two together are longer than 64 KiB. Copy your text, then load this page again.']];
+        self::assertSame($refused, $this->answer($this->payload('milk', page: 'tablet', turn: 1, over: 'another')));
+        // Nor does the page that has not heard of it bring more than one may be, though the two are longer.
+        self::assertSame($refused, $this->answer($this->payload("{$typed}!", page: 'desk', turn: 2, over: 'another')));
+        self::assertSame($both, $this->notes->read());
+        // Whoever sees them shortens them, a letter at a time if they like: as one note they are too long, and it does not grow.
         self::assertSame(422, $this->answer($this->payload("{$both}!", page: 'desk', turn: 2, over: NotesStore::version($both), heard: 1))[0]);
         self::assertSame($both, $this->notes->read());
-        self::assertSame(self::kept('short'), $this->answer($this->payload('short', page: 'desk', turn: 3, over: NotesStore::version($both), typed: 'short', heard: 1)));
+        foreach ([substr_replace($both, 'z', -1), substr($both, 1), 'short'] as $turn => $now) {
+            self::assertSame(self::kept($now), $this->answer($this->payload($now, page: 'desk', turn: 3 + $turn, over: NotesStore::version($both), typed: '', heard: 2 + $turn)));
+            self::assertSame($both = $now, $this->notes->read());
+        }
     }
 
     /** Two pages with the same note, both changed: whichever comes first, and wherever between its steps the other one does. */

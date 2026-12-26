@@ -90,11 +90,15 @@ final class NotesStore
      * @param string|null $over the {@see version()} of the note the page changed
      * @param int $heard the last of its saves that the page has the answer to
      * @return string|null the note another page had saved meanwhile, which $typed went under; null: the text was kept
-     * @throws \InvalidArgumentException when the text, or the note it would go under, is longer than {@see MAX_BYTES}
+     * @throws \InvalidArgumentException when the text, or the note it would go under, is longer than {@see MAX_BYTES},
+     *         and the text is no shorter form of a note that is longer already
      */
     public function write(string $text, string $page = '', int $turn = 0, ?string $over = null, string $typed = '', int $heard = 0): ?string
     {
-        self::refuseTooLong($text);
+        // A note that two went into may be longer than one: it can be changed as long as it does not grow.
+        if (strlen($text) > self::MAX_BYTES && strlen($text) > strlen($this->read() ?? '')) {
+            self::refuseTooLong($text);
+        }
 
         return $this->save($text, $page, $turn, over: $over, typed: $typed, heard: $heard);
     }
@@ -161,8 +165,10 @@ final class NotesStore
                 };
                 $save = ['text' => $text, 'turns' => array_slice([$page => $turn] + $turns, 0, self::PAGES, true)];
                 if ($another !== null) {
-                    // The words of a window that has closed are nowhere else: they are refused only by a note that is too long itself.
-                    self::refuseTooLong($another, 'os.notes.refused.too-long-together');
+                    // The words of a window that has closed are nowhere else: they are refused only when one of the two is too long itself.
+                    foreach ([$another, $typed] as $one) {
+                        self::refuseTooLong($one, 'os.notes.refused.too-long-together');
+                    }
                     $save = [...$save, 'text' => self::under($another, $typed), 'under' => strlen($another)];
                 }
                 $taken = $this->takeSave($last, $save);
