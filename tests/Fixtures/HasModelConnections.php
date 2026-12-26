@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Fixtures;
 
+use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Http\Client\FakeHttpClient;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Tenant\DefaultTenantContext;
@@ -13,6 +14,7 @@ use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
 use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
 use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
@@ -32,7 +34,7 @@ trait HasModelConnections
     private const string KEY_OF_SETTINGS = 'made-up-key-of-the-settings';
 
     private const string TABLE = 'CREATE TABLE os_model_connection (id VARCHAR(36) PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, name VARCHAR(60) NOT NULL, provider VARCHAR(32) NOT NULL,'
-        . ' address VARCHAR(255) NOT NULL, models TEXT NOT NULL, sealed_key TEXT NOT NULL, sealed_with VARCHAR(16) NOT NULL, key_set_at TEXT, key_set_by VARCHAR(64) NOT NULL, chosen_at INTEGER NOT NULL, revision INTEGER NOT NULL)';
+        . ' address VARCHAR(255) NOT NULL, models TEXT NOT NULL, sealed_key TEXT NOT NULL, sealed_with VARCHAR(16) NOT NULL, key_set_at TEXT, key_set_by VARCHAR(64) NOT NULL, chosen_at INTEGER NOT NULL, revision INTEGER NOT NULL, routes TEXT)';
 
     private OrmManager $orm;
 
@@ -43,6 +45,9 @@ trait HasModelConnections
     private StoredModelConnections $source;
 
     private LlmProviderResolver $models;
+
+    /** @var array<string, string> the routes this server's code asks by; [] = they cannot be looked for */
+    private array $tasks = ['chat' => 'The chat', 'seo' => 'Texts for search engines'];
 
     /** @var array<string, string|false> */
     private array $environment = [];
@@ -92,7 +97,16 @@ trait HasModelConnections
         }
         $this->models = $this->createWithDependencies(LlmProviderResolver::class, ['connections' => $this->source, 'providers' => LlmProviderRegistry::of($providers)]);
 
-        return $this->createWithDependencies(ModelConnectionDesk::class, ['stored' => $this->stored, 'source' => $this->source, 'keys' => $keys, 'providers' => $this->models]);
+        return $this->createWithDependencies(ModelConnectionDesk::class, ['stored' => $this->stored, 'source' => $this->source, 'keys' => $keys, 'providers' => $this->models, 'routes' => $this->routes()]);
+    }
+
+    /** What a model can be chosen for: $tasks, and no more of the workspace the test runs in. */
+    private function routes(): LlmRoutes
+    {
+        $routes = $this->createWithDependencies(LlmRoutes::class, ['discovery' => $this->createStub(ClassDiscovery::class)]);
+        new \ReflectionProperty($routes, 'titles')->setValue($routes, $this->tasks);
+
+        return $routes;
     }
 
     /** Every provider knows every model and takes every key from now on, and answers "hi". */

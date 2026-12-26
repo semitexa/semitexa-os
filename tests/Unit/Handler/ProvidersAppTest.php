@@ -39,7 +39,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  * The AI providers window and what it asks for: the server's owner alone, and a key goes in and never comes out.
  *
  * @phpstan-import-type Shown from ModelConnectionsView
- * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>}
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
  */
 final class ProvidersAppTest extends TestCase
 {
@@ -80,7 +80,7 @@ final class ProvidersAppTest extends TestCase
         $this->desk = $this->worker();
         $this->journal = $this->createWithDependencies(SecurityJournal::class, ['orm' => $this->orm]);
         $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $users, 'preferences' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings])]);
-        $this->view = $this->createWithDependencies(ModelConnectionsView::class, ['desk' => $this->desk, 'source' => $this->source, 'providers' => $this->models, 'users' => $users]);
+        $this->view = $this->createWithDependencies(ModelConnectionsView::class, ['desk' => $this->desk, 'source' => $this->source, 'providers' => $this->models, 'users' => $users, 'routes' => $this->routes()]);
         $this->requests = $this->createWithDependencies(ModelConnectionRequests::class, [
             'scope' => $this->createWithDependencies(OsSkillScope::class, ['policy' => new OsAuthPolicy(), 'admins' => $this->admins]),
             'admins' => $this->admins, 'view' => $this->view, 'journal' => $this->journal,
@@ -104,7 +104,7 @@ final class ProvidersAppTest extends TestCase
         $this->http->reset();
 
         $page = $this->open($who);
-        self::assertSame([403, true, '{"connections":[],"types":[]}'], [$page->getStatusCode(), $page->getRenderContext()['refused'], $page->getRenderContext()['data']]);
+        self::assertSame([403, true, '{"connections":[],"types":[],"tasks":[]}'], [$page->getStatusCode(), $page->getRenderContext()['refused'], $page->getRenderContext()['data']]);
         $refusal = ['error' => 'Only the server’s owner can see and change these connections.'];
         self::assertSame([403, $refusal], $this->save(['id' => $row[0]['id'], 'name' => 'Theirs', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::OTHER_KEY], $who));
         foreach ([ProviderConnectionActPayload::CHECK, ProviderConnectionActPayload::USE, ProviderConnectionActPayload::REMOVE] as $act) {
@@ -142,6 +142,30 @@ final class ProvidersAppTest extends TestCase
     }
 
     #[Test]
+    public function a_task_is_given_a_model_of_its_own(): void
+    {
+        $this->providersAgree();
+        $form = ['name' => 'Main', 'provider' => 'gemini', 'models' => "one\ntwo", 'apiKey' => self::KEY];
+
+        self::assertSame([['route' => 'seo', 'title' => 'Texts for search engines', 'setting' => '', 'decided' => false], ['route' => 'chat', 'title' => 'The chat', 'setting' => '', 'decided' => false]], $this->page('boss')['tasks'] ?? null);
+        $why = '“three” is chosen for a task and is not among the models of this connection.';
+        self::assertSame([422, ['error' => $why, 'errors' => ['routes' => [$why]]]], $this->save(['routes' => ['seo' => 'three']] + $form, 'boss'));
+
+        [$status, $said] = $this->save(['routes' => ['chat' => ' two ', 'seo' => '', 'no-such-task' => 'two', 7 => 'two']] + $form, 'boss');
+        [$main] = self::shown($said);
+        self::assertSame([200, ['chat' => 'two']], [$status, $main['routes']]);
+
+        // A window opened before there were tasks says nothing of them.
+        [, $said] = $this->save(['id' => $main['id'], 'revision' => $main['revision'], 'name' => 'Renamed', 'apiKey' => ''] + $form, 'boss');
+        self::assertSame(['Renamed' => ['chat' => 'two']], array_column(self::shown($said), 'routes', 'name'));
+        self::assertSame(self::shown($said), $this->page('boss')['connections'] ?? null);
+
+        // What stands in the table for a model that is not there any more is nobody's model, and is not shown as one.
+        $this->orm->getAdapter()->execute('UPDATE os_model_connection SET routes = :routes', ['routes' => '{"chat":"three","seo":"one"}']);
+        self::assertSame([['seo' => 'one']], array_column(self::shown($this->page('boss')), 'routes'));
+    }
+
+    #[Test]
     public function a_provider_another_package_brings_is_offered_and_connected_as_the_rest_are(): void
     {
         $this->providersAgree();
@@ -172,6 +196,15 @@ final class ProvidersAppTest extends TestCase
         self::assertSame([false, true], [$has['Open'] ?? null, $has['Keyed'] ?? null]);
         $keys = array_column(self::shown($said), 'key', 'name');
         self::assertSame(['Works without a key.', true], [$keys['Open'], str_starts_with($keys['Keyed'], 'The key was set ')]);
+    }
+
+    #[Test]
+    public function what_is_sent_of_the_tasks_is_a_route_and_a_model(): void
+    {
+        $payload = new ProviderConnectionSavePayload();
+        $payload->setRoutes(['one', 'chat' => ['two'], 'seo' => ' two ']);
+
+        self::assertSame(['seo' => 'two'], $payload->getRoutes());
     }
 
     /** The one place a key could come back by is an answer; every one of them is looked through, those that refuse too. */

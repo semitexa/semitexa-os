@@ -103,7 +103,7 @@ final class ConversationSummaryFoldTest extends TestCase
 
         self::assertSame('', $this->summaries->get()['covered_through_id'], 'nothing may be recorded as covered');
         self::assertCount(self::TURNS, $history, 'every turn stays verbatim rather than being lost');
-        self::assertStringContainsString('Conversation could not be summarised turns=8 waiting=16 provider=played model=played', (string) file_get_contents($log), 'and somebody can see it');
+        self::assertStringContainsString('Conversation could not be summarised turns=8 waiting=16 provider=played model=played why=the provider failed', (string) file_get_contents($log), 'and somebody can see it');
         unlink($log);
     }
 

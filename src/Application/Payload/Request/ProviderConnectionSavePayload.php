@@ -54,6 +54,9 @@ final class ProviderConnectionSavePayload implements ValidatablePayloadInterface
 
     private string $apiKey = '';
 
+    /** @var array<string, string> */
+    private array $routes = [];
+
     /** @return array<string, list<string>> */
     public function validate(): array
     {
@@ -107,6 +110,12 @@ final class ProviderConnectionSavePayload implements ValidatablePayloadInterface
         return $this->apiKey;
     }
 
+    /** @return array<string, string> of a task that is not in it nothing is said */
+    public function getRoutes(): array
+    {
+        return $this->routes;
+    }
+
     public function setId(string $id): void
     {
         $this->id = trim($id);
@@ -136,6 +145,17 @@ final class ProviderConnectionSavePayload implements ValidatablePayloadInterface
     public function setModels(string $models): void
     {
         $this->models = array_values(array_unique(array_filter(array_map(trim(...), preg_split('/[\r\n,]+/', $models) ?: []), static fn (string $model): bool => $model !== '')));
+    }
+
+    /** @param array<array-key, mixed> $routes the route a task asks by => one of the models, '' for the main one */
+    public function setRoutes(array $routes): void
+    {
+        $this->routes = [];
+        foreach ($routes as $route => $model) {
+            if (is_string($route) && is_string($model)) {
+                $this->routes[$route] = trim($model);
+            }
+        }
     }
 
     public function setApiKey(#[\SensitiveParameter] string $apiKey): void

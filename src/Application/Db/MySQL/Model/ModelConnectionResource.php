@@ -62,5 +62,9 @@ final readonly class ModelConnectionResource
         #[Version]
         #[Column(type: MySqlType::Int)]
         public int $revision,
+
+        /** A JSON object: the route a task asks by => the model it has of its own. */
+        #[Column(type: MySqlType::Text, nullable: true)]
+        public ?string $routes = null,
     ) {}
 }

@@ -7,6 +7,8 @@ namespace Semitexa\Os\Tests\Unit\Service;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Client\HttpResponse;
+use Semitexa\Llm\Application\Service\Failover\FailoverProvider;
+use Semitexa\Llm\Application\Service\Failover\LlmProviderHealth;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Os\Application\Service\ProviderHealthCache;
@@ -141,6 +143,28 @@ final class ProviderHealthCacheTest extends TestCase
 
         self::assertCount(4, $this->http->recorded());
         self::assertSame(0, substr_count(print_r((new \ReflectionProperty(ProviderHealthCache::class, 'answers'))->getValue($cache), true), 'made-up-key'));
+    }
+
+    /** A model that is down with a reserve behind it is no reason for the dot to go out. What is known of it alone says nothing of the two, nor of it with another reserve. */
+    #[Test]
+    public function a_model_with_a_reserve_is_another_fact_than_the_same_model_alone(): void
+    {
+        $down = $this->model('gemini', healthy: false);
+        $with = static fn (LlmProviderInterface $reserve): FailoverProvider => new FailoverProvider([$down, $reserve], new LlmProviderHealth());
+        $cache = new ProviderHealthCache();
+
+        self::assertFalse($cache->isHealthy($down, 1_000.0));
+        self::assertTrue($cache->isHealthy($with($this->model('anthropic', healthy: true)), 1_000.0));
+        self::assertFalse($cache->isHealthy($with($this->model('ollama', healthy: false)), 1_000.0));
+    }
+
+    private function model(string $name, bool $healthy): LlmProviderInterface
+    {
+        $model = $this->createStub(LlmProviderInterface::class);
+        $model->method('name')->willReturn($name);
+        $model->method('healthCheck')->willReturn($healthy);
+
+        return $model;
     }
 
     /**

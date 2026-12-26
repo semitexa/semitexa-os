@@ -12,12 +12,15 @@ use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Http\Client\HttpTransportKind;
 use Semitexa\Core\Http\Exception\HttpTransportException;
+use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 use Semitexa\Os\Application\Service\ModelConnectionDesk;
 use Semitexa\Os\Application\Service\ModelConnections;
+use Semitexa\Os\Application\Service\ModelConnectionsView;
 use Semitexa\Os\Application\Service\ModelKeys;
+use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Enum\ModelConnectionRefusal as Refusal;
 use Semitexa\Os\Domain\Exception\ModelConnectionRefusedException;
 use Semitexa\Os\Domain\Model\ModelConnection;
@@ -399,6 +402,150 @@ final class ModelConnectionsTest extends TestCase
     }
 
     #[Test]
+    public function a_task_is_served_by_the_model_chosen_for_it_and_the_rest_by_the_main_one(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+
+        [$stored] = $desk->save($this->wanted(models: ['one', 'two']), self::KEY, '', new \DateTimeImmutable(), ['chat' => 'two', 'seo' => '']);
+
+        self::assertSame([['chat' => 'two'], '{"chat":"two"}'], [$stored->getRoutes(), $this->rows()[0]['routes']]);
+        self::assertSame(['two', 'one', 'one'], $this->asked());
+        $this->worker();
+        self::assertSame(['two', 'one', 'one'], $this->asked(), 'and so in every worker');
+
+        self::choose($desk, $stored);
+        $this->set('APP_SECRET', 'made-up-secret-of-a-test-two');
+        $this->set('APP_SECRET_PREVIOUS', 'made-up-secret-of-a-test-one');
+        $this->worker();
+        $this->ask();
+        $desk = $this->worker();
+        self::assertSame([['chat' => 'two'], ['two', 'one', 'one']], [$desk->all()[0]->getRoutes(), $this->asked()], 'once it was chosen, and its key sealed anew');
+
+        $desk->save($this->wanted($desk->all()[0]), '', '', new \DateTimeImmutable(), ['chat' => '', 'seo' => 'one']);
+        self::assertSame(['{"seo":"one"}', ['one', 'one', 'one']], [$this->rows()[0]['routes'], $this->asked()]);
+        $desk->save($this->wanted($desk->all()[0]), '', '', new \DateTimeImmutable(), ['chat' => '', 'seo' => '']);
+        self::assertNull($this->rows()[0]['routes']);
+    }
+
+    #[Test]
+    public function a_task_is_given_no_model_the_connection_does_not_have(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        $long = str_repeat('long', 20);
+
+        $said = [
+            $this->refused(fn () => $desk->save($this->wanted(models: ['one', 'two']), self::KEY, '', new \DateTimeImmutable(), ['chat' => 'two', 'seo' => 'three'])),
+            $this->refused(fn () => $desk->save($this->wanted(), self::KEY, '', new \DateTimeImmutable(), ['chat' => $long])),
+        ];
+
+        self::assertSame([[Refusal::NotOneOfTheModels, 'routes', ['model' => 'three']], [Refusal::NotOneOfTheModels, 'routes', ['model' => str_repeat('long', 10)]]], array_map(
+            static fn (ModelConnectionRefusedException $e): array => [$e->refusal, $e->refusal->field(), $e->params],
+            $said,
+        ));
+        self::assertSame([[], []], [$this->rows(), $this->http->recorded()], 'and nobody was asked about it');
+    }
+
+    /**
+     * An application's own rule goes before what is chosen here, and the window showed the choice as what serves the
+     * task (review, os#102). It is told by the same reading the resolver has: names it does not know count for nothing.
+     *
+     * @param list<string>|null $members
+     */
+    #[Test]
+    #[TestWith([['nobody', ' Anthropic : claude-opus-5-5 '], true, 'anthropic'])]
+    #[TestWith([['nobody:x', ''], false, 'gemini'])]
+    #[TestWith([[], false, 'gemini'])]
+    #[TestWith([null, false, 'gemini'])]
+    public function a_task_whose_model_the_project_names_is_told_apart(?array $members, bool $decided, string $serves): void
+    {
+        $rule = new class ($members) implements LlmRouteOverrideInterface {
+            /** @param list<string>|null $members */
+            public function __construct(private ?array $members) {}
+
+            public function members(string $route): ?array
+            {
+                return match ($route) {
+                    'chat' => $this->members,
+                    'seo' => throw new \RuntimeException('no answer'),
+                    default => null,
+                };
+            }
+        };
+        $this->set('LLM_ROUTE_CHAT', '');
+        $this->set('LLM_ROUTE_SEO', '');
+        $this->worker();
+        new \ReflectionProperty($this->models, 'routeOverride')->setValue($this->models, $rule);
+        $kinds = new \ReflectionProperty($this->models, 'providers')->getValue($this->models);
+        $view = $this->createWithDependencies(ModelConnectionsView::class, ['routes' => $this->routes(), 'kinds' => $kinds, 'routeOverride' => $rule]);
+
+        self::assertSame(['seo' => false, 'chat' => $decided], array_column($view->tasks(new OsWords('en')), 'decided', 'route'));
+        self::assertSame($serves, $this->models->route('chat')->name());
+    }
+
+    /** Neither does a page that was opened before there were tasks, nor a worker that cannot look for them. */
+    #[Test]
+    public function what_is_not_said_of_the_tasks_changes_nothing_but_a_model_that_is_gone(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        $desk->save($this->wanted(models: ['one', 'two', 'three']), self::KEY, '', new \DateTimeImmutable(), ['chat' => 'two', 'seo' => 'three']);
+        $this->http->reset();
+
+        [$renamed] = $desk->save($this->wanted($desk->all()[0], name: 'Renamed'), '', '', new \DateTimeImmutable());
+        [$other] = $desk->save($this->wanted($desk->all()[0]), '', '', new \DateTimeImmutable(), ['chat' => 'one']);
+        self::assertEquals([['chat' => 'two', 'seo' => 'three'], ['chat' => 'one', 'seo' => 'three']], [$renamed->getRoutes(), $other->getRoutes()]);
+
+        // A worker that is about to end may not know who asks for what any more.
+        $this->tasks = [];
+        [$unsure] = $this->worker()->save($this->wanted($desk->all()[0]), '', '', new \DateTimeImmutable(), ['chat' => 'two', 'seo' => '']);
+        self::assertEquals([['chat' => 'one', 'seo' => 'three'], []], [$unsure->getRoutes(), $this->http->recorded()]);
+
+        $this->providersAgree();
+        [$fewer] = $desk->save($this->wanted($desk->all()[0], models: ['one', 'two']), '', '', new \DateTimeImmutable());
+        self::assertSame(['chat' => 'one'], $fewer->getRoutes());
+    }
+
+    #[Test]
+    public function another_model_for_a_task_alone_is_nothing_to_ask_the_provider_about(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        $desk->save($this->wanted(models: ['one', 'two']), self::KEY, '', new \DateTimeImmutable());
+        $this->http->reset();
+
+        [$changed, $did] = $desk->save($this->wanted($desk->all()[0]), '', '', new \DateTimeImmutable(), ['chat' => 'two']);
+
+        self::assertSame(['changed', ['chat' => 'two'], []], [$did, $changed->getRoutes(), $this->http->recorded()]);
+    }
+
+    #[Test]
+    public function of_a_task_that_nobody_asks_for_any_more_nothing_is_kept(): void
+    {
+        $this->providersAgree();
+        $desk = $this->worker();
+        [$stored] = $desk->save($this->wanted(models: ['one', 'two']), self::KEY, '', new \DateTimeImmutable(), ['chat' => 'two', 'gone' => 'two', 'gone-too' => 'three']);
+
+        self::assertSame(['chat' => 'two'], $stored->getRoutes());
+    }
+
+    /** @param array<string, string> $read */
+    #[Test]
+    #[TestWith(['not json', []])]
+    #[TestWith(['["two"]', []])]
+    #[TestWith(['{"chat":{"model":"two"}}', []])]
+    #[TestWith(['{"chat":"three"}', ['chat' => 'three']])]
+    public function a_row_that_says_nothing_usable_of_the_tasks_gives_them_the_main_model(string $routes, array $read): void
+    {
+        $this->providersAgree();
+        $this->worker()->save($this->wanted(models: ['one', 'two']), self::KEY, '', new \DateTimeImmutable());
+        $this->orm->getAdapter()->execute('UPDATE os_model_connection SET routes = :routes', ['routes' => $routes]);
+
+        self::assertSame([$read, ['one', 'one', 'one']], [$this->worker()->all()[0]->getRoutes(), $this->asked()]);
+    }
+
+    #[Test]
     public function the_first_is_in_use_and_another_once_it_is_chosen(): void
     {
         $this->providersAgree();
@@ -658,6 +805,12 @@ final class ModelConnectionsTest extends TestCase
     private function ask(): LlmResponse
     {
         return $this->models->provider()->complete(new LlmRequest('system', 'hello'));
+    }
+
+    /** @return list<string> the models of the chat, of the texts for search engines and of whoever names no task */
+    private function asked(): array
+    {
+        return [$this->models->route('chat')->model(), $this->models->route('seo')->model(), $this->models->provider()->model()];
     }
 
     /** @return array{string, string} where the $n-th request for an answer went, up to the path, and its key */

@@ -37,7 +37,7 @@ final class ProviderConnectionSaveHandler implements TypedHandlerInterface
             $resource,
             $this->session,
             $this->request->getHeader('User-Agent'),
-            fn (string $by, \DateTimeImmutable $now): array => $this->desk->save($payload->wanted(), $payload->getApiKey(), $by, $now),
+            fn (string $by, \DateTimeImmutable $now): array => $this->desk->save($payload->wanted(), $payload->getApiKey(), $by, $now, $payload->getRoutes()),
         );
     }
 }

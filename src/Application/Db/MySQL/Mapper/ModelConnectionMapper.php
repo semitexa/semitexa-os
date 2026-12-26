@@ -19,6 +19,12 @@ final class ModelConnectionMapper implements ResourceModelMapperInterface
 
         $models = json_decode($resourceModel->models, true);
         $models = array_values(array_filter(is_array($models) ? $models : [], static fn (mixed $model): bool => is_string($model) && $model !== ''));
+        $routes = [];
+        foreach ((array) json_decode($resourceModel->routes ?? '', true) as $route => $model) {
+            if (is_string($route) && is_string($model)) {
+                $routes[$route] = $model;
+            }
+        }
 
         return new ModelConnection(
             id: $resourceModel->id,
@@ -34,6 +40,7 @@ final class ModelConnectionMapper implements ResourceModelMapperInterface
             keySetBy: $resourceModel->key_set_by,
             chosenAt: $resourceModel->chosen_at,
             revision: $resourceModel->revision,
+            routes: $routes,
         );
     }
 
@@ -55,6 +62,7 @@ final class ModelConnectionMapper implements ResourceModelMapperInterface
             key_set_by: $domainModel->getKeySetBy(),
             chosen_at: $domainModel->getChosenAt(),
             revision: $domainModel->getRevision(),
+            routes: $domainModel->getRoutes() === [] ? null : json_encode($domainModel->getRoutes(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         );
     }
 }

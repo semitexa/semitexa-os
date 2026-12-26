@@ -60,11 +60,11 @@
                 "semitexa/platform-ui": "2026.12.25.2139",
                 "semitexa/platform-user": "next",
                 "semitexa/platform-settings": "2026.12.22.1750",
-                "semitexa/core": "2026.12.25.0702",
+                "semitexa/core": "next",
                 "semitexa/llm": "next",
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
-                "semitexa/assistant": "2026.12.22.1750",
+                "semitexa/assistant": "next",
                 "semitexa/api": "2026.12.23.1612"
             }
         }

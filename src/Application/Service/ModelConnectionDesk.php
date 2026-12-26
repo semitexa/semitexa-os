@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Orm\Application\Service\Uuid7;
@@ -36,6 +37,9 @@ final class ModelConnectionDesk
     #[InjectAsReadonly]
     protected LlmProviderResolver $providers;
 
+    #[InjectAsReadonly]
+    protected LlmRoutes $routes;
+
     /** @return list<ModelConnection> the one in use first */
     public function all(): array
     {
@@ -47,14 +51,16 @@ final class ModelConnectionDesk
      *
      * @param string $key '' = the stored one stays
      * @param string $by the account that asks; '' = none
+     * @param array<string, string> $routes the model of its own a task gets ('' = none, the main one serves it); of a task that is not named it stays as it is
      * @return array{ModelConnection, string} as it is stored, and what was done: added, changed or key_changed
      * @throws ModelConnectionRefusedException
      */
-    public function save(ModelConnection $wanted, #[\SensitiveParameter] string $key, string $by, \DateTimeImmutable $now): array
+    public function save(ModelConnection $wanted, #[\SensitiveParameter] string $key, string $by, \DateTimeImmutable $now, array $routes = []): array
     {
         $type = $this->type($wanted->getProvider());
         $address = self::address($wanted->getAddress(), $type);
         $before = $wanted->getId() === '' ? null : $this->find($wanted->getId(), $wanted->getRevision());
+        $routes = $this->routesOf($routes, $before, $wanted->getModels());
         // The stored key was given for this provider at this address, and is sent nowhere else.
         $keyed = $before !== null && $before->getProvider() === $type->name && $before->getAddress() === $address ? $before : null;
         $key = $type->takesKey() ? $key : '';
@@ -83,11 +89,12 @@ final class ModelConnectionDesk
             keySetBy: $isNew ? $by : ($keyed?->getKeySetBy() ?? ''),
             chosenAt: $before?->getChosenAt() ?? 0,
             revision: $before?->getRevision() ?? 0,
+            routes: $routes,
         );
         if ($key !== '') {
             $next = $this->keys->sealedNow($next, $key);
         }
-        // Another name alone is nothing to ask the provider about.
+        // Another name, or another of its models for a task, is nothing to ask the provider about.
         if ($isNew || $keyed === null || $keyed->getModels() !== $next->getModels()) {
             $this->tryOut($next, $type, $key);
         }
@@ -162,6 +169,24 @@ final class ModelConnectionDesk
         } catch (StaleAggregateException) {
             throw new ModelConnectionRefusedException(Refusal::ChangedMeanwhile);
         }
+    }
+
+    /**
+     * What is said of a task that somebody asks a model for counts; of any other what was chosen stays, while the connection has that model.
+     *
+     * @param array<string, string> $said
+     * @param non-empty-list<string> $models
+     * @return array<string, string>
+     */
+    private function routesOf(array $said, ?ModelConnection $before, array $models): array
+    {
+        $said = array_intersect_key($said, $this->routes->titles());
+        $routes = array_filter($said, static fn (string $model): bool => $model !== '');
+        foreach (array_diff($routes, $models) as $model) {
+            throw new ModelConnectionRefusedException(Refusal::NotOneOfTheModels, ['model' => mb_substr($model, 0, 40)]);
+        }
+
+        return $routes + array_diff_key(array_intersect($before?->getRoutes() ?? [], $models), $said);
     }
 
     /** '' = it has none and does without. */

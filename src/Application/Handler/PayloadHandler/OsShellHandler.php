@@ -14,6 +14,7 @@ use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Assistant\Application\Service\TenantSkillScope;
 use Semitexa\Os\Application\Payload\Request\OsShellPayload;
 use Semitexa\Os\Application\Resource\Response\OsShellResource;
@@ -23,6 +24,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Os\Application\Service\OsSkillText;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\InputLayoutStore;
+use Semitexa\Os\Application\Service\ModelAtHand;
 use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
@@ -199,7 +201,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withSkills($skills)
             ->withAgentRequest($asked, $words)
             ->withFeatures($this->features($here))
-            ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::isLocal($provider->baseUrl()))
+            ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::answersHere($provider))
             ->withAssistantName($this->prefs->assistantName())
             ->withAccount(OsPersonalSetting::mark('os/shell'))
             ->withUserName($staff ? $this->prefs->userName() : '')
@@ -243,6 +245,12 @@ final class OsShellHandler implements TypedHandlerInterface
             || $host === '::1'
             || str_starts_with($host, '127.')
             || $host === 'host.docker.internal';
+    }
+
+    /** The same of whoever may answer: a person's words go to the reserves as well (LLM_FALLBACK, LLM_ROUTE_CHAT). */
+    private static function answersHere(LlmProviderInterface $provider): bool
+    {
+        return array_all(ModelAtHand::all($provider), static fn (LlmProviderInterface $model): bool => self::isLocal($model->baseUrl()));
     }
 
     /** @return array<string, bool> */

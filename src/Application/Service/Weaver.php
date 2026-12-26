@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
+use Semitexa\Llm\Attribute\AsksLlmRoute;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Os\Application\Prompt\KnowledgeGraphExtractionPrompt;
@@ -40,10 +41,12 @@ use Semitexa\Weave\Domain\Model\Relation;
  * pass whose output failed to parse (retrying a poison batch forever would
  * wedge the weaver; the transcript keeps the turns, a future re-weave can
  * revisit). NOT advanced when the provider is unreachable, so nothing is lost
- * to an LLM outage. Graph writes are idempotent (GraphStore dedups nodes by
+ * to an LLM outage; nor by what a reserve said when it cannot be read: that
+ * batch waits for the model that is asked first. Graph writes are idempotent (GraphStore dedups nodes by
  * (kind, title) and edges by (from, to, relation)), so re-weaving is safe.
  */
 #[AsService]
+#[AsksLlmRoute('workspace', title: 'Adding what was said to the workspace')]
 final class Weaver
 {
     private const MODULE = 'os';
@@ -93,6 +96,14 @@ final class Weaver
      * The guard collapses the pile-up to one pass; skipped ticks retry later.
      */
     private bool $weaving = false;
+
+    /**
+     * The first turn of each batch that a reserve gave no graph for: only the model that is asked first gets it again.
+     * Told by its turn, not by the cursor: one weaver goes through every site of the server, each with its own cursor.
+     *
+     * @var array<string, true>
+     */
+    private array $leftByReserve = [];
 
     private ?PromptRenderer $renderer = null;
 
@@ -169,6 +180,10 @@ final class Weaver
         }
 
         $provider = $this->provider();
+        $batch = $turns[0]['id'];
+        if (isset($this->leftByReserve[$batch])) {
+            $provider = ModelAtHand::first($provider);
+        }
         if (!$provider->healthCheck()) {
             return $none('llm-unreachable'); // cursor untouched, unclaimed — the batch retries later
         }
@@ -196,6 +211,13 @@ final class Weaver
         // whatever the parse outcome — see class docblock).
 
         $parsed = $this->parse($response->content);
+        if ($parsed === null && !ModelAtHand::firstAnswered($provider, $response)) {
+            $this->leftByReserve[$batch] = true;
+            $this->setCursor($cursor);
+
+            return $none('llm-reserve-unparseable');
+        }
+        unset($this->leftByReserve[$batch]);
         if ($parsed === null) {
             return $none('unparseable');
         }
@@ -426,12 +448,9 @@ final class Weaver
      */
     private function provider(): LlmProviderInterface
     {
-        $provider = $this->providers()->provider();
-        if ($provider instanceof RemoteOllamaProvider) {
-            return $provider->withLimits(160, 0, maxTokens: 500, thinking: false);
-        }
+        $provider = $this->providers()->route('workspace');
 
-        return $provider;
+        return ModelAtHand::first($provider) instanceof RemoteOllamaProvider ? ModelAtHand::limited($provider, 160, 0, 500) : $provider;
     }
 
     public function cursor(): string

@@ -10,6 +10,7 @@ use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Model\LlmRequest;
+use Semitexa\Os\Application\Service\ModelAtHand;
 use Semitexa\Os\Application\Prompt\SkinAccentColorPrompt;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
@@ -169,14 +170,9 @@ final class DesignSkinCommand extends BaseCommand
     private function seedFromModel(string $prompt): ?string
     {
         try {
-            $provider = $this->llm->provider();
-            if ($provider instanceof RemoteOllamaProvider) {
-                $provider = $provider->withLimits(
-                    self::RESOLVER_TIMEOUT_SECONDS,
-                    0,
-                    maxTokens: self::RESOLVER_MAX_TOKENS,
-                    thinking: false,
-                );
+            $provider = $this->llm->route('chat');
+            if (ModelAtHand::first($provider) instanceof RemoteOllamaProvider) {
+                $provider = ModelAtHand::limited($provider, self::RESOLVER_TIMEOUT_SECONDS, 0, self::RESOLVER_MAX_TOKENS);
             }
 
             $response = $provider->complete(new LlmRequest(

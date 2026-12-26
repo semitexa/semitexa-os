@@ -9,14 +9,17 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Assistant\Domain\Enum\PlannerResponseType;
 use Semitexa\Assistant\Domain\Model\PlannerResponse;
+use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Http\Client\HttpTransportKind;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
+use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
 use Semitexa\Os\Application\Service\ModelAtHand;
 use Semitexa\Os\Domain\Enum\IntentDecision;
+use Semitexa\Os\Domain\Model\IntentOutcome;
 use Semitexa\Os\Tests\Fixtures\HasModelConnections;
 
 /** What the chat says when its model cannot be asked or fails: "try again in a minute" only when a minute can help. */
@@ -103,6 +106,77 @@ final class ModelAtHandTest extends TestCase
         $named = $why === null ? 'unknown' : $why->value;
         self::assertSame(1, substr_count($written, "[Semitexa] The language model gave no answer why={$named} provider=gemini model=model-of-settings address=https://gemini.settings.test error=what the provider wrote"), $written);
         self::assertEquals(new PlannerResponse(type: PlannerResponseType::Refuse, reason: 'The language model gave no answer.', message: $said), $answer);
+    }
+
+    /** The log names the first choice and its address; with the error of a reserve beside it somebody would mend the wrong key. */
+    #[Test]
+    public function a_reserve_that_failed_is_named_in_the_log(): void
+    {
+        $written = $this->written(function (): void {
+            ModelAtHand::failed($this->models->provider(), new LlmResponse(content: '', success: false, error: 'what the reserve wrote', failure: LlmFailure::Unauthorized, servedBy: 'anthropic:claude-haiku-5-5'));
+        });
+
+        self::assertSame(1, substr_count($written, 'provider=gemini model=model-of-settings address=https://gemini.settings.test asked=anthropic:claude-haiku-5-5 error=what the reserve wrote'), $written);
+    }
+
+    /** With reserves behind it (LLM_FALLBACK, LLM_ROUTE_CHAT) a chat goes on while one of them can be asked. */
+    #[Test]
+    public function a_reserve_answers_for_the_first_choice_and_the_first_choice_says_why_nobody_does(): void
+    {
+        $this->set('LLM_FALLBACK', 'anthropic');
+        $this->http->queue(HttpResponse::make(401, '{}'), HttpResponse::make(200, '{"id":"model-of-settings"}'));
+        self::assertNull(ModelAtHand::otherwise($this->models->route('chat'), 'hello'));
+
+        $this->http->queue(HttpResponse::make(401, '{}'), HttpResponse::make(503, '{}'));
+        $silent = null;
+        $this->written(function () use (&$silent): void {
+            $silent = ModelAtHand::otherwise($this->models->route('chat'), 'hello');
+        });
+        self::assertInstanceOf(IntentOutcome::class, $silent);
+        self::assertSame([self::KEY_REFUSED, 'gemini'], [$silent->message, $silent->providerName]);
+    }
+
+    #[Test]
+    public function what_a_model_can_do_goes_by_the_first_choice_and_its_limits_reach_the_reserves(): void
+    {
+        $alone = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'anthropic');
+        $withClaude = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'remote_ollama');
+        $withOllama = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', '');
+        $this->set('LLM_BACKEND', 'anthropic');
+        $claude = $this->models->route('chat');
+
+        self::assertSame(['gemini', 'gemini', 'gemini', 'anthropic'], array_map(static fn (LlmProviderInterface $model): string => ModelAtHand::first($model)->name(), [$alone, $withClaude, $withOllama, $claude]));
+        // Ollama takes no tools: it would never be asked for a turn that offers some.
+        self::assertSame([true, true, false, false], array_map(ModelAtHand::takesSkills(...), [$alone, $withClaude, $withOllama, $claude]));
+
+        $this->http->queue(HttpResponse::make(503, '{}'), $hi = HttpResponse::make(200, '{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}'), $hi);
+        ModelAtHand::limited($withClaude, 7, 0, 99)->complete(new LlmRequest('', 'hello'));
+        ModelAtHand::limited($claude, 7, 0, 99)->complete(new LlmRequest('', 'hello'));
+        /** @var list<array{generationConfig?: array{maxOutputTokens?: int}, max_tokens?: int}> $sent */
+        $sent = array_map(static fn (HttpRequest $request): mixed => json_decode((string) $request->body, true), $this->http->recorded());
+        self::assertSame([99, 99, 2000], [$sent[0]['generationConfig']['maxOutputTokens'] ?? null, $sent[1]['max_tokens'] ?? null, $sent[2]['max_tokens'] ?? null], 'Claude alone keeps its own');
+    }
+
+    #[Test]
+    public function an_answer_of_the_first_choice_is_told_from_one_of_a_reserve(): void
+    {
+        $alone = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'anthropic');
+        $two = $this->models->route('chat');
+        $this->set('LLM_FALLBACK', 'gemini:another');
+        $ofOneProvider = $this->models->route('chat');
+        [$hi, $no] = [HttpResponse::make(200, '{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}'), HttpResponse::make(400, '{}')];
+        $this->http->queue($hi, $hi, $no, HttpResponse::make(200, '{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}'), $no, $hi);
+        $whose = [];
+        foreach ([$alone, $two, $two, $ofOneProvider] as $model) {
+            $answer = $model->complete(new LlmRequest('', 'hello'));
+            $whose[] = [$answer->servedBy, $answer->success, ModelAtHand::firstAnswered($model, $answer)];
+        }
+
+        self::assertSame([[null, true, true], ['gemini:model-of-settings', true, true], ['anthropic:model-of-settings', true, false], ['gemini:another', true, false]], $whose);
     }
 
     /** One that knows no connections says yes or no, and no more. */

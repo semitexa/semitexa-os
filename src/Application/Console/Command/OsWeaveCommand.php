@@ -55,8 +55,8 @@ final class OsWeaveCommand extends BaseCommand
             foreach ($result['detail'] as $line) {
                 $output->writeln('  ' . $line);
             }
-            if ($result['status'] === 'llm-unreachable') {
-                $output->writeln('<error>LLM provider unreachable — cursor untouched, batch will retry.</error>');
+            if (str_starts_with($result['status'], 'llm-')) {
+                $output->writeln('<error>No model gave a graph for this batch — cursor untouched, batch will retry.</error>');
 
                 return Command::FAILURE;
             }
