@@ -17,6 +17,8 @@ enum ModelConnectionRefusal: string
     case NotAnAddress = 'not-an-address';
     /** A key goes to a host outside only over https. */
     case KeyOverHttp = 'key-over-http';
+    /** The provider asks for a key there, and a connection of this kind has none. */
+    case AsksForAKey = 'asks-for-a-key';
     case NoModel = 'no-model';
     /** Names {model}. */
     case NotAModel = 'not-a-model';
@@ -62,7 +64,7 @@ enum ModelConnectionRefusal: string
         return match ($this) {
             self::NoName, self::LongName => 'name',
             self::NoSuchProvider => 'provider',
-            self::NoAddress, self::NotAnAddress, self::KeyOverHttp => 'address',
+            self::NoAddress, self::NotAnAddress, self::KeyOverHttp, self::AsksForAKey => 'address',
             self::NoModel, self::NotAModel, self::TooManyModels, self::ModelUnknown => 'models',
             self::NoKey, self::KeyOfAnotherAddress, self::KeyDoesNotOpen, self::NotAKey, self::KeyRefused => 'apiKey',
             default => '',

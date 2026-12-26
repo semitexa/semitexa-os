@@ -29,6 +29,7 @@
     // The same, read out as well: by the one element that is there all the time, whatever is shown.
     function tell(hint, text, cls) { told(hint, text, cls); by('spoken').textContent = text || ''; }
     function type(name) { return data.types.find(function (t) { return t.name === name; }) || { name: name, title: name, address: '', model: '', needsKey: true }; }
+    function takesKey(t) { return t.needsKey || t.keyIsOptional === true; }
 
     function fact(c) { return [c.title, c.models.join(', '), c.address].filter(Boolean).join(' · '); }
 
@@ -54,7 +55,7 @@
         };
         acts.append(button(say('check'), 'quiet', function () { done('check', say('asking')); }));
         if (!c.inUse) acts.append(button(say('use'), 'quiet', function () { done('use', say('asking')); }));
-        if (type(c.provider).needsKey) acts.append(button(say('change-key'), 'quiet', function () { edit(c, 'apiKey'); }));
+        if (type(c.provider).needsKey || c.hasKey) acts.append(button(say('change-key'), 'quiet', function () { edit(c, 'apiKey'); }));
         acts.append(button(say('change'), 'quiet', function () { edit(c, 'name'); }));
         acts.append(button(say('remove'), 'quiet', function () {
             var next = data.connections[i + 1], sure = el('div', 'acts');
@@ -64,7 +65,7 @@
             told(hint); acts.replaceWith(sure); yes.focus();
         }));
         box.append(head, el('div', 'fact', fact(c)));
-        if (type(c.provider).needsKey) box.append(el('div', 'fact' + (c.broken ? ' bad' : ''), c.key));
+        if (takesKey(type(c.provider)) || c.hasKey) box.append(el('div', 'fact' + (c.broken ? ' bad' : ''), c.key));
         box.append(acts, hint);
         return box;
     }
@@ -95,13 +96,14 @@
     function suited() {
         by('form-title').textContent = open.id ? say('changing', { name: open.name }) : say('adding');
         var t = type(by('provider').value), same = open.id && open.provider === t.name && (by('address').value.trim().replace(/\/+$/, '') || t.address) === (open.address || t.address);
-        by('key-field').hidden = !t.needsKey;
+        by('key-field').hidden = !takesKey(t);
         by('name').placeholder = t.title;
         by('models').placeholder = t.model;
-        by('address').placeholder = t.address || 'http://192.168.1.10:11434';
+        by('address').placeholder = t.address || t.addressExample || '';
         hint('provider', ''); hint('name', '');
-        hint('apiKey', !open.id ? say('key-new') : !same ? say('key-again') : open.broken ? open.key : open.key + ' ' + say('key-stays'));
-        hint('models', say('models-hint'));
+        var free = t.needsKey ? '' : ' ' + say('key-optional'); // whoever runs the service decides whether one is needed
+        hint('apiKey', !open.id ? say('key-new') + free : !same ? say('key-again') + free : open.broken ? open.key : open.key + (open.hasKey ? ' ' + say('key-stays') : ''));
+        hint('models', say('models-hint') + (t.model ? ' ' + say('models-own') : ''));
         hint('address', t.address ? say('address-own', { address: t.address }) : say('address-needed'));
     }
     function hint(field, text) { if (!by(field).hasAttribute('aria-invalid')) told(by(field + '-hint'), text); }
@@ -119,7 +121,7 @@
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
         var t = type(by('provider').value), name = by('name').value.trim() || t.title;
-        var fields = { id: open.id || '', revision: open.revision || 0, name: name, provider: t.name, address: by('address').value, models: by('models').value.trim() || t.model, apiKey: t.needsKey ? by('apiKey').value : '' };
+        var fields = { id: open.id || '', revision: open.revision || 0, name: name, provider: t.name, address: by('address').value, models: by('models').value.trim() || t.model, apiKey: takesKey(t) ? by('apiKey').value : '' };
         busy(form, true); tell(by('form-hint'), say('asking'));
         var a = await send('/os/app/providers/save', fields);
         busy(form, false);
