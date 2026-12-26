@@ -182,6 +182,9 @@ final class OsEditorRoleSurfaceTest extends TestCase
             \Semitexa\Os\Application\Payload\Request\PromptsHistoryPayload::class,
             // verify:accept-test-change the process panel left this list: every role sees its own processes (tk-os-editor-sees-own-processes); OsMemberRoleSurfaceTest pins who opens it
             \Semitexa\Os\Application\Payload\Request\UpdatesAppPayload::class,
+            \Semitexa\Os\Application\Payload\Request\ProvidersAppPayload::class,
+            \Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload::class,
+            \Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload::class,
             \Semitexa\Os\Application\Payload\Request\WeaveGraphPayload::class,
             \Semitexa\Os\Application\Payload\Request\WeaveNodeSavePayload::class,
         ] as $class) {

@@ -1,0 +1,67 @@
+{#
+ # The AI providers window (ProvidersAppHandler): the connections to model providers and, in their place while one is
+ # added or changed, its form. js/providers-app.js draws the list from #providers-data and sends what is asked for.
+ # A key is typed here and sent from here; nothing that comes to the page holds one.
+ #}
+{% extends '@project-layouts-Os/layouts/window.html.twig' %}
+
+{% block head_extra %}
+<style>
+  .os-app.part{min-height:0;padding:0;background:none}
+  .part[hidden],.part [hidden]{display:none}
+  .part [ui-zone=middle]{display:flex;flex-direction:column;gap:14px;padding:20px 24px}
+  .part [ui-zone=bottom]{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .part .sub{margin:0}
+  .part .card{display:flex;flex-direction:column;gap:8px}
+  .part .card header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .part .card h2{font-size:17px;overflow-wrap:anywhere}
+  .part .fact{font-size:14px;color:var(--os-text-mute);overflow-wrap:anywhere}
+  .part .fact.bad,.part .hint.err{color:var(--os-danger)}
+  .part .tag{padding:2px 10px;border-radius:20px;font-size:13px;font-weight:600;background:rgba(var(--accent-rgb),.16);color:var(--os-text)}
+  .part .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}
+  .part .acts span{flex:1 0 100%}
+  .part .field{display:flex;flex-direction:column;gap:6px;max-width:560px}
+  .part textarea{padding:10px 14px;resize:vertical}
+  .part .hint{font-size:13px;color:var(--os-text-mute);overflow-wrap:anywhere}
+  .part .hint:empty{display:none}
+  .part .hint.ok{color:var(--os-ok)}
+  .spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style>
+{% endblock %}
+
+{% block main %}
+{{ asset_require('platform-ui:css:zones') }}
+{% if refused %}
+<p ui-text="muted" style="margin:0;" role="alert">{{ words['refused.not-the-owner'] }}</p>
+{% else %}
+<div class="spoken" id="spoken" role="status"></div>
+<section id="providers-list" class="os-app part" ui-zones>
+    <div ui-zone="middle">
+        <h1>{{ title }}</h1>
+        <p class="sub" id="lead">{{ words.lead }}</p>
+        <p class="sub" id="none" hidden>{{ words.none }}</p>
+        <div class="hint" id="note"></div>
+        <div id="connections" sx-layout="stack" sx-gap="4"></div>
+    </div>
+    <div ui-zone="bottom"><button type="button" id="add">{{ words.add }}</button></div>
+</section>
+<form id="connection-form" class="os-app part" ui-zones hidden novalidate autocomplete="off">
+    <div ui-zone="middle">
+        <h1 id="form-title" tabindex="-1"></h1>
+        <div class="field"><label for="provider">{{ words.provider }}</label><select id="provider" aria-describedby="provider-hint"></select><div class="hint" id="provider-hint"></div></div>
+        <div class="field"><label for="name">{{ words.name }}</label><input id="name" maxlength="60" spellcheck="false" aria-describedby="name-hint"><div class="hint" id="name-hint"></div></div>
+        <div class="field" id="key-field"><label for="apiKey">{{ words.key }}</label><input id="apiKey" type="password" spellcheck="false" autocomplete="off" data-1p-ignore data-lpignore="true" aria-describedby="apiKey-hint"><div class="hint" id="apiKey-hint"></div></div>
+        <div class="field"><label for="models">{{ words.models }}</label><textarea id="models" rows="3" spellcheck="false" autocapitalize="off" aria-describedby="models-hint"></textarea><div class="hint" id="models-hint"></div></div>
+        <div class="field"><label for="address">{{ words.address }}</label><input id="address" inputmode="url" spellcheck="false" autocapitalize="off" aria-describedby="address-hint"><div class="hint" id="address-hint"></div></div>
+    </div>
+    <div ui-zone="bottom">
+        <button type="submit" id="save">{{ words.save }}</button>
+        <button type="button" class="quiet" id="cancel">{{ words.cancel }}</button>
+        <span class="hint" id="form-hint"></span>
+    </div>
+</form>
+<script type="application/json" id="providers-data">{{ data|raw }}</script>
+{{ scriptWords|raw }}
+<script src="{{ asset('js/providers-app.js', 'os') }}" defer></script>
+{% endif %}
+{% endblock %}

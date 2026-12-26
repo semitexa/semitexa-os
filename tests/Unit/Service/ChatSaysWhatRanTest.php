@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Tests\Unit\Service;
 
 require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+require_once __DIR__ . '/../../Fixtures/PlayedModel.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -29,6 +30,9 @@ use Semitexa\Core\Tool\ToolCall;
 use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolResult;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Domain\Model\LlmRequest;
+use Semitexa\Llm\Domain\Model\LlmResponse;
 use Semitexa\Os\Application\Handler\PayloadHandler\ApproveSkillHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\IntentHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\PipelineHandler;
@@ -42,6 +46,7 @@ use Semitexa\Os\Application\Service\SkillLoopRunner;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Model\IntentOutcome;
 use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
+use Semitexa\Os\Tests\Fixtures\PlayedModel;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Symfony\Component\Console\Application;
 
@@ -212,6 +217,41 @@ final class ChatSaysWhatRanTest extends TestCase
         yield 'an answer' => [['call' => 'final_answer', 'with' => ['message' => 'First is done, second is closed.']], IntentDecision::Answer, 'First is done, second is closed.'];
     }
 
+    /** Gemini calls a skill as a tool; any other model reads of the skills and answers in JSON. */
+    #[Test]
+    public function only_gemini_is_given_the_skills_as_tools(): void
+    {
+        $this->turn(['call' => 'final_answer', 'with' => ['message' => 'Hello.']]);
+        /** @var array{tools?: list<array{functionDeclarations: list<array{name: string}>}>} $sent */
+        $sent = json_decode($this->model->recorded()[0]->body, true, 16, JSON_THROW_ON_ERROR);
+        self::assertContains('sell', array_column($sent['tools'][0]['functionDeclarations'] ?? [], 'name'));
+
+        $asked = [];
+        $runner = $this->runner();
+        (new \ReflectionProperty($runner, 'providers'))->setValue($runner, (new LlmProviderResolver())->withProvider(new PlayedModel(
+            static function (LlmRequest $request) use (&$asked): LlmResponse {
+                $asked[] = $request;
+
+                return new LlmResponse('{"type":"answer","message":"Hello."}', true);
+            },
+        )));
+        self::assertSame('Hello.', self::orchestrated($runner)->message);
+        self::assertSame([[]], array_map(static fn (LlmRequest $request): array => $request->tools, $asked));
+        self::assertStringContainsString('sell', $asked[0]->systemPrompt);
+    }
+
+    /** A proxy at a provider's address quotes a part of the key it was sent, and a person here may be a guest of the site. */
+    #[Test]
+    public function a_model_that_fails_half_way_is_worded_without_what_its_provider_wrote(): void
+    {
+        $outcome = $this->turn(['call' => 'first'], ['fails' => 401]);
+
+        self::assertSame(
+            [IntentDecision::Refuse, "Already done: first.\n\nThe AI provider does not accept the key it is given. The server’s owner can change it in AI providers.", 'The language model gave no answer.', null],
+            [$outcome->decision, $outcome->message, $outcome->reason, $outcome->error],
+        );
+    }
+
     /** @param array<string, mixed> $end */
     #[Test]
     #[DataProvider('endings')]
@@ -292,10 +332,10 @@ final class ChatSaysWhatRanTest extends TestCase
     }
 
     /**
-     * One turn over a manifest of its own, the planner playing $plays in order: a tool call, or a chain in the
-     * text form a planner without tools answers in.
+     * One turn over a manifest of its own, the planner playing $plays in order: a tool call, a chain in the text
+     * form a planner without tools answers in, or a failure with this HTTP status.
      *
-     * @param array{call?: string, with?: array<string, mixed>, chain?: list<array{skill: string, arguments: array<string, mixed>}>} ...$plays
+     * @param array{call?: string, with?: array<string, mixed>, chain?: list<array{skill: string, arguments: array<string, mixed>}>, fails?: int} ...$plays
      */
     private function turn(array ...$plays): IntentOutcome
     {
@@ -304,8 +344,16 @@ final class ChatSaysWhatRanTest extends TestCase
             $part = isset($play['chain'])
                 ? ['text' => json_encode(['type' => 'propose_pipeline', 'steps' => $play['chain']])]
                 : ['functionCall' => ['name' => $play['call'] ?? '', 'args' => $play['with'] ?? []]];
-            $this->model->queue(HttpResponse::make(200, (string) json_encode(['candidates' => [['content' => ['parts' => [$part]]]]])));
+            $this->model->queue(isset($play['fails'])
+                ? HttpResponse::make($play['fails'], '{"error":{"message":"The key sk-…wxyz is not known"}}')
+                : HttpResponse::make(200, (string) json_encode(['candidates' => [['content' => ['parts' => [$part]]]]])));
         }
+
+        return self::orchestrated($runner);
+    }
+
+    private static function orchestrated(SkillLoopRunner $runner): IntentOutcome
+    {
         $skills = array_map(self::skill(...), array_keys(self::PLAYED));
         $manifest = new ScopedSkillManifest(new SkillManifest('test', '', $skills), SkillLoopRunner::OS_CHANNELS);
         $outcome = (new \ReflectionMethod($runner, 'orchestrate'))->invoke($runner, 'do it', $manifest, '');

@@ -144,16 +144,9 @@ final class SkillLoopRunner
         // By the returned id the memory tells what was said before THIS message.
         $currentTurnId = $this->conversation->append(ConversationStore::ROLE_USER, $intent, ['ref' => $ref]);
 
-        if (!$this->provider()->healthCheck()) {
-            return $this->reply(new IntentOutcome(
-                intent: $intent,
-                decision: IntentDecision::Error,
-                message: OsReplies::say('model.unreachable', [], 'I cannot reach my language model right now. Please try again in a minute.'),
-                error: 'LLM provider is unreachable at ' . $this->provider()->baseUrl()
-                    . '. Ensure Ollama (or your LLM runtime) is running.',
-                providerName: $this->provider()->name(),
-                providerModel: $this->provider()->model(),
-            ), $ref);
+        $silent = ModelAtHand::otherwise($this->provider(), $intent);
+        if ($silent !== null) {
+            return $this->reply($silent, $ref);
         }
 
         return $this->reply($this->orchestrate($intent, $this->manifest($scope), $currentTurnId), $ref);
@@ -727,27 +720,25 @@ final class SkillLoopRunner
      * (Gemini) gets the manifest as native tools and returns a structured call we
      * map directly ({@see PlannerToolSchema}); if it answers with text instead, we
      * fall back to the JSON/text parse. Every other backend uses the JSON contract
-     * — the degraded but proven path.
+     * — the degraded but proven path. A call that failed is worded by {@see ModelAtHand}.
      *
      * @param list<array{role: string, content: string}> $working
      */
     private function plan(string $userMessage, ScopedSkillManifest $manifest, array $working): PlannerResponse
     {
-        if ($this->provider() instanceof GeminiProvider) {
-            $response = $this->completePlanner($this->plannerToolRequest($userMessage, $manifest, $working));
-            if ($response->toolCall !== null) {
-                return (new PlannerToolSchema())->mapToolCall($response->toolCall, $manifest);
-            }
-
-            // No tool call — the model replied with text. Parse it as it stands
-            // (a plain answer, or the legacy JSON contract if it emitted one).
-            return (new Planner())->parseResponse($response, manifest: $manifest);
+        $response = $this->completePlanner($this->provider() instanceof GeminiProvider
+            ? $this->plannerToolRequest($userMessage, $manifest, $working)
+            : $this->plannerRequest($userMessage, $manifest, $working));
+        if (!$response->success) {
+            return ModelAtHand::failed($this->provider(), $response);
+        }
+        if ($response->toolCall !== null) {
+            return (new PlannerToolSchema())->mapToolCall($response->toolCall, $manifest);
         }
 
-        return (new Planner())->parseResponse(
-            $this->completePlanner($this->plannerRequest($userMessage, $manifest, $working)),
-            manifest: $manifest, // lets the parser salvage `{"type":"<skill-name>"}` model drift
-        );
+        // Text: a plain answer, or the JSON contract. The manifest lets the parser
+        // salvage `{"type":"<skill-name>"}` model drift.
+        return (new Planner())->parseResponse($response, manifest: $manifest);
     }
 
     /**

@@ -134,6 +134,21 @@ final class SettingsSessionsTest extends TestCase
     }
 
     #[Test]
+    public function the_security_activity_says_what_was_done_with_a_connection_to_a_model_provider(): void
+    {
+        $laptop = $this->signIn('alice', 'Firefox on Linux');
+        foreach (['added', 'changed', 'key_changed', 'used', 'removed', 'of a later release'] as $did) {
+            $this->journal->record('alice', 'default', SecurityEventKind::ModelConnection, '', new \DateTimeImmutable(), ['did' => $did, 'name' => 'Main <b>', 'provider' => 'gemini']);
+        }
+
+        preg_match_all('~<li><span class="what">([^<]+): Main &lt;b&gt;<span class="when">~', $this->settings($laptop), $said);
+        self::assertEqualsCanonicalizing([
+            'You connected an AI provider', 'You changed a connection to an AI provider', 'You changed the key of an AI provider',
+            'You chose which AI provider is used', 'You removed a connection to an AI provider', 'A connection to an AI provider changed',
+        ], $said[1]);
+    }
+
+    #[Test]
     public function the_page_is_never_kept_by_the_browser_and_an_issued_password_sees_no_records(): void
     {
         $laptop = $this->signIn('alice', 'Firefox on Linux');

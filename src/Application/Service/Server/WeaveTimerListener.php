@@ -65,7 +65,7 @@ final class WeaveTimerListener implements ServerLifecycleListenerInterface
         if (self::$timerId !== 0) {
             return; // already armed in this worker
         }
-        if (!OsAssistant::isOn()) {
+        if (OsAssistant::isOff()) {
             return; // no assistant on this install: nothing reaches for a model
         }
         if (strtolower((string) Environment::getEnvValue('OS_WEAVER')) === 'off') {
@@ -77,6 +77,9 @@ final class WeaveTimerListener implements ServerLifecycleListenerInterface
         self::$timerId = Timer::tick(
             self::TICK_INTERVAL_MS,
             static function () use ($weaver, $tenants): void {
+                if (!OsAssistant::isOn()) {
+                    return; // no model is set up yet; one that is connected later is asked from the next beat on
+                }
                 // One weave pass per tenant, each under its own bound context —
                 // so tenant-scoped conversation reads + graph writes stay isolated.
                 $tenants->eachTenant(static function () use ($weaver): void {

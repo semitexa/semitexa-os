@@ -6,8 +6,11 @@ namespace Semitexa\Os\Tests\Unit\Service;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
+use Semitexa\Llm\Domain\Model\LlmConnection;
 use Semitexa\Os\Application\Service\ProviderHealthCache;
+use Semitexa\Os\Tests\Fixtures\HasModelConnections;
 
 /**
  * The shell's status dot must not cost a network round trip per boot.
@@ -19,6 +22,8 @@ use Semitexa\Os\Application\Service\ProviderHealthCache;
  */
 final class ProviderHealthCacheTest extends TestCase
 {
+    use HasModelConnections;
+
     #[Test]
     public function a_burst_of_boots_costs_one_call(): void
     {
@@ -107,6 +112,35 @@ final class ProviderHealthCacheTest extends TestCase
         self::assertFalse($cache->isHealthy($remote, 1_000.0), 'the remote host must be asked, not answered for');
         self::assertSame(1, $local->calls);
         self::assertSame(1, $remote->calls);
+    }
+
+    /** One account's good key is no evidence about another's, nor a key about the one it replaced; what is remembered holds neither. */
+    #[Test]
+    public function two_connections_to_one_address_are_two_facts(): void
+    {
+        $this->emptyDatabase();
+        $this->set('LLM_BACKEND', 'gemini');
+        try {
+            $this->worker();
+            $shared = $this->models->provider();
+        } finally {
+            $this->restoreEnvironment();
+        }
+        self::assertInstanceOf(\Semitexa\Llm\Application\Service\GeminiProvider::class, $shared);
+        $with = static fn (string $key, ?string $owner, string $revision): LlmProviderInterface => $shared->withConnection(new LlmConnection('c1', 'gemini', 'Main', ['one'], 'https://ai.example.com', $key, $owner, $revision));
+        $good = HttpResponse::make(200, '{"name":"models/one"}');
+        $this->http->queue($good, HttpResponse::make(401, '{}'), $good, HttpResponse::make(401, '{}'));
+        $cache = new ProviderHealthCache();
+
+        foreach ([1_000.0, 1_001.0] as $now) {
+            self::assertTrue($cache->isHealthy($with('made-up-key', null, '1'), $now));
+            self::assertFalse($cache->isHealthy($with('made-up-key', null, '2'), $now), 'its key was changed');
+            self::assertTrue($cache->isHealthy($with('made-up-key', 'site-a', '1'), $now), 'another site\'s');
+            self::assertFalse($cache->isHealthy($shared, $now), 'the settings\' own');
+        }
+
+        self::assertCount(4, $this->http->recorded());
+        self::assertSame(0, substr_count(print_r((new \ReflectionProperty(ProviderHealthCache::class, 'answers'))->getValue($cache), true), 'made-up-key'));
     }
 
     /**

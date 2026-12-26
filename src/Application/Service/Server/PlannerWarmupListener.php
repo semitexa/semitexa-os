@@ -62,7 +62,7 @@ final class PlannerWarmupListener implements ServerLifecycleListenerInterface
             // the loop never ends. The first real turn pays the prefill instead.
             return;
         }
-        if (!OsAssistant::isOn()) {
+        if (OsAssistant::isOff()) {
             return; // no assistant on this install: nothing reaches for a model
         }
         if (self::$armed) {
@@ -72,7 +72,9 @@ final class PlannerWarmupListener implements ServerLifecycleListenerInterface
 
         $loop = $this->loop;
         Timer::after(self::WARMUP_DELAY_MS, static function () use ($loop): void {
-            $loop->warmPlanner();
+            if (OsAssistant::isOn()) {
+                $loop->warmPlanner();
+            }
         });
     }
 

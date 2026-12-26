@@ -1,0 +1,382 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { expect, type FrameLocator, type Locator, type Page, test } from '@playwright/test';
+import { closeKeptWindows, openLauncher, signIn } from './support/shell';
+
+/**
+ * tk-os-model-connections-window: the server's owner connects model providers in a window of the OS. The provider is
+ * played here, on an address of this machine that the site can reach, and the keys are made up.
+ */
+const KEY = 'made-up-key-of-a-browser-test';
+const NEW_KEY = 'made-up-key-that-came-later';
+const WRONG_KEY = 'made-up-key-nobody-gave';
+const ANSWER = `The played provider says hello for the time ${Date.now()}.`; // the chat keeps what it said to an earlier run
+
+let provider: Server;
+let address = '';
+/** What the provider was asked, and with which key. */
+let asked: { path: string; key: string }[] = [];
+/** What its answers wait for. */
+let ready: Promise<void> | null = null;
+
+/** From now on the provider thinks, until what this gives back is called. */
+function think(): () => void {
+    let answer = () => {};
+    ready = new Promise((done) => { answer = done; });
+
+    return () => { ready = null; answer(); };
+}
+
+test.beforeAll(async () => {
+    provider = createServer(async (request, response) => {
+        const path = request.url ?? '';
+        const key = String(request.headers['x-goog-api-key'] ?? '');
+        asked.push({ path, key });
+        await ready;
+        const model = /^\/models\/([^/:]+)/.exec(path)?.[1] ?? '';
+        const [status, said] = ![KEY, NEW_KEY].includes(key) ? [401, { error: { message: `API key not valid: ${key}` } }]
+            : !['e2e-one', 'e2e-two'].includes(model) ? [404, { error: { message: 'no such model' } }]
+            : path.endsWith(':generateContent') ? [200, { candidates: [{ content: { role: 'model', parts: [{ text: ANSWER }] }, finishReason: 'STOP' }] }]
+            : [200, { name: `models/${model}` }];
+        response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(said));
+    });
+    const here = Object.values(networkInterfaces()).flat().find((one) => one?.family === 'IPv4' && !one.internal)!.address;
+    await new Promise<void>((done) => { provider.listen(0, here, done); });
+    address = `http://${here}:${(provider.address() as AddressInfo).port}`;
+});
+test.afterAll(() => new Promise<void>((done) => { provider.close(() => done()); provider.closeAllConnections(); }));
+
+// The connections are the server's own, one list for everybody: these cases take turns.
+test.describe.configure({ mode: 'serial' });
+test.beforeEach(async ({ page }) => {
+    await signIn(page);
+    await clear(page);
+    asked = [];
+    ready = null;
+});
+test.afterEach(({ page }) => clear(page));
+
+type Shown = { id: string; revision: number; name: string; broken: boolean; key: string };
+
+/** What the window would ask for itself. */
+async function ask(page: Page, path: string, body: object): Promise<Shown[]> {
+    return page.evaluate(async ([url, fields]) => {
+        const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
+        const answer = await fetch(url as string, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify(fields) });
+        const said = await answer.json();
+        if (!answer.ok) throw new Error(`${answer.status} ${said.error}`);
+
+        return said.connections;
+    }, [`/os/app/providers/${path}`, body] as const);
+}
+
+const connect = (page: Page, name: string): Promise<Shown[]> => ask(page, 'save', { name, provider: 'gemini', address, models: 'e2e-one', apiKey: KEY });
+
+/** No connection of these cases is left, also not one of a run that was stopped half way. */
+async function clear(page: Page): Promise<void> {
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const there: Shown[] = await page.locator('#providers-data').evaluate((data) => JSON.parse(data.textContent!).connections);
+    for (const { id, revision } of there.filter(({ name }) => name.startsWith('E2E '))) await ask(page, 'act', { act: 'remove', id, revision });
+}
+
+const parts = (at: Page | FrameLocator) => ({
+    note: at.locator('#note'),
+    spoken: at.locator('#spoken'),
+    add: at.getByRole('button', { name: 'Add a connection' }),
+    cards: at.locator('#connections article'),
+    card: (name: string) => at.locator('#connections article', { has: at.getByRole('heading', { name, exact: true }) }),
+    title: at.locator('#form-title'),
+    kind: at.getByLabel('Provider'),
+    name: at.getByLabel('Name'),
+    key: at.getByLabel('API key'),
+    models: at.getByLabel('Models'),
+    address: at.getByLabel('Address'),
+    save: at.getByRole('button', { name: 'Check and save' }),
+    cancel: at.getByRole('button', { name: 'Cancel' }),
+    hint: (field: string) => at.locator(`#${field}-hint`),
+});
+
+/** The desktop with one window: this app's, opened from the launcher. */
+async function openApp(page: Page): Promise<Locator> {
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+    await page.locator('.os-launcher-default [data-act="open-dialog"][data-skill="Providers"]').first().click();
+    const win = page.locator('#wm-layer .os-win');
+    await expect(win).toHaveCount(1, { timeout: 10_000 });
+    await expect(parts(win.frameLocator('iframe')).add).toBeVisible({ timeout: 15_000 });
+
+    return win;
+}
+
+test('a provider is asked before a connection is stored, and its key is seen nowhere again', async ({ page }) => {
+    const answers: Promise<string>[] = [];
+    page.on('response', (response) => { if (response.url().includes('/os/app/providers')) answers.push(response.text()); });
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, cards, card, title, kind, name, key, models, address: where, save, hint } = parts(at);
+    await expect(at.getByText('Nothing is connected yet.')).toBeVisible();
+
+    await add.click();
+    await expect(title).toHaveText('New connection');
+    await expect(kind).toBeFocused();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await name.fill('E2E Main');
+    await key.fill(WRONG_KEY);
+    await models.fill('e2e-one\ne2e-three');
+    await where.fill(`${address}/`);
+    await save.click();
+    await expect(hint('apiKey')).toHaveText('The provider does not accept this key.');
+    await expect(key).toBeFocused();
+    await expect(key).toHaveAttribute('aria-invalid', 'true');
+
+    await key.fill(KEY);
+    await expect(key).not.toHaveAttribute('aria-invalid');
+    await save.click();
+    await expect(hint('models')).toHaveText('The provider does not find “e2e-three”. Check its name and, if you gave one, the address.');
+    await expect(cards).toHaveCount(0);
+
+    await models.fill('e2e-one\ne2e-two');
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is connected.');
+    await expect(key).toHaveValue(''); // nor is it left in the form that is put away
+    await expect(card('E2E Main').locator('.tag')).toHaveText('In use');
+    await expect(card('E2E Main')).toContainText(`Google Gemini · e2e-one, e2e-two · ${address}`);
+    await expect(card('E2E Main')).toContainText(/The key was set .+ by .+\./);
+    expect(asked.slice(-2)).toEqual([{ path: '/models/e2e-one', key: KEY }, { path: '/models/e2e-two', key: KEY }]);
+
+    // Neither what the site answered nor what is on the page holds it, here and after the page is loaded again.
+    await holdsNoKey(at);
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    await holdsNoKey(page);
+    const said = await Promise.all(answers);
+    expect(said.length).toBeGreaterThan(4);
+    expect(said.filter((body) => body.includes(KEY) || body.includes(WRONG_KEY))).toEqual([]);
+});
+
+/** Its card and its form say that there is a key and since when, and that is all there is of it. */
+async function holdsNoKey(at: Page | FrameLocator): Promise<void> {
+    const { card, key, hint, cancel } = parts(at);
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(key).toHaveValue('');
+    await expect(hint('apiKey')).toHaveText(/^The key was set .+ Leave this empty to keep it\.$/);
+    expect(await at.locator('html').evaluate((html, secret) => html.outerHTML.includes(secret), KEY)).toBe(false);
+    await cancel.click();
+}
+
+test('a new key that is refused leaves the old one at work', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { note, spoken, card, key, save, hint, cancel } = parts(page);
+    const main = card('E2E Main');
+
+    await main.getByRole('button', { name: 'Change the key' }).click();
+    await expect(key).toBeFocused();
+    await key.fill(WRONG_KEY);
+    await save.click();
+    await expect(hint('apiKey')).toHaveText('The provider does not accept this key.');
+    await cancel.click();
+    await main.getByRole('button', { name: 'Check' }).click();
+    const good = 'The provider accepts the key and knows the models. Whether the account has credit left, a check does not show.';
+    await expect(main.locator('.hint')).toHaveText(good);
+    await expect(spoken).toHaveText(good);
+    await expect(main.getByRole('button', { name: 'Check' })).toBeFocused();
+    expect(asked.at(-1)).toEqual({ path: '/models/e2e-one', key: KEY });
+
+    await main.getByRole('button', { name: 'Change the key' }).click();
+    await key.fill(NEW_KEY);
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” works with the new key.');
+    asked = [];
+    await main.getByRole('button', { name: 'Check' }).click();
+    await expect(main.locator('.hint')).toHaveText(good);
+    expect(asked).toEqual([{ path: '/models/e2e-one', key: NEW_KEY }]);
+
+    // Another address is somebody else's: it is not sent the key that was given for this one.
+    asked = [];
+    await main.getByRole('button', { name: 'Edit' }).click();
+    await parts(page).address.fill(`${address}/elsewhere`);
+    await expect(hint('apiKey')).toHaveText('For another provider or address the key has to be given again.');
+    await save.click();
+    await expect(hint('apiKey')).toHaveText('The stored key was given for another provider or address, and is sent nowhere else. Paste the key for this one.');
+    expect(asked).toEqual([]);
+});
+
+test('one of two is chosen, and removing one says what is used after it', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await connect(page, 'E2E Second');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { note, cards, card } = parts(page);
+    await expect(cards.getByRole('heading')).toHaveText(['E2E Main', 'E2E Second']);
+
+    await card('E2E Second').getByRole('button', { name: 'Use' }).click();
+    await expect(cards.getByRole('heading')).toHaveText(['E2E Second', 'E2E Main']);
+    await expect(cards.locator('.tag')).toHaveCount(1);
+    await expect(card('E2E Second').locator('.tag')).toHaveText('In use');
+    await expect(card('E2E Second').locator('.hint')).toHaveText('“E2E Second” is in use now.');
+    await expect(card('E2E Second').getByRole('button', { name: 'Check' })).toBeFocused();
+
+    await card('E2E Second').getByRole('button', { name: 'Remove' }).click();
+    await expect(card('E2E Second')).toContainText('Remove “E2E Second” together with its key? After that “E2E Main” is used.');
+    await expect(card('E2E Second').locator('.hint')).toBeHidden();
+    await card('E2E Second').getByRole('button', { name: 'Keep' }).click();
+    await expect(cards).toHaveCount(2);
+    await card('E2E Second').getByRole('button', { name: 'Remove' }).click();
+    await card('E2E Second').getByRole('button', { name: 'Remove' }).click();
+    await expect(note).toHaveText('“E2E Second” is removed.');
+    await expect(cards.getByRole('heading')).toHaveText(['E2E Main']);
+
+    await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
+    await expect(card('E2E Main')).toContainText('After that the models named in the server’s settings are asked, if there are any.');
+    await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByText('Nothing is connected yet.')).toBeVisible();
+});
+
+test('a form that is late keeps what was typed and says what there is now', async ({ page }) => {
+    const [main] = await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { note, spoken, cards, card, title, name, key, save, hint } = parts(page);
+    const said = page.locator('#form-hint');
+
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await name.fill('E2E Mine');
+    await key.fill(NEW_KEY);
+    // Refused for a reason that is no change of the connection, it says that reason and nothing of a change.
+    await page.route('**/os/app/providers/save', (route) => route.fulfill({ status: 429, json: {} }), { times: 1 });
+    await save.click();
+    await expect(said).toHaveText('Too many changes in one hour. Try again later.');
+    await expect(title).toHaveText('Edit “E2E Main”');
+
+    await ask(page, 'save', { id: main.id, revision: main.revision, name: 'E2E Theirs', provider: 'gemini', address, models: 'e2e-two', apiKey: '' });
+    await save.click();
+    const now = `This connection was changed meanwhile. It is now: E2E Theirs · Google Gemini · e2e-two · ${address}. Save again to put what stands here in its place.`;
+    await expect(said).toHaveText(now);
+    await expect(spoken).toHaveText(now);
+    await expect(title).toHaveText('Edit “E2E Theirs”');
+    await expect(name).toHaveValue('E2E Mine');
+    await expect(key).toHaveValue(NEW_KEY);
+    await expect(save).toBeFocused();
+    await save.click();
+    await expect(note).toHaveText('“E2E Mine” works with the new key.');
+    await expect(cards.getByRole('heading')).toHaveText(['E2E Mine']);
+    await expect(card('E2E Mine')).toContainText(`Google Gemini · e2e-one · ${address}`);
+
+    // One that is gone is added anew, with the key that has to be given then.
+    await card('E2E Mine').getByRole('button', { name: 'Edit' }).click();
+    await name.fill('E2E Again');
+    const [mine] = await ask(page, 'act', { act: 'check', id: main.id });
+    await ask(page, 'act', { act: 'remove', id: mine.id, revision: mine.revision });
+    await save.click();
+    await expect(said).toHaveText('This connection was removed meanwhile. Save again to add it anew.');
+    await expect(title).toHaveText('New connection');
+    await expect(hint('apiKey')).toHaveText('It is checked with the provider, stored encrypted and never shown again.');
+    await key.fill(KEY);
+    await save.click();
+    await expect(note).toHaveText('“E2E Again” is connected.');
+
+    // Nor is one put to use that is not what its card shows.
+    const [, second] = await connect(page, 'E2E Second');
+    await page.reload({ waitUntil: 'load' });
+    await ask(page, 'save', { id: second.id, revision: second.revision, name: 'E2E Other', provider: 'gemini', address, models: 'e2e-two', apiKey: '' });
+    await card('E2E Second').getByRole('button', { name: 'Use' }).click();
+    await expect(card('E2E Other').locator('.hint')).toHaveText('This connection was changed meanwhile, so nothing was done. The list shows what it is now.');
+    await expect(cards.getByRole('heading')).toHaveText(['E2E Again', 'E2E Other']);
+});
+
+test('while the provider is asked nothing else can be pressed, and what it says is read out', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await connect(page, 'E2E Second');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { note, spoken, card, key } = parts(page);
+    const stopped = (part: string) => page.locator(`${part} button`).evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled));
+
+    let answer = think();
+    await card('E2E Second').getByRole('button', { name: 'Check' }).click();
+    await expect(page.locator('#connections .hint').filter({ hasText: 'Asking the provider…' })).toHaveCount(1);
+    await expect(spoken).toHaveText('Asking the provider…');
+    expect(await stopped('#providers-list')).toEqual(Array(10).fill(true));
+    answer();
+    await expect(spoken).toHaveText(/^The provider accepts the key/);
+    expect(await stopped('#providers-list')).toEqual(Array(10).fill(false));
+
+    answer = think();
+    await card('E2E Second').getByRole('button', { name: 'Change the key' }).click();
+    await expect(spoken).toHaveText('');
+    await key.fill(NEW_KEY);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#form-hint')).toHaveText('Asking the provider…');
+    await expect(spoken).toHaveText('Asking the provider…');
+    expect(await stopped('#connection-form')).toEqual([true, true]);
+    await expect(page.locator('#connection-form')).toHaveJSProperty('inert', true);
+    answer();
+    await expect(note).toHaveText('“E2E Second” works with the new key.');
+    await expect(spoken).toHaveText('“E2E Second” works with the new key.');
+    await card('E2E Second').getByRole('button', { name: 'Edit' }).click();
+    expect(await stopped('#connection-form')).toEqual([false, false]);
+    await expect(page.locator('#connection-form')).toHaveJSProperty('inert', false);
+});
+
+test('a key that does not open is asked for, not offered to be kept', async ({ page }) => {
+    const [main] = await connect(page, 'E2E Main');
+    const lost = 'The stored key cannot be read: the server’s secret has changed. Paste the key again.';
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    await page.route('**/os/app/providers/act', (route) => route.fulfill({ status: 422, json: { error: lost, connections: [{ ...main, broken: true, key: lost }] } }), { times: 1 });
+    const { card, hint, address: where } = parts(page);
+    await card('E2E Main').getByRole('button', { name: 'Check' }).click();
+    await expect(card('E2E Main').locator('.fact.bad')).toHaveText(lost);
+    await card('E2E Main').getByRole('button', { name: 'Change the key' }).click();
+    await expect(hint('apiKey')).toHaveText(lost);
+    await where.fill(`${address}/elsewhere`);
+    await expect(hint('apiKey')).toHaveText('For another provider or address the key has to be given again.');
+});
+
+test('a half filled form is asked about, and one left empty is not', async ({ page }) => {
+    const win = await openApp(page);
+    const { add, name, title, cancel } = parts(win.frameLocator('iframe'));
+    const question = page.locator('dialog.os-question');
+    await add.click();
+    await name.fill('E2E Half');
+    await win.locator('[data-act="dlg-close"]').click();
+    await expect(question).toContainText('Close without saving?');
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(name).toHaveValue('E2E Half');
+
+    await cancel.click();
+    await add.click();
+    await expect(title).toHaveText('New connection');
+    await expect(name).toHaveValue('');
+    await win.locator('[data-act="dlg-close"]').click();
+    await expect(win).toHaveCount(0);
+    await expect(question).toHaveCount(0);
+});
+
+test('the assistant answers through the connection in use', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(2_100); // every worker knows of it by now
+    asked = [];
+    await page.locator('#intent-input').fill('Say hello, please.');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText(ANSWER).last()).toBeVisible({ timeout: 20_000 });
+    expect(asked.filter(({ path }) => path.endsWith(':generateContent')).map(({ path, key }) => `${path} ${key}`)).toContain(`/models/e2e-one:generateContent ${KEY}`);
+});
+
+test('nothing hangs over the edge of a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { card, name, save } = parts(page);
+    const over = () => page.evaluate(() => [...document.querySelectorAll('.os-window *')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 80)));
+    await expect(card('E2E Main').getByRole('button', { name: 'Remove' })).toBeVisible();
+    expect(await over()).toEqual([]);
+    await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
+    expect(await over()).toEqual([]);
+    await card('E2E Main').getByRole('button', { name: 'Keep' }).click();
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(name).toBeVisible();
+    await expect(save).toBeInViewport();
+    expect(await over()).toEqual([]);
+});

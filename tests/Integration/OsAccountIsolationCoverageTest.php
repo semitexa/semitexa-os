@@ -98,6 +98,9 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Os\\Application\\Payload\\Request\\TerminalRunPayload' => [self::SHARED, 'as the terminal'],
         'Semitexa\\Os\\Application\\Payload\\Request\\QueuesAppPayload' => [self::SHARED, 'the install\'s queues (an operator surface)'],
         'Semitexa\\Os\\Application\\Payload\\Request\\UpdatesAppPayload' => [self::SHARED, 'the install\'s versions and update runs (an operator surface)'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\ProvidersAppPayload' => [self::SHARED, 'the platform\'s connections to model providers, without their keys (an operator surface)'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\ProviderConnectionSavePayload' => [self::SHARED, 'as the connections to model providers'],
+        'Semitexa\\Os\\Application\\Payload\\Request\\ProviderConnectionActPayload' => [self::SHARED, 'as the connections to model providers'],
         // What the site's admins set for everyone.
         'Semitexa\\Os\\Application\\Payload\\Request\\PromptsAppPayload' => [self::SHARED, 'the assistant\'s prompts are the site\'s, edited by its staff'],
         'Semitexa\\Os\\Application\\Payload\\Request\\PromptsHistoryPayload' => [self::SHARED, 'as the prompts'],
