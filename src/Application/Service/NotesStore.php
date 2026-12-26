@@ -24,7 +24,7 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 #[AsService]
 final class NotesStore
 {
-    /** A note is prose, not a file store: 64 KiB is many pages. */
+    /** A note is prose, not a file store: 64 KiB is many pages. Two that go together may make one twice as long. */
     public const MAX_BYTES = 65536;
 
     private const MODULE = 'os';
@@ -32,8 +32,8 @@ final class NotesStore
 
     /**
      * Beside the note, which stays the plain text it always was: {text, turns}, the last save and the number
-     * each page's last one had. One that went under another page's note has {over, under} too: which note
-     * its page had changed, and how many bytes of the text are the other's.
+     * each page's last one had. One that went under another page's note has {under} too: how many bytes of
+     * the text are the other's.
      */
     private const LAST_SAVE = 'notes_last_save';
 
@@ -88,14 +88,15 @@ final class NotesStore
      *
      * @param string $page an id the page made for itself; '' for one that does not number its saves
      * @param string|null $over the {@see version()} of the note the page changed
+     * @param int $heard the last of its saves that the page has the answer to
      * @return string|null the note another page had saved meanwhile, which $typed went under; null: the text was kept
-     * @throws \InvalidArgumentException when the note is longer than {@see MAX_BYTES} with it
+     * @throws \InvalidArgumentException when the text, or the note it would go under, is longer than {@see MAX_BYTES}
      */
-    public function write(string $text, string $page = '', int $turn = 0, ?string $over = null, string $typed = ''): ?string
+    public function write(string $text, string $page = '', int $turn = 0, ?string $over = null, string $typed = '', int $heard = 0): ?string
     {
         self::refuseTooLong($text);
 
-        return $this->save($text, $page, $turn, over: $over, typed: $typed);
+        return $this->save($text, $page, $turn, over: $over, typed: $typed, heard: $heard);
     }
 
     /** $typed after the note there is. The page does the same: js/notes-app.js. */
@@ -131,7 +132,7 @@ final class NotesStore
     }
 
     /** @return string|null another page's note, which $adopts does not go over and $typed went under; null: kept, or left out as overtaken */
-    private function save(string $text, string $page, int $turn, bool $adopts = false, ?string $over = null, string $typed = ''): ?string
+    private function save(string $text, string $page, int $turn, bool $adopts = false, ?string $over = null, string $typed = '', int $heard = 0): ?string
     {
         // One that has no id is another page with every save.
         $page = substr(hash('sha256', $page === '' ? random_bytes(16) : $page), 0, 16);
@@ -140,7 +141,7 @@ final class NotesStore
         for ($try = 0; $try < self::TRIES; $try++) {
             // Before the last save, which is kept before its note is written: a note alone is an older version's.
             $note = !$taken && ($adopts || $over !== null) ? $this->read() : null;
-            /** @var array{text: string, turns: array<string, int>, over?: string, under?: int}|null $last */
+            /** @var array{text: string, turns: array<string, int>, under?: int}|null $last */
             $last = OsPersonalSetting::read($this->settings(), self::MODULE, self::LAST_SAVE, sharedDefault: false);
             if (!$taken) {
                 $turns = $last['turns'] ?? [];
@@ -152,11 +153,17 @@ final class NotesStore
                 if (($turns[$page] ?? $turn) > $turn) {
                     return null; // overtaken on its way
                 }
-                $another = $over === null || $note === null ? null : self::another($note, $own, $over, $last);
+                $another = match (true) {
+                    $over === null, $note === null => null,
+                    !$own => self::version($note) === $over ? null : $note,
+                    // Its own went under another's note. While it has not heard of that, this one goes in its place.
+                    default => isset($last['under']) && $turns[$page] > $heard ? substr($note, 0, $last['under']) : null,
+                };
                 $save = ['text' => $text, 'turns' => array_slice([$page => $turn] + $turns, 0, self::PAGES, true)];
-                if ($over !== null && $another !== null) {
-                    $save = [...$save, 'text' => self::under($another, $typed), 'over' => $over, 'under' => strlen($another)];
-                    self::refuseTooLong($save['text'], 'os.notes.refused.too-long-together');
+                if ($another !== null) {
+                    // The words of a window that has closed are nowhere else: they are refused only by a note that is too long itself.
+                    self::refuseTooLong($another, 'os.notes.refused.too-long-together');
+                    $save = [...$save, 'text' => self::under($another, $typed), 'under' => strlen($another)];
                 }
                 $taken = $this->takeSave($last, $save);
             } elseif (!isset($last['text'])) {
@@ -180,23 +187,8 @@ final class NotesStore
     }
 
     /**
-     * The note of another page that a save over $over has to go under; null when there is none.
-     *
-     * @param array{over?: string, under?: int}|null $last
-     */
-    private static function another(string $note, bool $own, string $over, ?array $last): ?string
-    {
-        if (!$own) {
-            return self::version($note) === $over ? null : $note;
-        }
-
-        // Its own save went under another's note, and it has not heard of that: this one goes in its place.
-        return ($last['over'] ?? null) === $over ? substr($note, 0, $last['under'] ?? 0) : null;
-    }
-
-    /**
-     * @param array{text: string, turns: array<string, int>, over?: string, under?: int}|null $last
-     * @param array{text: string, turns: array<string, int>, over?: string, under?: int} $save
+     * @param array{text: string, turns: array<string, int>, under?: int}|null $last
+     * @param array{text: string, turns: array<string, int>, under?: int} $save
      */
     private function takeSave(?array $last, array $save): bool
     {

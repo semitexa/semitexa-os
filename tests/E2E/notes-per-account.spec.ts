@@ -581,6 +581,15 @@ test('what is typed on a page older than the note goes under the newer one', asy
     expect(saves).toHaveLength(8);
     expect(saves.slice(1).map((save) => save.over)).toEqual(versions.slice(0, -1));
 
+    // Also when the two together are, word for word, the note that was here before.
+    await typed(() => note.fill('head\n\nkeep'));
+    await writeElsewhere(page, 'head');
+    await typed(() => note.fill('head\n\nkeep\nkeep'));
+    await expect(note).toHaveValue('head\n\nkeep');
+    await typed(() => note.fill('new head\n\nkeep'));
+    await expect(note).toHaveValue('new head\n\nkeep');
+    expect(await noteNow(page)).toBe('new head\n\nkeep');
+
     // One that was emptied elsewhere is a newer note too, and nothing stands above what is typed then.
     await writeElsewhere(page, '');
     await typed(() => note.pressSequentially('\nthis alone'));
@@ -593,7 +602,7 @@ test('a page nobody has typed in shows the newer note when somebody comes back t
     await signIn(page);
     const run = Date.now().toString(36);
     const note = page.locator('#n');
-    const caret = () => note.evaluate((box: HTMLTextAreaElement) => [box.selectionStart, box.selectionEnd]);
+    const selected = () => note.evaluate((box: HTMLTextAreaElement) => [box.selectionStart, box.selectionEnd, box.selectionDirection]);
     const comesBack = (how: 'focus' | 'visibilitychange') => page.evaluate((event) => {
         (event === 'focus' ? window : document).dispatchEvent(new Event(event));
     }, how);
@@ -607,20 +616,36 @@ test('a page nobody has typed in shows the newer note when somebody comes back t
         if (r.url().endsWith('/os/notes')) saves.push(r.postDataJSON().text);
     });
 
-    // The caret stays where it is, as long as the text before it is the same.
-    await note.evaluate((box: HTMLTextAreaElement) => { box.setSelectionRange(6, 6); });
+    /** The page has read the note there is, and done what it does with it. */
+    const looked = () => page.waitForFunction(() => (window as unknown as { looks: boolean }).looks === false);
+
+    // What is selected stays so, where nothing has changed, and as long as the text up to there is the same.
+    for (const [from, to] of [[3, `at the desk ${run}`.length], [3, 6]] as const) {
+        await note.evaluate((box: HTMLTextAreaElement, [from, to]) => { box.setSelectionRange(from, to, 'backward'); }, [from, to] as const);
+        looks = 0;
+        await comesBack('focus');
+        await looked();
+        expect(looks).toBe(1);
+        expect(await selected()).toEqual([from, to, 'backward']);
+    }
     await writeElsewhere(page, `at the phone ${run}`);
     await expect(note, 'nobody has come back yet').toHaveValue(`at the desk ${run}`);
+    looks = 0;
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
     await expect(note).toHaveValue(`at the phone ${run}`);
-    expect(await caret()).toEqual([6, 6]);
+    expect(await selected()).toEqual([3, 6, 'backward']);
     expect(looks, 'both come at once').toBe(1);
+    await note.evaluate((box: HTMLTextAreaElement) => { box.setSelectionRange(0, 8); });
+    await writeElsewhere(page, `at the pub ${run}`);
+    await comesBack('visibilitychange');
+    await expect(note).toHaveValue(`at the pub ${run}`);
+    expect((await selected()).slice(0, 2)).toEqual([0, 8]);
     await writeElsewhere(page, `on the tablet ${run}`);
     await comesBack('visibilitychange');
     await expect(note).toHaveValue(`on the tablet ${run}`);
-    expect(await caret()).toEqual(Array(2).fill(`on the tablet ${run}`.length));
+    expect((await selected()).slice(0, 2)).toEqual(Array(2).fill(`on the tablet ${run}`.length));
 
-    // Nobody else's, whoever is signed in by now; nor one read before a save of this page.
+    // Nobody else's, whoever is signed in by now; nor one read before a save of this page, whatever it shows since.
     const answers: ((text: string, account?: string) => Promise<void>)[] = [];
     await page.route('**/os/app/notes', async (route) => {
         const response = await route.fetch();
@@ -630,31 +655,35 @@ test('a page nobody has typed in shows the newer note when somebody comes back t
             await route.fulfill({ response, body: data });
         });
     });
-    const settled = () => page.waitForResponse((r) => r.url().endsWith('/os/app/notes')).then(() => page.waitForTimeout(200));
+    /** The page has the answer to every save. */
+    const stored = () => page.waitForFunction(() => {
+        const page = window as unknown as { going: object | null; stored: string | null; t: HTMLTextAreaElement };
+
+        return page.going === null && page.stored === page.t.value;
+    });
     await comesBack('focus');
     await expect.poll(() => answers.length).toBe(1);
-    let over = settled();
     await answers[0]('somebody else’s', 'another');
-    await over;
+    await looked();
     await expect(note).toHaveValue(`on the tablet ${run}`);
     await comesBack('focus');
     await expect.poll(() => answers.length).toBe(2);
-    await note.fill(`on the tablet ${run}\nmilk`);
-    await expect.poll(() => noteNow(page)).toBe(`on the tablet ${run}\nmilk`);
-    await expect(page.locator('#saved')).toHaveClass('saved show');
-    over = settled();
-    await answers[1](`on the tablet ${run}`);
-    await over;
-    await expect(note).toHaveValue(`on the tablet ${run}\nmilk`);
-    expect(saves.splice(0)).toEqual([`on the tablet ${run}\nmilk`]);
+    for (const text of [`on the tablet ${run}\nmilk`, `on the tablet ${run}`]) {
+        await note.fill(text);
+        await stored();
+        expect(await noteNow(page)).toBe(text);
+    }
+    await answers[1]('written before that');
+    await looked();
+    await expect(note).toHaveValue(`on the tablet ${run}`);
+    expect(saves.splice(0)).toEqual([`on the tablet ${run}\nmilk`, `on the tablet ${run}`]);
 
     // Nor over what was typed while it was on its way.
     await comesBack('focus');
     await expect.poll(() => answers.length).toBe(3);
     await note.fill(`on the tablet ${run}\nmilk, bread`);
-    over = settled();
     await answers[2]('written meanwhile');
-    await over;
+    await looked();
     await expect(note).toHaveValue(`on the tablet ${run}\nmilk, bread`);
     await expect.poll(() => noteNow(page)).toBe(`on the tablet ${run}\nmilk, bread`);
     expect(saves.splice(0)).toEqual([`on the tablet ${run}\nmilk, bread`]);
@@ -667,11 +696,12 @@ test('a page nobody has typed in shows the newer note when somebody comes back t
     await note.fill(`on the tablet ${run}\nmilk\ntea`);
     await comesBack('focus');
     await expect.poll(() => saves.length).toBe(1);
-    await note.fill(`on the tablet ${run}\nmilk`);
+    // Typed back to the text the page knows to be stored.
+    await note.fill(`on the tablet ${run}\nmilk, bread`);
     await comesBack('focus');
     arrive();
     await expect.poll(() => saves.length).toBe(2);
-    await expect.poll(() => noteNow(page)).toBe(`on the tablet ${run}\nmilk`);
+    await expect.poll(() => noteNow(page)).toBe(`on the tablet ${run}\nmilk, bread`);
     expect(looks).toBe(0);
 });
 

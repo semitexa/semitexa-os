@@ -30,7 +30,7 @@ final class NotesSaveHandler implements TypedHandlerInterface
         $text = $payload->getText();
         try {
             if (!$payload->isAdopt()) {
-                $note = $this->notes->write($text, $payload->getPage(), $payload->getTurn(), $payload->getOver(), $payload->getTyped());
+                $note = $this->notes->write($text, $payload->getPage(), $payload->getTurn(), $payload->getOver(), $payload->getTyped(), $payload->getHeard());
                 if ($note !== null) {
                     // Another device's, saved since this page read the note: the page shows both as they are kept.
                     return self::json($resource, 200, ['ok' => true, 'under' => $note, 'version' => NotesStore::version(NotesStore::under($note, $payload->getTyped()))]);

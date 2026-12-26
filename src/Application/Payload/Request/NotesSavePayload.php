@@ -40,6 +40,9 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
 
     private int $turn = 0;
 
+    /** The last of its saves that the page has the answer to: {@see NotesStore::write()}. */
+    private int $heard = 0;
+
     /** Which note the page changed: {@see NotesStore::write()}. */
     private ?string $over = null;
 
@@ -117,6 +120,16 @@ final class NotesSavePayload implements ValidatablePayloadInterface, OsContentSu
     public function setOver(string $over): void
     {
         $this->over = $over;
+    }
+
+    public function getHeard(): int
+    {
+        return $this->heard;
+    }
+
+    public function setHeard(int $heard): void
+    {
+        $this->heard = $heard;
     }
 
     /** @param array<array-key, mixed> $lines */

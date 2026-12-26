@@ -19,7 +19,8 @@ var stored=D.text||'', wanted=stored, going=null, copy=null, adopts=false;
 var base=stored, version=D.version;
 // The last words of a closing window go beside a save on its way, and may come
 // before it: the server keeps the one of this page with the higher number.
-var page=Date.now().toString(36)+Math.random().toString(36).slice(2), turn=0;
+// `heard` is the last one that the page knows the answer to: what the server made of a later one is not in it.
+var page=Date.now().toString(36)+Math.random().toString(36).slice(2), turn=0, heard=0;
 // The double-submit CSRF token (the readable XSRF-TOKEN cookie), echoed as
 // X-CSRF-Token: without it a signed-in POST is answered 403.
 function csrfToken(){var m=document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);return m?decodeURIComponent(m[1]):'';}
@@ -66,7 +67,8 @@ function kept(){return going?(going.last?going.text:null):stored;}
 function mark(){document.documentElement.toggleAttribute('data-unsaved',stored===null||(t.value!==kept()&&alive+size(about(t.value))>=ROOM));}
 function post(save){
   // `account` is whose page this is: the cookies are of whoever is signed in by now.
-  var body=JSON.stringify({text:save.text,lines:save.lines,over:save.over,adopt:save.adopt,account:D.account,page:page,turn:++turn}), bytes=save.last?size(save):0;
+  save.turn=++turn;
+  var body=JSON.stringify({text:save.text,lines:save.lines,over:save.over,adopt:save.adopt,account:D.account,page:page,turn:turn,heard:heard}), bytes=save.last?size(save):0;
   alive+=bytes;
   return fetch('/os/notes',{method:'POST',keepalive:save.last,headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:body})
     .finally(function(){alive-=bytes;});
@@ -82,6 +84,7 @@ async function send(text,last){
   if(going!==save) return; // a later one went in its place
   going=null;
   if(b.ok){
+    heard=save.turn;
     adopts=false;
     forget();
     if('under' in b){
@@ -135,14 +138,15 @@ var looks=false;
 function untouched(){return !going&&t.value===stored;}
 async function look(){
   if(looks||!untouched()) return;
-  var was=version;
+  var was=turn;
   looks=true;
   try{
     var r=await fetch(location.href), b=JSON.parse(new DOMParser().parseFromString(await r.text(),'text/html').getElementById('notes-data').textContent);
-    if(b.account===D.account&&version===was&&untouched()){
-      var at=t.selectionStart, same=b.text.slice(0,at)===stored.slice(0,at);
+    // Read before a save of this page it is an older one, though the page may have the same text again.
+    if(b.account===D.account&&turn===was&&untouched()){
+      var from=t.selectionStart, to=t.selectionEnd, way=t.selectionDirection, same=b.text.slice(0,to)===stored.slice(0,to);
       take(b.text,b.text,b.version);
-      if(same) t.setSelectionRange(at,at);
+      if(same) t.setSelectionRange(from,to,way);
     }
   }catch(e){}
   looks=false;
