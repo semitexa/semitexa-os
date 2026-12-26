@@ -203,6 +203,10 @@ final class ConversationSummaryFoldTest extends TestCase
             ['user -: next', 'assistant -: first', 'user -: next', 'assistant: by itself', 'assistant -: second', 'user -: back'],
             ['user: next', 'assistant: first', 'assistant: by itself', 'user: next', 'assistant: second', 'user: back', self::NONE],
         ];
+        yield 'a request of such a page broke, and the next one was answered' => [
+            ['user -: broke', 'user -: next', 'assistant -: of next'],
+            ['user: broke', self::NONE, 'user: next', 'assistant: of next'],
+        ];
         yield 'the same words twice from such a page, and the second request broke' => [
             ['user -: next', 'assistant -: first', 'user -: next'],
             ['user: next', 'assistant: first', 'user: next', self::NONE],
