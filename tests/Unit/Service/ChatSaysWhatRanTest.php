@@ -77,6 +77,9 @@ final class ChatSaysWhatRanTest extends TestCase
     /** @var list<string> the skills that were run, in order */
     private array $ran = [];
 
+    /** What the desktop kept of its open windows; null = none was ever opened. */
+    private ?string $windows = null;
+
     #[Test]
     public function a_skill_that_failed_is_not_reported_as_run(): void
     {
@@ -170,6 +173,7 @@ final class ChatSaysWhatRanTest extends TestCase
         );
         self::assertSame(['first', 'second'], $this->ran);
         self::assertSame("Already done: first, second.\n\nTool call: sell", $outcome->message);
+        self::assertSame(['first', 'second'], array_column($outcome->done, 'skill'));
     }
 
     #[Test]
@@ -262,6 +266,21 @@ final class ChatSaysWhatRanTest extends TestCase
         $outcome = $this->turn(['call' => 'first'], ['call' => 'second'], $end);
 
         self::assertSame([$decision, $said], [$outcome->decision, $outcome->displayText()]);
+        // The shell does the second half of some skills, and learns here which of them went well.
+        self::assertSame($decision === IntentDecision::Executed ? ['first', 'third'] : ['first'], array_column($outcome->done, 'skill'));
+    }
+
+    #[Test]
+    public function a_window_that_is_open_already_is_asked_about_after_what_ran(): void
+    {
+        $this->windows = (string) json_encode(['dialogs' => [['id' => 'w1', 'skill' => 'Desk', 'title' => 'Desk', 'icon' => null, 'entry' => '/os/app/desk', 'state' => 'normal']]]);
+
+        $outcome = $this->turn(['call' => 'first'], ['call' => 'Desk']);
+
+        self::assertSame(
+            [IntentDecision::DialogExists, "Already done: first.\n\nDesk is already open. Open another, or switch to the one in Focus?", ['first']],
+            [$outcome->decision, $outcome->message, array_column($outcome->done, 'skill')],
+        );
     }
 
     #[Test]
@@ -390,10 +409,12 @@ final class ChatSaysWhatRanTest extends TestCase
             'connectTimeout' => 1, 'contextCache' => false, 'contextCacheTtl' => 1, 'contextCacheMinChars' => 1, 'http' => $this->model,
         ]);
         $settings = $this->createStub(SettingsStoreInterface::class);
+        $desktop = $this->createStub(SettingsStoreInterface::class);
+        $desktop->method('get')->willReturn($this->windows);
         $runner = $this->createWithDependencies(SkillLoopRunner::class, [
             ...$this->osChat($gemini),
             'scopes' => new TenantSkillScope(),
-            'dialogs' => $this->createWithDependencies(OpenDialogStore::class, ['settings' => $settings]),
+            'dialogs' => $this->createWithDependencies(OpenDialogStore::class, ['settings' => $desktop]),
             'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings]),
             // The OS persona reads the site's own settings and graph; what the model is told is not the question here.
             'personas' => new PersonaRegistry($this->createStub(ClassDiscovery::class)),

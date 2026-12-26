@@ -42,6 +42,13 @@ final readonly class IntentOutcome
          * @var list<array{skill: string, arguments: SkillArguments}>
          */
         public array $pipeline = [],
+        /**
+         * The skills that ran in this turn and went well, whatever it ended with: the shell has the second half of
+         * some to do.
+         *
+         * @var list<array{skill: string, arguments: SkillArguments}>
+         */
+        public array $done = [],
     ) {}
 
     public function wasExecuted(): bool
@@ -139,6 +146,7 @@ final readonly class IntentOutcome
                 'model' => $this->providerModel,
             ],
             'pipeline' => $this->pipeline,
+            'done' => $this->done,
         ];
     }
 }

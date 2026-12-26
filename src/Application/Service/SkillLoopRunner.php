@@ -165,6 +165,7 @@ final class SkillLoopRunner
             'surface' => $outcome->surface()->value,
             'ref' => $ref,
             'asked' => $outcome->intent,
+            'done' => array_column($outcome->done, 'skill'),
         ]);
 
         return $outcome;
@@ -318,7 +319,7 @@ final class SkillLoopRunner
      */
     private function orchestrate(string $intent, ScopedSkillManifest $manifest, string $currentTurnId): IntentOutcome
     {
-        $maxSteps = $this->maxAgentSteps();
+        $maxSteps = $budget = $this->maxAgentSteps();
 
         $working = $this->memory->before($currentTurnId, $this->provider()); // summary + verbatim window
         $userMessage = $intent;
@@ -380,9 +381,9 @@ final class SkillLoopRunner
             $executedCalls[] = $call;
 
             $ran = $this->runSkill($skill, $response->arguments, $manifest, $ran);
-            if ($step === $maxSteps && in_array(['role' => ConversationStore::ROLE_ASSISTANT, 'content' => $this->executed($intent, $ran)->displayText()], $working, true)) {
-                // Word for word what an earlier message was told: that one was done again, and this one has no answer yet.
-                $maxSteps++;
+            if ($step === $budget && in_array(['role' => ConversationStore::ROLE_ASSISTANT, 'content' => $this->executed($intent, $ran)->displayText()], $working, true)) {
+                // Word for word what an earlier message was told: that one was done again, and this one has no answer yet. One step more, once.
+                $maxSteps = $budget + 1;
             }
 
             // Fold results into a fresh USER message every step — $working (the
@@ -409,14 +410,12 @@ final class SkillLoopRunner
     private function maxAgentSteps(): int
     {
         $provider = $this->provider();
-        if ($provider instanceof GeminiProvider) {
-            return 5;
-        }
-        if ($provider instanceof RemoteOllamaProvider) {
-            return 2;
-        }
 
-        return 1;
+        return match (true) {
+            $provider instanceof GeminiProvider => 5,
+            $provider instanceof RemoteOllamaProvider => 2,
+            default => 1,
+        };
     }
 
     private ?PromptRenderer $promptRenderer = null;
@@ -492,6 +491,7 @@ final class SkillLoopRunner
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
             pipeline: $steps,
+            done: $ran->done(),
         );
     }
 
@@ -510,6 +510,7 @@ final class SkillLoopRunner
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
             pipeline: $ran->pipeline(),
+            done: $ran->done(),
         );
     }
 
@@ -534,6 +535,7 @@ final class SkillLoopRunner
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
             pipeline: $chain,
+            done: $ran->done(),
         );
     }
 
@@ -572,6 +574,7 @@ final class SkillLoopRunner
                 // entry, so which record is the whole answer.
                 arguments: $applied,
                 pipeline: [['skill' => $entry->name, 'arguments' => $applied]],
+                done: $ran->done(),
             );
         }
 
@@ -594,6 +597,7 @@ final class SkillLoopRunner
             // What it was opened WITH, not what was proposed — see UiSkillDialog.
             arguments: $applied,
             pipeline: [['skill' => $entry->name, 'arguments' => $applied]],
+            done: $ran->done(),
         );
     }
 
@@ -614,6 +618,7 @@ final class SkillLoopRunner
             providerName: $this->provider()->name(),
             providerModel: $this->provider()->model(),
             pipeline: $ran->pipeline(),
+            done: $ran->done(),
         );
     }
 

@@ -53,10 +53,10 @@ final class ShellWithoutAssistantTest extends TestCase
         $ambient = preg_match_all("/S\\.mode\\s*=\\s*'ambient'/", $source, $m, PREG_OFFSET_CAPTURE);
         // verify:accept-test-change the workspace an intent asks for is opened by processQueue() through a function of its own: two places, both held
         self::assertSame(2, $ambient, 'a new jump to Ambient must go through HOME');
-        $body = static function (string $declaration) use ($source): array {
+        $body = static function (string $declaration, string $end = "\n        }\n") use ($source): array {
             $from = strpos($source, $declaration);
             self::assertNotFalse($from, $declaration);
-            $to = strpos($source, "\n        }\n", $from);
+            $to = strpos($source, $end, $from);
             self::assertNotFalse($to, $declaration);
 
             return [$from, $to];
@@ -67,8 +67,16 @@ final class ShellWithoutAssistantTest extends TestCase
             self::assertLessThan($to, $m[0][$i][1], $declaration);
         }
         self::assertSame(2, preg_match_all('/enterWorkspaceFocused\(/', $source, $calls, PREG_OFFSET_CAPTURE), 'declared, and called once');
-        self::assertGreaterThan($from, $calls[0][1][1], 'by processQueue()');
-        self::assertLessThan($to, $calls[0][1][1], 'by processQueue()');
+        // verify:accept-test-change the second half of a skill is done by finish(): the call stands in its table, and its two callers are the queue and the confirm card
+        [$from, $to] = $body('const HALF_HERE = {', "\n        };\n");
+        self::assertGreaterThan($from, $calls[0][1][1], 'by finish()');
+        self::assertLessThan($to, $calls[0][1][1], 'by finish()');
+        self::assertSame(2, preg_match_all('/\bfinish\(/', $source, $finishes, PREG_OFFSET_CAPTURE));
+        foreach (['async function processQueue(', 'async function approve('] as $i => $declaration) {
+            [$from, $to] = $body($declaration);
+            self::assertGreaterThan($from, $finishes[0][$i][1], $declaration);
+            self::assertLessThan($to, $finishes[0][$i][1], $declaration);
+        }
     }
 
     #[Test]

@@ -170,6 +170,34 @@ final class ChatAnswersTheNewMessageTest extends TestCase
         yield 'a skill that says nothing' => ['find Anna in my world', 'show-in-world', 'Ran show-in-world.'];
     }
 
+    /** The shell opens the Workspace for this one: it learns from the outcome that it is to, and from the chat when the outcome was lost on the way. */
+    #[Test]
+    public function what_ran_beside_an_answer_is_left_to_the_shell(): void
+    {
+        $this->talk(['find Anna in my world', 'Ran show-in-world.'], insists: self::REQUESTS['find Anna in my world']);
+
+        $outcome = $this->say('find Anna in my world once more');
+
+        self::assertSame(['answer', [['skill' => 'show-in-world', 'arguments' => ['query' => 'Anna']]]], [$outcome->toArray()['decision'], $outcome->toArray()['done']]);
+        $kept = array_slice($this->conversation->turns(), -1)[0]['meta'] ?? [];
+        self::assertSame(['answer', null, ['show-in-world']], [$kept['decision'] ?? '', $kept['skill'] ?? null, $kept['done'] ?? null]);
+    }
+
+    /** The words of both together may have been said before as well. */
+    #[Test]
+    public function one_step_more_is_one(): void
+    {
+        $proposals = [self::REQUESTS['remember that I work with Anna'], self::REQUESTS['switch to dark theme']];
+        $asked = 0;
+        $this->chat = $this->osChat(new PlayedModel(static function () use ($proposals, &$asked): LlmResponse {
+            return new LlmResponse((string) json_encode($proposals[$asked++] ?? ['type' => 'answer', 'message' => 'A third question.']), true);
+        }));
+        $this->saidBefore(['remember that I work with Anna', 'Done.', 'and in the dark, please', "» remember\nDone.\n\n» set-theme-mode\nDone."]);
+
+        self::assertSame("» remember\nDone.\n\n» set-theme-mode\nDone.", $this->say('both again')->displayText());
+        self::assertSame([2, ['remember', 'set-theme-mode']], [$asked, $this->ran]);
+    }
+
     /** One step more is for words that were said already. A request that is new ends with the words of its skill, as before. */
     #[Test]
     public function a_new_request_costs_one_question_to_the_model(): void

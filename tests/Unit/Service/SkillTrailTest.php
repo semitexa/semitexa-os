@@ -50,6 +50,16 @@ final class SkillTrailTest extends TestCase
         self::assertSame('(failed) ' . $printed, $trail->report());
     }
 
+    /** The shell does the second half of some: of one that failed there is none to do. */
+    #[Test]
+    public function what_went_well_is_told_without_what_failed(): void
+    {
+        $trail = $this->trail(['shut', 1, '', 'Closed.'], ['attach-folder', 0, 'Looking.', null], ['show-in-world', 0, '', null]);
+
+        self::assertSame(['attach-folder', 'show-in-world'], array_column($trail->done(), 'skill'));
+        self::assertSame(['shut', 'attach-folder', 'show-in-world'], array_column($trail->pipeline(), 'skill'));
+    }
+
     /** @param array{string, int, string, ?string} ...$steps skill, exit code, output, error */
     private function trail(array ...$steps): SkillTrail
     {
