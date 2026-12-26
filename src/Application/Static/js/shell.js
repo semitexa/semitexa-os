@@ -1239,7 +1239,9 @@
             let there = null;
             try { there = sessionStorage.getItem(UNSENT); } catch (e) {}
             if (there === wentWith) { dropUnsent(); return; }
-            S.queue = []; S.input = '';
+            // The load may be declined, for text one of the windows has not saved: the chat is an empty one even then.
+            S.queue = []; S.run = S._chillPending = null; S.input = '';
+            render();
             loadAgain();
         }
         function takeUnsent() {
@@ -1342,10 +1344,11 @@
             if (S.busy || S.run || S.queue.length === 0) return;
             const { text, ref } = S.queue[0]; // peek — the message stays shown until answered
             if (S.mode !== 'chill') S.mode = 'ambient'; // stay in the zone the intent came from
-            S.run = { intent: text, ref, stage: 'plan', decision: 'plan' }; S.units = []; S.busy = true; startBusyHints();
+            const run = S.run = { intent: text, ref, stage: 'plan', decision: 'plan' }; S.units = []; S.busy = true; startBusyHints();
             log('intent · "' + text + '"', 'accent'); render();
             const resp = await post('/os/intent', { intent: text, ref });
             S.busy = false; stopBusyHints();
+            if (S.run !== run) { processQueue(); return; } // it was let go of meanwhile (cameBack)
             S.units = unitsFromOutcome(resp);
             const d = resp.decision;
             if (resp.unanswered) { await noAnswer('unanswered', resp.unanswered); return; }
@@ -1413,6 +1416,7 @@
                 ? await post('/os/pipeline', { intent: r.intent, ref: r.ref, steps: r.pipeline })
                 : await post('/os/skill', { intent: r.intent, ref: r.ref, skill: r.skill, arguments: r.arguments || {} });
             S.busy = false; stopBusyHints();
+            if (S.run !== r) { processQueue(); return; } // the same
             S.units = unitsFromOutcome(resp);
             if (resp.unanswered) { await noAnswer('confirm', resp.unanswered); return; }
             log('observe · ' + (resp.skill||r.skill));

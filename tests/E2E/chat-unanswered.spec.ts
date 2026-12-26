@@ -234,17 +234,46 @@ test('what was written is there again when the desktop is loaded anew', async ({
 
     // The browser may keep this desktop alive behind another page. A desktop loaded there meanwhile takes what waits
     // here, and may be given the yes: brought back, this one does not ask for it a second time.
-    answers(proposes);
-    await say('sell it', 'one more');
-    await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
-    await reloaded(() => page.evaluate(() => {
+    const broughtBack = () => page.evaluate(() => {
         window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
         sessionStorage.removeItem('semitexa_os_unsent');
         window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-    }));
+    });
+    answers(proposes, proposes);
+    await say('sell it', 'one more');
+    await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
+    await reloaded(broughtBack);
     await expect(said.last()).toHaveText('It costs money.sell');
     await expect(asks).toHaveCount(0);
-    expect(asked().slice(7)).toEqual(['intent: sell it']);
+
+    // Text that is not saved in one of its windows may hold it from loading: it has no card even then, and the chat works.
+    await say('sell it', 'one more');
+    await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
+    await page.evaluate(() => { window.onbeforeunload = (e) => e.preventDefault(); });
+    const declined = page.waitForEvent('dialog').then((leaving) => leaving.dismiss());
+    await broughtBack();
+    await declined;
+    await expect(asks).toHaveCount(0);
+    await say('and now?');
+    await expect(said.last()).toHaveText('Done: and now?');
+
+    // Nobody waits there for what was asked before: its answer changes nothing, and what is asked since has its turn.
+    for (const approved of [false, true]) {
+        let comes: () => void = () => {};
+        const late = new Promise<void>((done) => { comes = done; });
+        answers(...(approved ? [proposes] : []), async (route, what) => { await late; await sells(route, what); });
+        await say('sell it');
+        if (approved) await press('approve');
+        await expect(page.locator('.os-intentbar__field')).toHaveClass(/is-busy/);
+        await broughtBack();
+        await say(`and then? ${approved}`);
+        comes();
+        await expect(said.last()).toHaveText(`Done: and then? ${approved}`);
+    }
+    expect(asked().slice(7)).toEqual([
+        'intent: sell it', 'intent: sell it', 'intent: and now?',
+        'intent: sell it', 'intent: and then? false', 'intent: sell it', 'skill: sell it', 'intent: and then? true',
+    ]);
 });
 
 test('a thought half written stays over a change of the language, and is for its own account alone', async ({ page }) => {
