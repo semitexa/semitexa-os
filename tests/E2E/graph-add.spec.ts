@@ -105,7 +105,8 @@ test('what is typed for an element stays until it is added, and it is added once
         if (down) return route.fulfill({ status: 500, json: { error: 'Something went wrong' } });
         const focus = route.request().url().includes(`focus=${other.id}`) ? other : null;
         const node = { ...other, kind: 'topic', self: false, props: {} };
-        const json = focus ? { nodes: [node], links: [], self: 'n1', focus } : {
+        // As many nodes in its world as in the whole graph: their number does not tell the page that it is gone.
+        const json = focus ? { nodes: [node, { ...node, id: 'n4', label: 'A shore' }], links: [], self: 'n1', focus } : {
             nodes: [{ id: 'n1', label: 'You', kind: 'person', self: true, props: {} }, node],
             links: [{ source: 'n1', target: other.id, relation: 'part_of' }], self: 'n1', focus,
         };
