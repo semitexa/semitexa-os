@@ -11,6 +11,7 @@ use Semitexa\Core\Tenant\Layer\OrganizationValue;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Llm\Application\Service\AnthropicProvider;
 use Semitexa\Llm\Application\Service\GeminiProvider;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
@@ -77,8 +78,8 @@ trait HasModelConnections
         $this->stored = (new ModelConnections())->withOrmManager($this->orm);
         $this->source = $this->createWithDependencies(StoredModelConnections::class, ['stored' => $this->stored, 'keys' => $keys, 'tenants' => $tenants]);
 
-        $providers = ['connections' => $this->source];
-        foreach (['local' => LocalOllamaProvider::class, 'remote' => RemoteOllamaProvider::class, 'gemini' => GeminiProvider::class, 'anthropic' => AnthropicProvider::class] as $name => $class) {
+        $providers = ['acme' => new AcmeProvider($this->http, self::KEY_OF_SETTINGS)];
+        foreach (['local' => LocalOllamaProvider::class, 'remote_ollama' => RemoteOllamaProvider::class, 'gemini' => GeminiProvider::class, 'anthropic' => AnthropicProvider::class] as $name => $class) {
             $of = ['http' => $this->http, 'baseUrl' => "https://{$name}.settings.test", 'model' => 'model-of-settings', 'timeout' => 9, 'maxRetries' => 0, 'connectTimeout' => 2];
             $of += match ($class) {
                 GeminiProvider::class => ['apiKey' => self::KEY_OF_SETTINGS, 'contextCache' => false],
@@ -87,7 +88,7 @@ trait HasModelConnections
             };
             $providers[$name] = $this->createWithDependencies($class, $of);
         }
-        $this->models = $this->createWithDependencies(LlmProviderResolver::class, $providers);
+        $this->models = $this->createWithDependencies(LlmProviderResolver::class, ['connections' => $this->source, 'providers' => LlmProviderRegistry::of($providers)]);
 
         return $this->createWithDependencies(ModelConnectionDesk::class, ['stored' => $this->stored, 'source' => $this->source, 'keys' => $keys, 'providers' => $this->models]);
     }
