@@ -191,6 +191,39 @@ test('the desktop does not load itself again over a chat message that waits for 
     await closeKeptWindows(page);
 });
 
+test('the desktop goes on in its mode only for the language it loads itself again for', async ({ page }) => {
+    await cleanDesktop(page);
+    test.skip(await assistantIsOff(page), 'this site has no assistant, so there is one mode');
+    const desktop = page.locator('html');
+    const here = page.locator('.os-modebtn.active');
+    const found = (await desktop.getAttribute('lang'))!;
+    const other = Object.keys(SPOKEN).find((code) => code !== found)!;
+    await openLauncher(page);
+
+    // One stays at the browser's question, and picks the old language again: nothing is kept for the next visit.
+    await page.evaluate(() => {
+        const stay = (leaving: Event) => leaving.preventDefault();
+        window.addEventListener('beforeunload', stay);
+        window.addEventListener('e2e:let-go', () => window.removeEventListener('beforeunload', stay));
+    });
+    const asked = page.waitForEvent('dialog');
+    await speak(page, other);
+    await (await asked).dismiss();
+    const back = told(page, found);
+    await speak(page, found);
+    await back;
+    await page.evaluate(() => window.dispatchEvent(new Event('e2e:let-go')));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(here).toHaveAttribute('data-mode', 'ambient');
+
+    await openLauncher(page);
+    await speak(page, other);
+    await expect(desktop).toHaveAttribute('lang', other, { timeout: 15_000 });
+    await expect(here).toHaveAttribute('data-mode', 'focus');
+    await speak(page, found);
+    await expect(desktop).toHaveAttribute('lang', found, { timeout: 15_000 });
+});
+
 for (const why of ['the session has ended', 'the language is another one']) {
     test(`whoever stays at the desktop’s question is asked again a minute later, not before: ${why}`, async ({ page }) => {
         await page.clock.install();

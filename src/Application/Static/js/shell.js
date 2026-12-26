@@ -49,8 +49,10 @@
         // The OS opens in the chat; without the assistant, in Focus: a search box and the apps.
         const HOME = ASSISTANT ? 'ambient' : 'focus';
         // A desktop that has loaded itself again to speak another language goes on in the mode it was in: refreshPrefs()
-        // keeps it, and render() forgets it.
-        const LANDS = ASSISTANT && ['focus', 'chill'].includes(history.state) ? history.state : HOME;
+        // keeps it, and render() forgets it. In the language it spoke before it was kept for nothing: one stayed at the
+        // browser's question, and picked that language again.
+        const kept = history.state;
+        const LANDS = ASSISTANT && kept?.spoke !== boot.locale && ['focus', 'chill'].includes(kept?.mode) ? kept.mode : HOME;
         // Typing goes at once into the field of the screen one comes to; on a touch screen that would throw the keyboard up.
         const TYPES = (() => { try { return window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; } })();
         // X-Ray is observability — loop internals, provider health, a live
@@ -1165,7 +1167,7 @@
             // The caret goes to the end of a field that is asked for (S._focusLauncher on
             // entering Focus, S._focusInput in the chat), else back to where it stood.
             const caretTo = (id, asked) => {
-                const field = document.getElementById(id);
+                const field = root.querySelector('#' + id);
                 const back = typing && typing.id === id ? typing : null;
                 if (!field || !(asked || back)) return false;
                 field.focus();
@@ -1575,7 +1577,7 @@
                 // every surface in the new language.
                 // Not over a chat message that waits: whatever takes the last one away asks for these again.
                 if (d && typeof d.locale === 'string' && d.locale !== '' && d.locale.toLowerCase().split(/[-_]/)[0] !== boot.locale && S.queue.length === 0) { // boot names the bare language
-                    history.replaceState(S.mode, ''); // where the window is in which it was picked
+                    history.replaceState({ mode: S.mode, spoke: boot.locale }, ''); // where the window is in which it was picked
                     loadAgain();
                 }
                 // Chill chips: a chat skill may have changed/reset a remembered
@@ -1653,6 +1655,7 @@
         // through HUG by ui-core's openFeedChannel. The 3.5s poll below stays
         // armed but only fires while the feed is NOT live — first paint before
         // the first frame, no ui-core on the page, or no KISS session.
+        function watchProcesses() { startProcessFeed(); refreshProcesses().then(render); }
         let procChannel = null, procFeedLive = false;
         function startProcessFeed() {
             if (procChannel) return;
@@ -2108,7 +2111,7 @@
             if (e.target.id === 'nodepop-backdrop') { S.nodePop = null; render(); return; }
             const t = e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
-            if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') { S.proactiveUnseen = 0; S._focusInput = TYPES; } if (S.mode === 'focus') S._focusLauncher = TYPES; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') { startProcessFeed(); refreshProcesses().then(render); } } if (S.mode === 'ambient') refreshHistory(); }
+            if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') { S.proactiveUnseen = 0; S._focusInput = TYPES; } if (S.mode === 'focus') S._focusLauncher = TYPES; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') watchProcesses(); } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
@@ -2304,6 +2307,7 @@
             const tell = () => tabs.postMessage(actsAs());
             if (document.readyState === 'complete') tell(); else window.addEventListener('load', tell);
         }
+        if (S.mode === 'chill') watchProcesses(); // it lands there after a change of language
         // Keep the Chill processes panel live while it's open (task progress ticks).
         setInterval(() => { if (S.mode === 'chill' && !procFeedLive) refreshProcesses().then(render); }, 3500);
     })();

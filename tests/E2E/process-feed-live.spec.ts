@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { assistantIsOff, speak } from './support/shell';
 
 /**
  * tk-kh-os-shell-kiss: the Chill process list is pushed, not polled.
@@ -37,7 +38,8 @@ function report(page: Page, body: object): Promise<number> {
     }, body);
 }
 
-test('a reported process reaches Chill over the page stream, without a poll', async ({ page }) => {
+/** Every list of processes the page's stream brings is counted, in each document anew. */
+async function countFrames(page: Page): Promise<void> {
     await page.addInitScript(() => {
         const Native = window.EventSource;
         const w = window as unknown as { __processFrames: number; __processIds: string[][] };
@@ -58,6 +60,12 @@ test('a reported process reaches Chill over the page stream, without a poll', as
             }
         } as typeof EventSource;
     });
+}
+
+const frames = (page: Page) => page.evaluate(() => (window as unknown as { __processFrames: number }).__processFrames);
+
+test('a reported process reaches Chill over the page stream, without a poll', async ({ page }) => {
+    await countFrames(page);
     const polls: number[] = [];
     let listInFlight = 0;
     page.on('request', (request) => {
@@ -71,7 +79,7 @@ test('a reported process reaches Chill over the page stream, without a poll', as
     await expect(page.locator('meta[name="semitexa-ui-sse-session"]')).toHaveCount(1);
     await page.locator('.os-modebtn[data-mode="chill"]').click();
     // The first frame is the feed's initial paint: from here on the poll is off.
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __processFrames: number }).__processFrames), { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => frames(page), { timeout: 10_000 }).toBeGreaterThan(0);
 
     const id = 'e2e-proc-' + Date.now().toString(36);
     const title = 'E2E pushed process ' + id;
@@ -92,4 +100,23 @@ test('a reported process reaches Chill over the page stream, without a poll', as
     } finally {
         await report(page, { action: 'complete', id, source: 'e2e' }).catch(() => undefined);
     }
+});
+
+test('a desktop that comes back into Chill in another language has the stream too', async ({ page }) => {
+    await countFrames(page);
+    await enterShell(page);
+    test.skip(await assistantIsOff(page), 'this site has no assistant, so there is no Chill');
+    const desktop = page.locator('html');
+    const found = (await desktop.getAttribute('lang'))!;
+    const other = found === 'uk' ? 'en' : 'uk';
+    await page.locator('.os-modebtn[data-mode="chill"]').click();
+    try {
+        await speak(page, other);
+        await expect(desktop).toHaveAttribute('lang', other, { timeout: 15_000 });
+        await expect(page.locator('.os-modebtn.active')).toHaveAttribute('data-mode', 'chill');
+        await expect.poll(() => frames(page), { timeout: 10_000 }).toBeGreaterThan(0);
+    } finally {
+        await speak(page, found);
+    }
+    await expect(desktop).toHaveAttribute('lang', found, { timeout: 15_000 });
 });

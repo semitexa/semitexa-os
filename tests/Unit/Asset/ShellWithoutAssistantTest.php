@@ -45,7 +45,7 @@ final class ShellWithoutAssistantTest extends TestCase
     {
         // Without an assistant both lines give HOME, whatever the history says; with one, desktop.spec.ts looks at where it lands.
         $source = $this->shell();
-        self::assertStringContainsString("const LANDS = ASSISTANT && ['focus', 'chill'].includes(history.state) ? history.state : HOME;", $source);
+        self::assertStringContainsString("const LANDS = ASSISTANT && kept?.spoke !== boot.locale && ['focus', 'chill'].includes(kept?.mode) ? kept.mode : HOME;", $source);
         self::assertStringContainsString('mode: LANDS,', $source);
         // Only the intent queue (fed by the intent bar, absent without the
         // assistant) may still say ambient; every entry, reload and jump goes

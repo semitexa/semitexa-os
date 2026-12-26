@@ -14,7 +14,7 @@ test('it opens in the chat, where one can type at once, with Focus and Chill bes
 
     // The apps are in Focus. Whoever opens the OS anew is in the chat again, also when it was about to
     // load itself again in Chill, for another language, and somebody declined.
-    await page.evaluate(() => history.replaceState('chill', ''));
+    await page.evaluate(() => history.replaceState({ mode: 'chill', spoke: 'another language' }, ''));
     await modes.nth(1).click();
     await expect(page.locator('#launcher-input')).toBeFocused();
     await modes.nth(0).click();
@@ -44,16 +44,18 @@ test('what is typed in the chat goes on where it was when the conversation arriv
     await page.addInitScript(() => localStorage.setItem('semitexa_os_chatdock', 'open')); // Focus has a chat beside it too
     let arrives: () => void = () => {};
     const late = new Promise<void>((done) => { arrives = done; });
-    await page.route('**/os/conversation', async (route) => { await late; await route.continue(); });
+    await page.route('**/os/conversation', async (route) => {
+        await late;
+        await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ turns: [{ role: 'assistant', text: 'Said meanwhile.', meta: {} }], count: 1 }) });
+    });
     await page.goto('/os', { waitUntil: 'domcontentloaded' });
     test.skip(await assistantIsOff(page), 'this site has no assistant');
     const input = page.locator('#intent-input');
     await expect(input).toBeFocused();
     await page.keyboard.type('helo');
     await page.keyboard.press('ArrowLeft');
-    const before = await input.elementHandle();
     arrives();
-    await expect.poll(() => before?.evaluate((field) => field.isConnected), 'the screen is drawn again').toBe(false);
+    await expect(page.locator('.os-msg'), 'the screen is drawn again').toHaveText('Said meanwhile.');
     await page.keyboard.type('l');
     await expect(input).toHaveValue('hello');
 
