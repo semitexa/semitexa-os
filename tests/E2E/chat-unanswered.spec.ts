@@ -4,7 +4,7 @@ import { assistantIsOff, closeKeptWindows, signIn, speak } from './support/shell
 /**
  * tk-os-shell-is-silent-on-a-failed-request: a message or an approval that got no answer of the OS's own (an error, a
  * gateway's page, no network) was gone without a word. It stays, with a card that says why and sends it again, and it
- * goes along when the desktop loads itself again. The assistant and the conversation are played here.
+ * is there again when the desktop is loaded anew. The assistant and the conversation are played here.
  */
 type Turn = { at: string; role: 'user' | 'assistant'; text: string; meta: Record<string, unknown> };
 type Asked = { path: string; intent: string; ref: string };
@@ -114,20 +114,24 @@ test('a message the site had is there once, and its own answer closes the card w
         await route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway time-out' });
     });
     await say('hi', 'and this');
-    await expect(why).toHaveText('No answer came back. The site answered with an error: 504.');
+    // Sent again now it might be done twice.
+    await expect(why).toHaveText('No answer came back. The site answered with an error: 504. The site has the message and may still be at it.');
     await expect(said).toHaveText(['hi', 'Hello.', 'hi', 'and this']);
 
-    // What else is said there meanwhile is not its answer: the assistant of itself, another window's exchange, and a
-    // question whether to do it, for what it would do is not in the conversation.
+    // What else is said there meanwhile is not its answer: the assistant of itself, another window's exchange, and what
+    // more came with than the words, which are all the conversation has: a question whether to do it, and the skills
+    // whose second half is the desktop's.
     const { ref } = sent[0];
     add('assistant', 'I noticed a thing.', { proactive: true });
     add('user', 'hi', { ref: 'another-window' });
     add('assistant', 'Hello there.', { decision: 'answer', ref: 'another-window' });
     add('assistant', 'Shall I?', { decision: 'needs_confirmation', ref });
+    add('assistant', 'Looking for the folder.', { decision: 'executed', skill: 'attach-folder', ref });
+    add('assistant', 'Here it is.', { decision: 'executed', skill: 'show-in-world', ref });
     await page.clock.fastForward(6_000);
-    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?'];
+    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?', 'Looking for the folder.attach-folder', 'Here it is.show-in-world'];
     await expect(said).toHaveText([...meanwhile, 'and this']);
-    await expect(asks).toBeVisible();
+    await expect(why).toHaveText('No answer came back. The site answered with an error: 504.');
     expect(asked()).toEqual(['intent: hi']);
 
     add('assistant', 'Late: hi', { decision: 'answer', ref });
@@ -183,10 +187,10 @@ test('an approval that got no answer does not say that nothing ran', async ({ pa
     expect(sent).toHaveLength(6);
 });
 
-test('what was written goes along when the session ends', async ({ page }) => {
+test('what was written is there again when the desktop is loaded anew', async ({ page }) => {
     await page.clock.install();
     const { answers, proposes, sells, input, said, say, asks, why, doubt, press, asked } = await openChat(page);
-    /** The desktop loads itself again, for what $by does. */
+    /** The desktop is loaded again, by what $by does. */
     const reloaded = async (by: () => unknown) => {
         const loaded = page.waitForEvent('domcontentloaded');
         await by();
@@ -217,7 +221,7 @@ test('what was written goes along when the session ends', async ({ page }) => {
     answers(proposes, () => new Promise(() => {}), sells);
     await say('sell it', 'the last one');
     await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
-    await reloaded(endsElsewhere);
+    await reloaded(() => page.reload()); // by the person
     await expect(asks.locator('.os-confirm__sum')).toHaveText('It costs money.');
     await expect(doubt).toHaveCount(0);
     await press('approve');
@@ -246,7 +250,16 @@ test('a thought half written stays over a change of the language, and is for its
     await expect(desktop).toHaveAttribute('lang', found, { timeout: 15_000 });
     await expect(input).toHaveValue('half a thought');
 
-    // It was given back, not copied: opened anew by the person, the chat starts from nothing.
+    // The browser may keep the desktop alive behind another page, and bring it back with all it had. No copy is left
+    // then: a tab that started from it would send the same words again.
+    const storedAfter = (event: 'pagehide' | 'pageshow') => page.evaluate((name) => {
+        window.dispatchEvent(new PageTransitionEvent(name, { persisted: true }));
+        return sessionStorage.getItem('semitexa_os_unsent');
+    }, event);
+    expect(JSON.parse((await storedAfter('pagehide'))!)).toMatchObject({ typed: 'half a thought', waiting: [], run: null });
+    expect(await storedAfter('pageshow')).toBeNull();
+    await expect(input).toHaveValue('half a thought');
+    await input.fill('');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(said).toHaveText(['hi', 'Hello.']);
     await expect(input).toHaveValue('');
@@ -254,7 +267,7 @@ test('a thought half written stays over a change of the language, and is for its
     // What somebody else left in this tab is not shown to whoever signs in after them, and does not stay.
     expect(await page.evaluate(() => JSON.parse(document.getElementById('os-boot')!.textContent!).account)).toMatch(/^[0-9a-f]{32}$/);
     const theirs = { account: 'somebody else', typed: 'a secret', waiting: [{ text: 'another', ref: 'a-mark' }], run: null };
-    await page.evaluate((left) => sessionStorage.setItem('semitexa_os_unsent', JSON.stringify(left)), theirs);
+    await page.addInitScript((left) => sessionStorage.setItem('semitexa_os_unsent', JSON.stringify(left)), theirs);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(said).toHaveText(['hi', 'Hello.']);
     await expect(input).toHaveValue('');

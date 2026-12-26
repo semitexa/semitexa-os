@@ -350,7 +350,8 @@
         }
         function gateHTML() {
             const r = S.run; const st = r.stage;
-            const noAnswerCame = r.why ? t('no_answer', 'No answer came back.') + ' ' + r.why : '';
+            const atIt = r.why && heard('user') && !heard('assistant');
+            const noAnswerCame = r.why ? t('no_answer', 'No answer came back.') + ' ' + r.why + (atIt ? ' ' + t('site_has_it', 'The site has the message and may still be at it.') : '') : '';
             if (st === 'unanswered') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(noAnswerCame) + '</div><div class="os-gate__actions" style="margin-top:16px"><button class="os-btn-go" data-act="send-again">' + ico('rotate-cw',16) + t('send_again', ' Send again') + '</button><button class="os-btn-sm" data-act="dismiss">' + t('remove', 'Remove') + '</button></div></div></div>';
             if (st === 'ask') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(r.message || t('could_you_clarify', 'Could you clarify that?')) + '</div><div style="margin-top:16px"><button class="os-btn-sm" data-act="dismiss">' + t('dismiss', 'Dismiss') + '</button></div></div></div>';
             if (st === 'refuse') return '<div class="os-gate"><div class="os-refuse"><div class="os-refuse__eyebrow">' + ico('shield-x') + t('safety_stop', ' safety stop') + '</div><div class="os-refuse__reason">' + esc(r.message || r.reason || t('action_refused', 'This action was refused.')) + '</div><div style="margin-top:16px"><button class="os-btn-sm" data-act="dismiss">' + t('understood', 'Understood') + '</button></div></div></div>';
@@ -1216,19 +1217,24 @@
             if (asked) return;
             asked = true;
             setTimeout(() => { asked = false; refreshPrefs(); }, 60000);
-            window.addEventListener('pagehide', keepUnsent, { once: true });
             window.location.reload();
         }
-        // What was written in the chat and got no answer goes along, for the same account alone: after a
-        // session that ended, somebody else may sign in here.
+        // What was written in the chat and got no answer is there again when this tab loads the desktop anew,
+        // for the same account alone: after a session that ended, somebody else may sign in here.
         const UNSENT = 'semitexa_os_unsent';
         function keepUnsent() {
             if (S.queue.length === 0 && S.input.trim() === '') return;
             try { sessionStorage.setItem(UNSENT, JSON.stringify({ account: boot.account, typed: S.input, waiting: S.queue, run: S.run })); } catch (e) {}
         }
+        // The browser may have kept the desktop alive behind another page: it still has all of it then, and what a
+        // later load found stored would be sent a second time.
+        function dropUnsent() {
+            try { sessionStorage.removeItem(UNSENT); } catch (e) {}
+        }
         function takeUnsent() {
             let left = null;
-            try { left = JSON.parse(sessionStorage.getItem(UNSENT)); sessionStorage.removeItem(UNSENT); } catch (e) {}
+            try { left = JSON.parse(sessionStorage.getItem(UNSENT)); } catch (e) {}
+            dropUnsent();
             if (!ASSISTANT || !left || left.account !== boot.account) return;
             S.input = left.typed; S.queue = left.waiting;
             if (S.queue.length === 0) return;
@@ -1305,9 +1311,15 @@
             log('no answer', 'danger'); render();
             await refreshHistory();
         }
-        /** The answer is in the conversation after all: the card has nothing to ask any more. An answer that asks for a yes is none: what it asks about was lost with it. */
+        /** Whether the conversation has words of theirs under the mark of what got no answer. */
+        const heard = (role, such = () => true) => S.history.some(turn => turn.role === role && turn.meta.ref === S.run.ref && such(turn.meta));
+        /**
+         * The answer is in the conversation after all: the card has nothing to ask any more. But not where more came with it
+         * than the words, and was lost: what it asks a yes for, or what the shell has to do itself (see processQueue).
+         */
+        const wasAllOfIt = ({ decision, skill }) => !['needs_confirmation', 'dialog_exists'].includes(decision) && !['show-in-world', 'attach-folder'].includes(skill);
         function answeredMeanwhile() {
-            if (!S.run?.why || !S.history.some(turn => turn.role === 'assistant' && turn.meta.ref === S.run.ref && !['needs_confirmation', 'dialog_exists'].includes(turn.meta.decision))) return;
+            if (!S.run?.why || !heard('assistant', wasAllOfIt)) return;
             S.run = null; S._chillPending = null; S.queue.shift(); render();
             refreshSuggestions(); refreshPrefs(); markWeaveStale(); fetchDialogs().then(render); // as after any answer
             processQueue();
@@ -2331,6 +2343,8 @@
             }).catch(() => {});
 
         takeUnsent();
+        window.addEventListener('pagehide', keepUnsent);
+        window.addEventListener('pageshow', (e) => { if (e.persisted) dropUnsent(); });
         render();
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead
