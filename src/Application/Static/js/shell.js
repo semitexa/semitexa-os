@@ -418,7 +418,7 @@
             // #weave-layer behind — see syncWorkspace). The toggle is the top row of
             // the intent bar (which stays live in both views), so chips never lie under it.
             const stage = (S.ambientView === 'workspace')
-                ? '<div class="os-workspace-stage"></div>' + weaveHintHTML() + weaveCtrlsHTML()
+                ? '<div class="os-workspace-stage"></div><div class="os-weave-top">' + weaveHintHTML() + weaveAddHTML() + '</div>' + weaveCtrlsHTML()
                 : '<div class="os-scroll" id="os-scroll">' + inner + '</div>';
             return stage + intentbarHTML();
         }
@@ -441,17 +441,27 @@
             const n = S.weaveCount || 0;
             if (n <= 1) {
                 return '<div class="os-weave-hint os-weave-hint--start">' + ico('mouse-pointer-click', 16)
-                    + '<span>' + t('weave_hint_start', 'This is <b>you</b>. Tap your node, then just <b>type</b> to place your work, family and projects around you — each one links to you.') + '</span></div>';
+                    + '<span>' + t('weave_hint_start', 'This is <b>you</b>. Press <b>Add element</b> to place your work, family and projects around you: each one links to you.') + '</span></div>';
             }
             return '<div class="os-weave-hint">' + ico('mouse-pointer-click', 15)
-                + '<span>' + t('weave_hint_more', 'Tap any node to add a connected item, edit it, or the pencil for details.') + '</span></div>';
+                + '<span>' + t('weave_hint_more', '<b>Add element</b> adds to your own node. Press another node to add to that one, or to edit it.') + '</span></div>';
         }
-        // Zoom / fit controls for the graph (wheel + drag also work).
+        // Adding has a button of its own, with its name on it: it needs no node pressed first.
+        function weaveAddHTML() {
+            return '<button class="os-btn-go os-weave-add" data-act="weave-add"' + (weaveAddTo() ? '' : ' disabled') + '>' + ico('plus', 17) + t('add_element', 'Add element') + '</button>';
+        }
+        // What a new element hangs on: the node that is picked (its popover is open, or the graph shows its world
+        // alone), and when none is, the person's own. Nothing until the graph is here.
+        function weaveAddTo() {
+            const nodes = weaveGraph ? weaveGraph.graphData().nodes : [];
+            return S.nodePop?.node || nodes.find((n) => (S.weaveFocus ? n.id === S.weaveFocus.id : n.self));
+        }
+        // Zoom / fit controls for the graph (wheel + drag also work). Magnifiers: a bare plus was taken for adding.
         function weaveCtrlsHTML() {
             const btn = (act, icon, label) => '<button class="os-weave-ctrl" data-act="' + act + '" title="' + label + '" aria-label="' + label + '">' + ico(icon, 17) + '</button>';
             return '<div class="os-weave-ctrls">'
-                + btn('weave-zoom-in', 'plus', t('zoom_in', 'Zoom in'))
-                + btn('weave-zoom-out', 'minus', t('zoom_out', 'Zoom out'))
+                + btn('weave-zoom-in', 'zoom-in', t('zoom_in', 'Zoom in'))
+                + btn('weave-zoom-out', 'zoom-out', t('zoom_out', 'Zoom out'))
                 + btn('weave-fit', 'maximize', t('fit_to_view', 'Fit to view'))
                 + '</div>';
         }
@@ -491,10 +501,11 @@
             let title, body, footer;
             if (e.adding) {
                 const kinds = ['project', 'person', 'topic', 'note', 'task', 'event', 'org', 'place', 'folder', 'file'];
-                title = t('add_to_prefix', 'Add to “') + esc((e.parent || {}).label || '') + t('add_to_suffix', '”');
+                title = e.parent?.self ? t('add_to_you', 'Add to your own node') : t('add_to_prefix', 'Add to “') + ((e.parent || {}).label || '') + t('add_to_suffix', '”');
                 body = '<label class="os-nedit__field"><span>' + t('type_label', 'Type') + '</span><select id="we-add-kind">' + kinds.map(k => '<option value="' + k + '">' + t('kind_' + k, k) + '</option>').join('') + '</select></label>'
                     + field(t('title_label', 'Title'), 'we-add-title', '', t('eg_project_person', 'e.g. a project, a person…'))
-                    + area(t('description_label', 'Description'), 'we-add-desc', '', t('optional_ph', 'Optional'));
+                    + area(t('description_label', 'Description'), 'we-add-desc', '', t('optional_ph', 'Optional'))
+                    + '<p class="os-nedit__said" id="we-said" role="alert"></p>';
                 footer = '<span style="flex:1"></span><button class="os-btn-sm" data-act="weave-cancel">' + t('cancel', 'Cancel') + '</button><button class="os-btn-go" data-act="weave-add-save">' + ico('plus', 16) + t('add', ' Add') + '</button>';
             } else if (e.node && e.node.self) {
                 const p = e.node.props || {};
@@ -1038,31 +1049,47 @@
             refreshPrefs();
         }
         async function weaveAddNode() {
-            const e = S.nodeEditor; if (!e || !e.adding || !e.parent) return;
+            const e = S.nodeEditor; if (!e || !e.adding || !e.parent || e.sent) return;
             const val = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-            const title = val('we-add-title'); if (title === '') return;
-            await post('/os/weave/node/add', { parentId: e.parent.id, kind: val('we-add-kind'), title: title, description: val('we-add-desc'), relation: 'part_of' });
-            S.nodeEditor = null; render(); loadWeaveGraph(true);
+            const title = val('we-add-title'); if (title === '') { document.getElementById('we-add-title')?.focus(); return; }
+            e.sent = true; // pressed twice it is one element
+            const { unanswered } = await post('/os/weave/node/add', { parentId: e.parent.id, kind: val('we-add-kind'), title: title, description: val('we-add-desc'), relation: 'part_of' });
+            e.sent = false;
+            if (S.nodeEditor === e) {
+                // What was typed stays when it could not be added, and the reason stands under it.
+                if (unanswered) { document.getElementById('we-said').textContent = unanswered; return; }
+                S.nodeEditor = null; render();
+            }
+            loadWeaveGraph(true);
         }
+        let weaveAsked = 0, weaveDrawn = 0; // requests for the graph: how many there were, and whose answer is on screen
         async function loadWeaveGraph(force) {
             if (!weaveGraph || (weaveLoaded && !force)) return;
+            // Contextual (ego) view: when focused, ask only for the local world.
+            // A pending focusQuery (intent path) resolves server-side and comes
+            // back as d.focus — one matcher for the skill, the feed and the UI.
+            const world = () => S.weaveFocusQuery
+                ? '&focusQuery=' + encodeURIComponent(S.weaveFocusQuery) + '&depth=1'
+                : (S.weaveFocus ? '&focus=' + encodeURIComponent(S.weaveFocus.id) + '&depth=1' : '');
+            const asked = ++weaveAsked, focusQ = world();
             try {
-                // Contextual (ego) view: when focused, ask only for the local world.
-                // A pending focusQuery (intent path) resolves server-side and comes
-                // back as d.focus — one matcher for the skill, the feed and the UI.
-                const focusQ = S.weaveFocusQuery
-                    ? '&focusQuery=' + encodeURIComponent(S.weaveFocusQuery) + '&depth=1'
-                    : (S.weaveFocus ? '&focus=' + encodeURIComponent(S.weaveFocus.id) + '&depth=1' : '');
                 const r = await fetch('/os/weave/graph?t=' + Date.now() + focusQ, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+                if (!r.ok) return; // what is on screen stays, and is asked for again
                 const d = await r.json();
+                // Older than what is on screen, or about another world than the one looked at by now.
+                if (asked < weaveDrawn || focusQ !== world()) return;
+                weaveDrawn = asked;
                 if (S.weaveFocusQuery) {
                     S.weaveFocusQuery = null;
                     if (d.focus) { S.weaveFocus = { id: d.focus.id, label: d.focus.label }; }
                 }
+                // The node whose world was asked for is gone, and this is the whole graph.
+                const gone = S.weaveFocus && !d.focus;
+                if (gone) S.weaveFocus = null;
                 weaveGraph.graphData({ nodes: d.nodes || [], links: d.links || [] });
                 weaveLoaded = true;
                 const n = (d.nodes || []).length;
-                if (n !== S.weaveCount) { S.weaveCount = n; render(); } // refresh the coach hint
+                if (gone || n !== S.weaveCount) { S.weaveCount = n; render(); } // refresh the coach hint
             } catch (e) {}
         }
         // P2 contextual view: focus the Workspace on one node's local world
@@ -1166,6 +1193,10 @@
                 + '<div class="os-main"><div class="os-stage' + railClass + '">' + stage + '</div>'
                 + (S.xray ? xrayHTML() : '') + '</div>' + taskbarHTML()
                 + (ASSISTANT && windowsShown() && !(hasTaskbar() && S.chatDock === 'collapsed') ? chatDockHTML() : '') + cueHTML() + nodeEditorHTML() + nodePopHTML() + '</div>';
+            // The graph's form is drawn once: what is typed in it stays, whatever is drawn anew around it.
+            const form = document.getElementById('we-backdrop');
+            if (form && S.nodeEditor.form) form.replaceWith(S.nodeEditor.form); else if (form) S.nodeEditor.form = form;
+            if (S.nodeEditor?.form?.contains(at)) at.focus();
             drawIcons();
             const li = document.getElementById('launcher-input');
             if (li && li.value) filterLauncher(S.launchQuery);
@@ -1182,7 +1213,7 @@
             };
             if (caretTo('launcher-input', S._focusLauncher)) S._focusLauncher = false;
             if (caretTo('intent-input', S._focusInput)) S._focusInput = false;
-            const pt = document.getElementById('pop-title');
+            const pt = document.getElementById('pop-title') || document.getElementById('we-add-title');
             if (pt && S._popFocus) { pt.focus(); S._popFocus = false; }
             const scroll = document.getElementById('os-scroll');
             if (scroll) scroll.scrollTop = scroll.scrollHeight; // keep the newest turn in view
@@ -2189,8 +2220,10 @@
             if (S.layoutMenu && !e.target.closest('.os-layoutswitch')) { S.layoutMenu = false; render(); }
             // Click the modal backdrop (not its panel) closes the node editor.
             if (e.target.id === 'we-backdrop') { S.nodeEditor = null; render(); return; }
-            if (e.target.id === 'nodepop-backdrop') { S.nodePop = null; render(); return; }
-            const t = e.target.closest('[data-act]'); if (!t) return;
+            // The popover's backdrop lies over the button that adds: a press there is for the popover's node.
+            const adds = e.target.id === 'nodepop-backdrop' && document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest('.os-weave-add')).find(Boolean);
+            if (e.target.id === 'nodepop-backdrop' && !adds) { S.nodePop = null; render(); return; }
+            const t = adds || e.target.closest('[data-act]'); if (!t) return;
             const act = t.dataset.act;
             if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') { S.proactiveUnseen = 0; S._focusInput = TYPES; } if (S.mode === 'focus') S._focusLauncher = TYPES; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') watchProcesses(); } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
@@ -2204,10 +2237,10 @@
             }
             else if (act === 'weave-save') { weaveSaveNode(); }
             else if (act === 'weave-cancel') { S.nodeEditor = null; render(); }
-            else if (act === 'weave-add-open') { S.nodeEditor = { adding: true, parent: (S.nodeEditor && S.nodeEditor.node) || null }; render(); }
+            else if (act === 'weave-add' || act === 'weave-add-open') { S.nodeEditor = { adding: true, parent: S.nodeEditor?.node || weaveAddTo() }; S.nodePop = null; S._popFocus = true; render(); }
             else if (act === 'weave-add-save') { weaveAddNode(); }
-            else if (act === 'weave-zoom-in') { weaveZoom(0.75); }
-            else if (act === 'weave-zoom-out') { weaveZoom(1.4); }
+            else if (act === 'weave-zoom-in') { weaveZoom(1.4); }
+            else if (act === 'weave-zoom-out') { weaveZoom(1 / 1.4); }
             else if (act === 'weave-fit') { weaveFit(500, 70); }
             else if (act === 'pop-add-save') { popAdd(); }
             else if (act === 'pop-edit') { const n = S.nodePop && S.nodePop.node; S.nodePop = null; if (n) openNodeEditor(n); }
@@ -2272,14 +2305,17 @@
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {
+            // The code of a key an input method took for the word it is putting together. Not isComposing:
+            // a phone's keyboard may send its Enter, which is meant for us, with the last word still open.
+            if (e.keyCode === 229) return;
             if (e.target.id === 'intent-input' && e.key === 'Enter') { e.preventDefault(); S._focusInput = true; submit(); }
             else if (e.target.id === 'launcher-input') {
                 if (e.key === 'Enter') { e.preventDefault(); openFirstLauncherMatch(); }
                 else if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; filterLauncher(''); }
             }
-            else if (e.target.id === 'pop-title') {
-                if (e.key === 'Enter') { e.preventDefault(); popAdd(); }
-                else if (e.key === 'Escape') { e.preventDefault(); S.nodePop = null; render(); }
+            else if (e.target.closest('.os-nodepop, .os-nedit')) {
+                if (e.key === 'Escape') { e.preventDefault(); S.nodePop = S.nodeEditor = null; render(); }
+                else if (e.key === 'Enter' && ['pop-title', 'we-add-title'].includes(e.target.id)) { e.preventDefault(); if (S.nodePop) popAdd(); else weaveAddNode(); }
             }
         });
         root.addEventListener('input', (e) => {
