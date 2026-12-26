@@ -52,7 +52,9 @@ final readonly class IntentOutcome
     /**
      * The human-facing text of this turn, for the dialog transcript: what the
      * skills said when they ran, otherwise the assistant's message (or the error
-     * it stands for, or the reason behind a gate).
+     * it stands for, or the reason behind a gate). A gate is never without words:
+     * what it leads to is kept as an answer of its own, so a request whose gate
+     * left none would be told to the model as one that nobody answered.
      */
     public function displayText(): string
     {
@@ -66,7 +68,13 @@ final readonly class IntentOutcome
             return (string) ($this->message ?? $this->error ?? 'Something went wrong.');
         }
 
-        return trim((string) ($this->message ?? $this->reason ?? ''));
+        $said = trim((string) ($this->message ?? $this->reason ?? ''));
+
+        if ($said === '' && $this->decision === IntentDecision::NeedsConfirmation) {
+            return 'Run ' . implode(', ', $this->pipeline === [] ? [$this->skill ?? 'the skill'] : array_column($this->pipeline, 'skill')) . '?';
+        }
+
+        return $said;
     }
 
     public function isSuccess(): bool

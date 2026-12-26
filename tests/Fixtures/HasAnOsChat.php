@@ -8,6 +8,7 @@ use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Service\ConversationMemory;
 use Semitexa\Os\Application\Service\ConversationStore;
 use Semitexa\Os\Application\Service\ConversationSummaryStore;
 use Semitexa\Os\Application\Service\OsSessionStore;
@@ -24,6 +25,8 @@ trait HasAnOsChat
 
     private ConversationStore $conversation;
 
+    private ConversationSummaryStore $summaries;
+
     /** @return array<string, object> the runner's properties, for createWithDependencies() */
     private function osChat(?LlmProviderInterface $model = null): array
     {
@@ -31,13 +34,27 @@ trait HasAnOsChat
         $orm->getAdapter()->execute('CREATE TABLE os_conversation_turn (id TEXT PRIMARY KEY, tenant_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT "[]", created_at TEXT NOT NULL, owner_id TEXT)');
         $orm->getAdapter()->execute('CREATE TABLE os_conversation_owner_summary (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, summary_text TEXT NOT NULL, active_intent TEXT NOT NULL, covered_through_id TEXT NOT NULL, updated_at TEXT NOT NULL)');
         $this->conversation = (new ConversationStore())->withOrmManager($orm);
+        $this->summaries = (new ConversationSummaryStore())->withOrmManager($orm);
 
         return [
             'providers' => (new LlmProviderResolver())->withProvider($model ?? $this->createStub(LlmProviderInterface::class)),
             'session' => $this->createWithDependencies(OsSessionStore::class, ['settings' => $this->createStub(SettingsStoreInterface::class)]),
             'conversation' => $this->conversation,
-            'summaries' => (new ConversationSummaryStore())->withOrmManager($orm),
+            'memory' => $this->createWithDependencies(ConversationMemory::class, ['conversation' => $this->conversation, 'summaries' => $this->summaries]),
         ];
+    }
+
+    /**
+     * What was said before, the person first and each turn a millisecond after the one before it.
+     *
+     * @param list<string> $texts
+     */
+    private function saidBefore(array $texts): void
+    {
+        foreach ($texts as $i => $text) {
+            $this->conversation->append($i % 2 === 0 ? ConversationStore::ROLE_USER : ConversationStore::ROLE_ASSISTANT, $text);
+            usleep(1100);
+        }
     }
 
     /** @return list<string> "<role>: <text>", oldest first */

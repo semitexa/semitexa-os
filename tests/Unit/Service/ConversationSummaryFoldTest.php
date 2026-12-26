@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Service;
 
+require_once __DIR__ . '/../../Fixtures/HasAnOsChat.php';
+require_once __DIR__ . '/../../Fixtures/PlayedModel.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
-use Semitexa\Llm\Application\Service\LlmProviderResolver;
-use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
-use Semitexa\Orm\Domain\Model\ConnectionConfig;
-use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Service\ConversationMemory;
 use Semitexa\Os\Application\Service\ConversationStore;
-use Semitexa\Os\Application\Service\ConversationSummaryStore;
-use Semitexa\Os\Application\Service\SkillLoopRunner;
+use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
+use Semitexa\Os\Tests\Fixtures\PlayedModel;
 
 /**
  * The rolling summary — the mechanism that keeps a long conversation cheap to
@@ -28,17 +30,28 @@ use Semitexa\Os\Application\Service\SkillLoopRunner;
  */
 final class ConversationSummaryFoldTest extends TestCase
 {
+    use HasAnOsChat;
+
     /** LIVE_WINDOW (8) + FOLD_BATCH (6): the tail must exceed both to fold once. */
     private const TURNS = 16;
 
-    private ConversationStore $conversation;
+    private const NONE = 'assistant: [No answer was given to this message.]';
 
-    private ConversationSummaryStore $summaries;
+    private PlayedModel $model;
+
+    private string $errorLogBefore = '';
+
+    protected function tearDown(): void
+    {
+        if ($this->errorLogBefore !== '') {
+            ini_set('error_log', $this->errorLogBefore);
+        }
+    }
 
     #[Test]
     public function a_conversation_past_the_window_folds_its_oldest_turns_into_a_summary(): void
     {
-        $history = $this->plannerHistory($this->runner());
+        $history = $this->memory()->before('', $this->model);
 
         self::assertLessThan(
             self::TURNS,
@@ -63,11 +76,13 @@ final class ConversationSummaryFoldTest extends TestCase
     #[Test]
     public function the_summary_leads_the_history_as_one_context_message(): void
     {
-        $history = $this->plannerHistory($this->runner());
+        $history = $this->memory()->before('', $this->model);
 
-        self::assertStringContainsString('folded summary', $history[0]['content']);
-        self::assertGreaterThan(1, count($history), 'the verbatim window must still follow the summary');
-        self::assertStringContainsString('turn number', $history[1]['content']);
+        self::assertSame(
+            ['role' => 'user', 'content' => "[Summary of the earlier conversation]\na folded summary of the earlier turns\n\n[The user's current focus]\ncatching up"],
+            $history[0],
+        );
+        self::assertSame('turn number 9', $history[1]['content'], 'the verbatim window follows the summary');
     }
 
     /**
@@ -77,105 +92,184 @@ final class ConversationSummaryFoldTest extends TestCase
     #[Test]
     public function a_failed_summarization_leaves_the_turns_uncovered(): void
     {
-        $history = $this->plannerHistory($this->runner(success: false));
+        $memory = $this->memory(folds: false);
+        $log = (string) tempnam(sys_get_temp_dir(), 'fold');
+        $this->errorLogBefore = (string) ini_set('error_log', $log);
+
+        $history = $memory->before('', $this->model);
 
         self::assertSame('', $this->summaries->get()['covered_through_id'], 'nothing may be recorded as covered');
         self::assertCount(self::TURNS, $history, 'every turn stays verbatim rather than being lost');
+        self::assertStringContainsString('Conversation could not be summarised turns=8 provider=played model=played', (string) file_get_contents($log), 'and somebody can see it');
+        unlink($log);
+    }
+
+    /** One summary for several turns, and none while there are few: a model is asked for each. */
+    #[Test]
+    #[TestWith([7, 0])]
+    #[TestWith([13, 0])]
+    #[TestWith([14, 1])]
+    public function folding_starts_when_six_turns_wait_beyond_the_eight_newest(int $turns, int $summaries): void
+    {
+        $history = $this->memory(turns: $turns)->before('', $this->model);
+
+        self::assertSame([$summaries, 'turn number ' . $turns], [count($this->model->summaries), $history[count($history) - 1 - $turns % 2]['content']]);
+    }
+
+    /** The window ended at the 18th turn after the summary, however many came later: the model answered that one. */
+    #[Test]
+    public function the_newest_turns_are_told_though_none_could_be_summarised(): void
+    {
+        $history = $this->memory(turns: 41, folds: false)->before('', $this->model);
+
+        self::assertSame(['turn number 24', 'turn number 41'], [$history[0]['content'], $history[count($history) - 2]['content']]);
+    }
+
+    #[Test]
+    public function a_long_backlog_costs_one_summary_a_message_and_hides_nothing_new(): void
+    {
+        $memory = $this->memory(turns: 60);
+
+        $first = $memory->before('', $this->model);
+        self::assertSame([1, 'turn number 60'], [count($this->model->summaries), $first[count($first) - 1]['content']]);
+        self::assertStringEndsWith("Assistant: turn number 12", $this->model->summaries[0]->userMessage);
+
+        $memory->before('', $this->model);
+        self::assertStringContainsString("NEW TURNS:\nUser: turn number 13\n", $this->model->summaries[1]->userMessage);
+        self::assertStringContainsString('a folded summary of the earlier turns', $this->model->summaries[1]->userMessage, 'what was folded before goes on in it');
+        self::assertStringContainsString('catching up', $this->model->summaries[1]->userMessage);
+
+        // 24 are folded by now, then 36, then 48; the 12 that are left are too few to fold.
+        $memory->before('', $this->model);
+        $memory->before('', $this->model);
+        $last = $memory->before('', $this->model);
+        self::assertSame([4, 'turn number 49'], [count($this->model->summaries), $last[1]['content']]);
+    }
+
+    /** Another tab, or the weaver, may write while a message waits for its answer. */
+    #[Test]
+    public function only_what_was_said_before_the_message_is_told_and_folded(): void
+    {
+        $memory = $this->memory(turns: 13);
+        $message = $this->conversation->append(ConversationStore::ROLE_USER, 'the message');
+        usleep(1100);
+        $this->saidBefore(['said meanwhile', 'answered meanwhile']);
+
+        $history = $memory->before($message, $this->model);
+
+        self::assertSame([[], 14, 'turn number 13'], [$this->model->summaries, count($history), $history[12]['content']]);
     }
 
     /**
-     * @return list<array{role: string, content: string}>
+     * Two messages of one side in a row reach a provider as one, and the model does what the first asks for. A mark
+     * tells an answer wherever it stands: two pages ask at once, and the weaver speaks where an answer is missing.
+     *
+     * @param list<string> $said "<role>: <text>", or "<role> <mark>: <text>"
+     * @param list<string> $told
      */
-    private function plannerHistory(SkillLoopRunner $runner): array
+    #[Test]
+    #[DataProvider('messagesAndAnswers')]
+    public function a_message_that_got_no_answer_is_told_as_such(array $said, array $told): void
     {
-        $method = new \ReflectionMethod(SkillLoopRunner::class, 'plannerHistory');
+        $memory = $this->memory(turns: 0);
+        $this->append($said);
 
-        /** @var list<array{role: string, content: string}> $history */
-        $history = $method->invoke($runner, 'what were we saying?', '');
-
-        return $history;
+        self::assertSame($told, array_map(static fn (array $turn): string => $turn['role'] . ': ' . $turn['content'], $memory->before('', $this->model)));
     }
 
-    private function runner(bool $success = true): SkillLoopRunner
+    /** @return iterable<string, array{list<string>, list<string>}> */
+    public static function messagesAndAnswers(): iterable
     {
-        $orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
-        $db = $orm->getAdapter();
-        $db->execute(
-            'CREATE TABLE os_conversation_turn (
-                id TEXT PRIMARY KEY,
-                tenant_id TEXT,
-                role TEXT NOT NULL,
-                text TEXT NOT NULL,
-                meta_json TEXT NOT NULL DEFAULT "[]",
-                created_at TEXT NOT NULL,
-                owner_id TEXT
-            )',
+        yield 'without marks the answer is the next turn' => [
+            ['user: one', 'user: two', 'assistant: of two', 'assistant: by itself', 'user: three'],
+            ['user: one', self::NONE, 'user: two', 'assistant: of two', 'assistant: by itself', 'user: three', self::NONE],
+        ];
+        yield 'two pages that ask at once' => [
+            ['user a: one', 'user b: two', 'assistant a: of one', 'assistant b: of two'],
+            ['user: one', 'user: two', 'assistant: of one', 'assistant: of two'],
+        ];
+        yield 'words of the assistant that answer nothing' => [
+            ['user a: broke', 'assistant: by itself', 'user b: two', 'assistant c: of a yes'],
+            ['user: broke', self::NONE, 'assistant: by itself', 'user: two', self::NONE, 'assistant: of a yes'],
+        ];
+        yield 'sent again after its answer, and broke' => [
+            ['user a: one', 'assistant a: of one', 'user a: one', 'user b: two', 'assistant b: of two'],
+            ['user: one', 'assistant: of one', 'user: one', self::NONE, 'user: two', 'assistant: of two'],
+        ];
+    }
+
+    /** Kept without its answer, a request that was done long ago would stand in the summary as the person's present wish. */
+    #[Test]
+    public function what_is_folded_ends_with_an_answer(): void
+    {
+        $history = $this->memory(turns: 15)->before('', $this->model);
+
+        self::assertStringEndsWith("User: turn number 7\nAssistant: turn number 8", $this->model->summaries[0]->userMessage);
+        self::assertSame('turn number 9', $history[1]['content']);
+    }
+
+    /** Folding that waits until the answer is old enough would wait for good here: as many turns are read each time. */
+    #[Test]
+    public function a_message_sent_many_times_until_it_was_answered_does_not_stop_the_folding(): void
+    {
+        $memory = $this->memory(turns: 4);
+        $this->append([...array_fill(0, 8, 'user again: Switch to Ukrainian'), 'assistant again: It speaks Ukrainian.', 'user a: Thanks']);
+        $this->saidBefore(array_map(static fn (int $i): string => 'later turn ' . $i, range(1, 8)));
+
+        $history = $memory->before('', $this->model);
+
+        self::assertStringEndsWith("User: Switch to Ukrainian\nAssistant: It speaks Ukrainian.", $this->model->summaries[0]->userMessage);
+        self::assertSame('Thanks', $history[1]['content']);
+    }
+
+    #[Test]
+    public function the_summary_is_told_too_that_a_message_got_no_answer(): void
+    {
+        $memory = $this->memory(turns: 0);
+        $this->append(['user broke: Switch to Ukrainian', 'user a: How are you?', 'assistant a: Well.']);
+        $this->saidBefore(array_map(static fn (int $i): string => 'turn number ' . $i, range(1, 12)));
+
+        $memory->before('', $this->model);
+
+        self::assertStringContainsString(
+            "NEW TURNS:\nUser: Switch to Ukrainian\nAssistant: [No answer was given to this message.]\nUser: How are you?\nAssistant: Well.\nUser: turn number 1\n",
+            $this->model->summaries[0]->userMessage,
         );
-        $db->execute(
-            'CREATE TABLE os_conversation_owner_summary (
-                id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                owner_id TEXT NOT NULL,
-                summary_text TEXT NOT NULL,
-                active_intent TEXT NOT NULL,
-                covered_through_id TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )',
-        );
+    }
 
-        $this->conversation = new ConversationStore();
-        (new \ReflectionProperty(ConversationStore::class, 'orm'))->setValue($this->conversation, $orm);
+    /** A provider was down for a while. Kept back until they have an answer, such messages would fill the window for good. */
+    #[Test]
+    public function messages_without_an_answer_are_folded_when_nothing_else_is_there(): void
+    {
+        $memory = $this->memory(turns: 0);
+        $this->append(array_map(static fn (int $i): string => 'user m' . $i . ': message ' . $i, range(1, 14)));
 
-        $this->summaries = new ConversationSummaryStore();
-        $this->summaries->withOrmManager($orm);
+        $memory->before('', $this->model);
 
-        for ($i = 1; $i <= self::TURNS; $i++) {
-            $this->conversation->append(
-                $i % 2 === 1 ? ConversationStore::ROLE_USER : ConversationStore::ROLE_ASSISTANT,
-                'turn number ' . $i,
-            );
+        self::assertCount(1, $this->model->summaries);
+        self::assertStringEndsWith("User: message 6\nAssistant: [No answer was given to this message.]", $this->model->summaries[0]->userMessage);
+    }
+
+    /** @param list<string> $said "<role>: <text>", or "<role> <mark>: <text>" */
+    private function append(array $said): void
+    {
+        foreach ($said as $turn) {
+            [$who, $text] = explode(': ', $turn, 2);
+            [$role, $mark] = explode(' ', $who . ' ');
+            $this->conversation->append($role, $text, ['ref' => $mark]);
+            usleep(1100);
         }
+    }
 
-        $provider = new class($success) implements LlmProviderInterface {
-            public function __construct(private bool $ok)
-            {
-            }
+    private function memory(int $turns = self::TURNS, bool $folds = true): ConversationMemory
+    {
+        $this->model = new PlayedModel(static fn (LlmRequest $request): LlmResponse => $folds
+            ? new LlmResponse('{"summary":"a folded summary of the earlier turns","active_intent":"catching up"}', true)
+            : new LlmResponse('', false, 'provider unreachable'));
+        $memory = $this->osChat($this->model)['memory'];
+        self::assertInstanceOf(ConversationMemory::class, $memory);
+        $this->saidBefore($turns === 0 ? [] : array_map(static fn (int $i): string => 'turn number ' . $i, range(1, $turns)));
 
-            public function name(): string
-            {
-                return 'fake';
-            }
-
-            public function baseUrl(): string
-            {
-                return '';
-            }
-
-            public function model(): string
-            {
-                return 'fake';
-            }
-
-            public function healthCheck(): bool
-            {
-                return true;
-            }
-
-            public function complete(LlmRequest $request): LlmResponse
-            {
-                return $this->ok
-                    ? new LlmResponse('{"summary":"a folded summary of the earlier turns","active_intent":"catching up"}', true)
-                    : new LlmResponse('', false, 'provider unreachable');
-            }
-        };
-
-        $runner = new SkillLoopRunner();
-        (new \ReflectionProperty(SkillLoopRunner::class, 'providers'))
-            ->setValue($runner, (new LlmProviderResolver())->withProvider($provider));
-
-        (new \ReflectionProperty(SkillLoopRunner::class, 'summaries'))->setValue($runner, $this->summaries);
-        (new \ReflectionProperty(SkillLoopRunner::class, 'conversation'))->setValue($runner, $this->conversation);
-
-        return $runner;
+        return $memory;
     }
 }

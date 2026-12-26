@@ -41,6 +41,7 @@ use Semitexa\Os\Domain\Model\ConversationTurn;
  * to the desktop: whoever the console served then. Nobody else ever sees them.
  *
  * @phpstan-type Turn array{at: string, role: string, text: string, meta: array<string, mixed>}
+ * @phpstan-type SpokenTurn array{id: string, role: string, text: string, ref: string}
  */
 #[AsService]
 final class ConversationStore
@@ -96,10 +97,10 @@ final class ConversationStore
      *
      * @param array<string, mixed> $meta
      * @return string the persisted turn's id, or '' if the text was empty or the
-     *         write failed — callers that need to recognise "this exact turn"
-     *         later (e.g. {@see SkillLoopRunner}'s current-turn dedupe) should
-     *         treat '' as "no id available" and fall back accordingly, not as an
-     *         error to surface — persistence here is best-effort by design.
+     *         write failed — callers that ask for what was said before "this exact
+     *         turn" later ({@see ConversationMemory::before()}) take '' as "it is
+     *         not there", not as an error to surface — persistence here is
+     *         best-effort by design.
      */
     public function append(string $role, string $text, array $meta = []): string
     {
@@ -216,18 +217,39 @@ final class ConversationStore
     }
 
     /**
-     * Turns created AFTER $afterId (UUIDv7 cursor, '' = from the beginning),
-     * oldest → newest, capped at $limit, of the current account's conversation:
-     * the summary fold's read.
+     * Turns created AFTER $afterId (UUIDv7 cursor, '' = from the beginning) and before $beforeId ('' = to the end),
+     * oldest → newest, of the current account's conversation: the OLDEST $limit of them, the summary fold's read.
      *
-     * @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}>
+     * @return list<SpokenTurn>
      */
-    public function turnsAfter(string $afterId, int $limit = 20): array
+    public function turnsAfter(string $afterId, int $limit = 20, string $beforeId = ''): array
     {
-        return array_map(
-            static fn (array $turn): array => ['id' => $turn['id'], 'at' => $turn['at'], 'role' => $turn['role'], 'text' => $turn['text'], 'meta' => $turn['meta']],
-            $this->after($this->scoped(), $afterId, $limit),
-        );
+        return self::spoken($this->after($this->scoped(), $afterId, $limit, beforeId: $beforeId));
+    }
+
+    /**
+     * The NEWEST $limit of the same turns, oldest → newest: what the model is shown word for word.
+     *
+     * @return list<SpokenTurn>
+     */
+    public function newestAfter(string $afterId, int $limit, string $beforeId = ''): array
+    {
+        return self::spoken($this->after($this->scoped(), $afterId, $limit, beforeId: $beforeId, from: Direction::Desc));
+    }
+
+    /**
+     * What was said, and under which mark (`ref`, '' = none): a message and what came of it have the same one.
+     *
+     * @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> $turns
+     * @return list<SpokenTurn>
+     */
+    private static function spoken(array $turns): array
+    {
+        return array_map(static function (array $turn): array {
+            $ref = $turn['meta']['ref'] ?? '';
+
+            return ['id' => $turn['id'], 'role' => $turn['role'], 'text' => $turn['text'], 'ref' => is_string($ref) ? $ref : ''];
+        }, $turns);
     }
 
     /**
@@ -257,8 +279,11 @@ final class ConversationStore
         return $turns;
     }
 
-    /** @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}> */
-    private function after(DomainRepository $scoped, string $afterId, int $limit, bool $ownedOnly = false): array
+    /**
+     * @param Direction $from which end of them the $limit is counted from; they come oldest → newest either way
+     * @return list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>, owner: string}>
+     */
+    private function after(DomainRepository $scoped, string $afterId, int $limit, bool $ownedOnly = false, string $beforeId = '', Direction $from = Direction::Asc): array
     {
         $query = $scoped->query();
         if ($ownedOnly) {
@@ -267,10 +292,13 @@ final class ConversationStore
         if ($afterId !== '') {
             $query = $query->where(ConversationTurnResource::column('id'), Operator::GreaterThan, $afterId);
         }
+        if ($beforeId !== '') {
+            $query = $query->where(ConversationTurnResource::column('id'), Operator::LessThan, $beforeId);
+        }
 
         /** @var list<ConversationTurn> $rows */
         $rows = $query
-            ->orderBy(ConversationTurnResource::column('id'), Direction::Asc)
+            ->orderBy(ConversationTurnResource::column('id'), $from)
             ->limit(max(1, $limit))
             ->fetchAllAs(ConversationTurn::class, $this->mapperRegistry());
 
@@ -283,7 +311,7 @@ final class ConversationStore
                 'meta' => $row->getMeta(),
                 'owner' => $row->getOwnerId() ?? '',
             ],
-            $rows,
+            $from === Direction::Desc ? array_reverse($rows) : $rows,
         );
     }
 

@@ -181,6 +181,21 @@ final class ChatSaysWhatRanTest extends TestCase
         self::assertSame([], $this->ran);
     }
 
+    /** What follows a yes is kept as an answer of its own: without words here, the request would be told as one nobody answered. */
+    #[Test]
+    public function a_request_that_waits_for_a_yes_always_leaves_words(): void
+    {
+        $first = ['skill' => 'first', 'arguments' => []];
+        $sell = ['skill' => 'sell', 'arguments' => ['price' => '1']];
+
+        $reason = $this->turn(['call' => 'sell', 'with' => ['price' => '1']])->displayText();
+        self::assertSame('Tool call: sell', $reason, 'when the planner gave one');
+        self::assertSame(
+            ['Run sell?', 'Run first, sell?'],
+            [$this->turn(['chain' => [$sell]])->displayText(), $this->turn(['chain' => [$first, $sell]])->displayText()],
+        );
+    }
+
     /** @return iterable<string, array{array<string, mixed>, IntentDecision, string}> */
     public static function endings(): iterable
     {
