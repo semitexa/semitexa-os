@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Application\Service\OsGraph;
+use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Weave\Domain\Model\Node;
 
@@ -64,13 +65,15 @@ final class WeaveGraphHandler implements TypedHandlerInterface
             }
         }
 
-        $you = OsGraph::nameless();
-        $label = static fn (Node $n): string => $n->getId() === $selfId && $n->getTitle() === OsGraph::NAMELESS ? $you : $n->getTitle();
+        // The word a person without a name sees in its place. The page is told that it is no name: their form asks for one.
+        $you = $this->osGraph->isNameless($self) ? OsReplies::resolve('os.shell.you', [], OsGraph::NAMELESS) : null;
+        $label = static fn (Node $n): string => $n->getId() === $selfId ? $you ?? $n->getTitle() : $n->getTitle();
         $nodes = array_map(static fn (Node $n): array => [
             'id' => $n->getId(),
             'label' => $label($n),
             'kind' => $n->getKind()->value,
             'self' => $n->getId() === $selfId,
+            'nameless' => $n->getId() === $selfId && $you !== null,
             // The record a node mirrors, when it mirrors one. The shell needs it
             // to open the right editor; without it a page node knows what kind
             // of thing it is and not which thing.

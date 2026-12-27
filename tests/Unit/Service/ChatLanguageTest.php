@@ -211,16 +211,18 @@ final class ChatLanguageTest extends TestCase
         $one = [$event('Demo day', $day->setTime(10, 30), place: 'Room 5')];
         $two = [...$one, $event('Holiday', $day, allDay: true)];
 
+        // Without ext-intl, which this package does not ask for, every date is an English one.
+        [$short, $long] = \extension_loaded('intl') ? ['сб, 26 груд.', '26 грудня'] : ['Sat, 26 Dec', '26 December'];
         self::assertSame('На сьогодні в календарі нічого немає.', $this->calendar([])->invoke([]));
         self::assertSame('На завтра в календарі нічого немає.', $this->calendar([])->invoke(['when' => 'tomorrow']));
         self::assertSame('На найближчі 7 днів в календарі нічого немає.', $this->calendar([])->invoke(['when' => 'this week']));
-        self::assertSame("На 26 грудня в календарі 1 подія:\n• сб, 26 груд., 10:30 — Demo day (Room 5)", $this->calendar($one)->invoke(['when' => '2026-12-26']));
-        self::assertSame("На 26 грудня в календарі подій: 2.\n• сб, 26 груд., 10:30 — Demo day (Room 5)\n• сб, 26 груд., увесь день — Holiday", $this->calendar($two)->invoke(['when' => '2026-12-26']));
+        self::assertSame("На {$long} в календарі 1 подія:\n• {$short}, 10:30 — Demo day (Room 5)", $this->calendar($one)->invoke(['when' => '2026-12-26']));
+        self::assertSame("На {$long} в календарі подій: 2.\n• {$short}, 10:30 — Demo day (Room 5)\n• {$short}, увесь день — Holiday", $this->calendar($two)->invoke(['when' => '2026-12-26']));
 
         $create = new CalendarCreateSkill();
         (new \ReflectionProperty($create, 'prefs'))->setValue($create, $this->preferences());
         (new \ReflectionProperty($create, 'events'))->setValue($create, $this->createStub(CalendarEventRepositoryInterface::class));
-        self::assertSame('Додано до календаря: «Demo day», сб, 26 груд., 23:30.', $create->invoke(['title' => 'Demo day', 'when' => '2026-12-26 23:30']));
+        self::assertSame("Додано до календаря: «Demo day», {$short}, 23:30.", $create->invoke(['title' => 'Demo day', 'when' => '2026-12-26 23:30']));
 
         LocaleContextStore::setLocale('en');
         self::assertSame("You have 1 event on 26 December:\n• Sat, 26 Dec, 10:30 — Demo day (Room 5)", $this->calendar($one)->invoke(['when' => '2026-12-26']));
@@ -230,7 +232,7 @@ final class ChatLanguageTest extends TestCase
     #[Test]
     public function what_runs_here_is_told_in_the_language_of_the_console(): void
     {
-        self::assertMatchesRegularExpression('/^Semitexa OS працює\.\nНавичок для вас: 0, з них на цьому екрані: 0\.\nЧас на сервері: \d+ [а-яіїєґ]+\.? 20\d\d( р\.)?, \d\d:\d\d UTC\.$/uD', new OsStatusSkill()->invoke([]));
+        self::assertMatchesRegularExpression('/^Semitexa OS працює\.\nНавичок для вас: 0, з них на цьому екрані: 0\.\nЧас на сервері: \d+ \p{L}+\.? 20\d\d( р\.)?, \d\d:\d\d UTC\.$/uD', new OsStatusSkill()->invoke([]));
 
         $run = ['id' => 'r1', 'started_at' => '2026-12-24T08:13:00.000000Z', 'kind' => 'auto-deploy', 'actor' => null, 'outcome' => 'failed', 'failed_stage' => 'migrate', 'deltas' => 1, 'patches' => 0, 'duration_ms' => 1200];
         self::assertSame([
@@ -247,41 +249,46 @@ final class ChatLanguageTest extends TestCase
         ])));
     }
 
-    /** The graph keeps "You" for somebody who gave no name; what they called themselves, or a thing, is never translated. */
+    /**
+     * The graph keeps "You" for somebody who gave it no name, and says so beside the word it shows. What they call
+     * themselves is never translated, and neither is another thing called "You".
+     */
     #[Test]
     public function the_graph_calls_a_person_without_a_name_by_the_word_of_the_console(): void
     {
-        $labels = function (string $name, string $focus = ''): array {
-            $self = new Node('n-self', NodeKind::Person, $name, ['is_self' => true]);
+        $drawn = function (string $title, string $name = '', string $focus = ''): array {
+            $this->kept['os/user_name'] = $name;
+            $self = new Node('n-self', NodeKind::Person, $title, ['is_self' => true]);
             $other = new Node('n-other', NodeKind::Person, 'You');
             $handler = $this->createWithDependencies(WeaveGraphHandler::class, ['graph' => $this->graph([$self, $other]), 'osGraph' => $this->world([$self, $other])]);
             $payload = new WeaveGraphPayload();
             $payload->setFocus($focus);
             $told = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true, 16, JSON_THROW_ON_ERROR);
             self::assertIsArray($told);
+            $nodes = is_array($told['nodes']) ? $told['nodes'] : [];
 
-            return [array_column(is_array($told['nodes']) ? $told['nodes'] : [], 'label', 'id'), is_array($told['focus']) ? $told['focus']['label'] : null];
+            return [array_column($nodes, 'label', 'id'), array_keys(array_filter(array_column($nodes, 'nameless', 'id'))), is_array($told['focus']) ? $told['focus']['label'] : null];
         };
 
-        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], null], $labels('You'));
-        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], 'Ви'], $labels('You', 'n-self'));
-        self::assertSame([['n-self' => 'Yulia', 'n-other' => 'You'], 'Yulia'], $labels('Yulia', 'n-self'));
+        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], null], $drawn('You'));
+        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], 'Ви'], $drawn('You', focus: 'n-self'));
+        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], null], $drawn('You', 'Yulia'), 'named in the settings, not in the graph');
+        self::assertSame([['n-self' => 'You', 'n-other' => 'You'], [], null], $drawn('You', 'You'), 'a name of theirs');
+        self::assertSame([['n-self' => 'Yulia', 'n-other' => 'You'], [], 'Yulia'], $drawn('Yulia', 'Yulia', 'n-self'));
         LocaleContextStore::setLocale('en');
-        self::assertSame([['n-self' => 'You', 'n-other' => 'You'], null], $labels('You'));
+        self::assertSame([['n-self' => 'You', 'n-other' => 'You'], ['n-self'], null], $drawn('You'));
     }
 
-    /** The form of a person's own node is sent whole, their name with it: the word for no name is still no name. */
+    /** The form leaves the field empty for a person without a name. What they do type is their name, whatever it is. */
+    // verify:accept-test-change the graph tells the form who has no name, so the handler no longer guesses it from the word it is sent
     #[Test]
-    public function the_word_for_a_person_without_a_name_does_not_become_their_name(): void
+    public function what_a_person_types_into_their_own_node_is_their_name(): void
     {
-        $save = function (string $id, string $title): array {
+        $save = function (string $title): array {
             $this->kept->exchangeArray([]);
-            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, [
-                'graph' => $this->graph([new Node('n-self', NodeKind::Person, 'You', ['is_self' => true]), new Node('n-other', NodeKind::Topic, 'Garden')]),
-                'prefs' => $this->preferences(),
-            ]);
+            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->graph([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true])]), 'prefs' => $this->preferences()]);
             $payload = new WeaveNodeSavePayload();
-            $payload->setId($id);
+            $payload->setId('n-self');
             $payload->setTitle($title);
             $payload->setPropsJson('{"role": "Gardener"}');
             $told = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true, 16, JSON_THROW_ON_ERROR);
@@ -289,11 +296,7 @@ final class ChatLanguageTest extends TestCase
             return [is_array($told) && is_array($told['node']) ? $told['node']['title'] : null, $this->kept['os/user_name'] ?? null];
         };
 
-        self::assertSame(['You', null], $save('n-self', 'Ви'));
-        self::assertSame(['You', null], $save('n-self', 'You'));
-        self::assertSame(['You', null], $save('n-self', ''));
-        self::assertSame(['Yulia', 'Yulia'], $save('n-self', 'Yulia'));
-        self::assertSame(['Ви', null], $save('n-other', 'Ви'), 'another node may be called that');
+        self::assertSame([['Ada', null], ['Yulia', 'Yulia'], ['You', 'You'], ['Ви', 'Ви']], [$save(''), $save('Yulia'), $save('You'), $save('Ви')]);
     }
 
     #[Test]
@@ -306,6 +309,7 @@ final class ChatLanguageTest extends TestCase
         self::assertSame('Додано до вашого світу: «Tennis», пов’язано з вами. Щоб побачити, відкрийте «Робочий простір».', $remember->invoke(['what' => 'Tennis']));
         self::assertSame('Додано до вашого світу: «Tennis», пов’язано з «Anna». Щоб побачити, відкрийте «Робочий простір».', $remember->invoke(['what' => 'Tennis', 'connect_to' => 'Anna']));
         self::assertSame("Ось що є про «Anna»:\n• Anna (людина) — Anna teaches ви", $world->recall('Anna'));
+        self::assertSame("Ось що є про «You»:\n• Ви (людина) — Anna teaches ви", $world->recall('You'));
         LocaleContextStore::setLocale('en');
         self::assertSame("Here's what I have about \"Anna\":\n• Anna (person) — Anna teaches you", $world->recall('Anna'));
     }
@@ -343,7 +347,7 @@ final class ChatLanguageTest extends TestCase
         $graph->method('graph')->willReturn(['nodes' => $nodes, 'edges' => []]);
         $graph->method('subgraph')->willReturn(['nodes' => $nodes, 'edges' => []]);
         $graph->method('neighborhood')->willReturn(['node' => $nodes[0], 'neighbors' => $nodes, 'edges' => $edges]);
-        $graph->method('updateNode')->willReturnCallback(static fn (string $id, ?string $title): Node => new Node($id, NodeKind::Person, $title ?? 'You', ['is_self' => $id === 'n-self']));
+        $graph->method('updateNode')->willReturnCallback(static fn (string $id, ?string $title): Node => new Node($id, NodeKind::Person, $title ?? $nodes[0]->getTitle(), ['is_self' => $id === 'n-self']));
         $graph->method('nodesByKind')->willReturnCallback(static fn (NodeKind $kind): array => array_values(array_filter($nodes, static fn (Node $node): bool => $node->getKind() === $kind)));
         $graph->method('node')->willReturnCallback(static fn (string $id): ?Node => array_column(array_map(static fn (Node $node): array => [$node->getId(), $node], $nodes), 1, 0)[$id] ?? null);
         $graph->method('search')->willReturnCallback(static fn (string $term): array => array_values(array_filter($nodes, static fn (Node $node): bool => $node->getTitle() === $term)));
@@ -359,7 +363,7 @@ final class ChatLanguageTest extends TestCase
      */
     private function world(array $nodes, array $edges = []): OsGraph
     {
-        return $this->createWithDependencies(OsGraph::class, ['graph' => $this->graph($nodes, $edges), 'settings' => $this->settings()]);
+        return $this->createWithDependencies(OsGraph::class, ['graph' => $this->graph($nodes, $edges), 'settings' => $this->settings(), 'prefs' => $this->preferences()]);
     }
 
     private function engine(): SuggestionEngine

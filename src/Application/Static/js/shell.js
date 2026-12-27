@@ -95,7 +95,7 @@
         const SPOKEN = document.documentElement.lang || 'en';
         const DATES = (navigator.languages || []).find((l) => l.toLowerCase().split('-')[0] === SPOKEN) || SPOKEN;
         const fmtDate = (d) => d.toLocaleDateString(DATES, { weekday: 'short', month: 'short', day: 'numeric' });
-        // The hours are the browser's own, 12 or 24 of them, unless it writes a word to them (AM): that is the console's to write.
+        // The hours are written as the browser writes them, unless it adds a word (AM): then as the console's language does, 15:04 in Ukrainian.
         const HOURS = { hour: '2-digit', minute: '2-digit' };
         const TIMES = /\p{L}/u.test(new Date().toLocaleTimeString([], HOURS)) ? DATES : [];
         const fmtTime = (d) => d.toLocaleTimeString(TIMES, HOURS);
@@ -517,7 +517,7 @@
                 title = t('you', 'You');
                 const av = p.avatar ? '<div class="os-nedit__avatar"><img src="' + esc(p.avatar) + '" alt=""></div>' : '';
                 body = av
-                    + field(t('name_label', 'Name'), 'we-name', e.node.label === title ? '' : e.node.label, t('your_name', 'Your name')) // that word is shown for no name
+                    + field(t('name_label', 'Name'), 'we-name', e.node.nameless ? '' : e.node.label, t('your_name', 'Your name'))
                     + field(t('avatar_url', 'Avatar URL'), 'we-avatar', p.avatar, 'https://…')
                     + field(t('role_label', 'Role'), 'we-role', p.role, t('what_you_do', 'What you do'))
                     + field(t('email_label', 'Email'), 'we-email', p.email, 'you@example.com', 'email')

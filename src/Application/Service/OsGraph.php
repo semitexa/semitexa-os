@@ -47,7 +47,7 @@ final class OsGraph
     /** Settings key caching the owner node's id — see {@see self()}. */
     private const SELF_ID_KEY = 'graph.self_node_id';
 
-    /** The title of the person's own node while they gave no name; {@see nameless()} is what they see for it. */
+    /** The title of the person's own node while it has no name of theirs; they see the console's word for it. */
     public const string NAMELESS = 'You';
 
     #[InjectAsReadonly]
@@ -62,12 +62,6 @@ final class OsGraph
     /** Only ever read to key the per-request briefing memo — see worldBriefing(). */
     #[InjectAsReadonly]
     protected TenantContextStoreInterface $tenantContextStore;
-
-    /** What the graph calls a person who gave no name, in the language of the console. */
-    public static function nameless(): string
-    {
-        return OsReplies::resolve('os.shell.you', [], self::NAMELESS);
-    }
 
     /**
      * The owner node ("Я") — the centre of the graph. Created once (a Person
@@ -104,6 +98,12 @@ final class OsGraph
         $this->cacheSelfId($created->getId());
 
         return $created;
+    }
+
+    /** Whether the title of the person's own node is no name of theirs. Who really is called that is called so in the preferences too. */
+    public function isNameless(Node $self): bool
+    {
+        return $self->getTitle() === self::NAMELESS && $this->prefs()->userName() !== self::NAMELESS;
     }
 
     private function cacheSelfId(string $id): void
@@ -406,7 +406,8 @@ final class OsGraph
         foreach ($others as $other) {
             $titles[$other->getId()] = $other->getTitle();
         }
-        $titles[$selfId] = mb_strtolower($words?->say('os.shell.you', [], self::NAMELESS) ?? self::NAMELESS);
+        $you = $words?->say('os.shell.you', [], self::NAMELESS) ?? self::NAMELESS;
+        $titles[$selfId] = mb_strtolower($you);
 
         $rendered = [];
         foreach ($edges as $edge) {
@@ -425,7 +426,8 @@ final class OsGraph
         }
 
         $kind = $node->getKind()->value;
-        $line = '• ' . $node->getTitle() . ' (' . ($words?->say('os.shell.kind_' . $kind, [], $kind) ?? $kind) . ')';
+        $title = $node->getId() === $selfId && $this->isNameless($node) ? $you : $node->getTitle();
+        $line = '• ' . $title . ' (' . ($words?->say('os.shell.kind_' . $kind, [], $kind) ?? $kind) . ')';
 
         return $rendered === [] ? $line : $line . ' — ' . implode(', ', array_unique($rendered));
     }

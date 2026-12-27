@@ -50,8 +50,8 @@ export async function speak(page: Page, locale: string): Promise<void> {
         const answer = await fetch('/os/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ locale: language }) });
         window.postMessage({ type: 'os:prefs-changed', locale: language }, window.location.origin);
 
-        return answer.status;
-    }, locale)).toBe(200);
+        return [answer.status, (await answer.json()).ok]; // a language the console does not offer is refused with a 200
+    }, locale)).toEqual([200, true]);
 }
 
 /** The launcher on screen. It is in Focus: with an assistant /os opens in the chat, and without one there is nothing else. */
