@@ -285,11 +285,12 @@ final class ChatLanguageTest extends TestCase
     #[Test]
     public function what_a_person_types_into_their_own_node_is_their_name(): void
     {
-        $save = function (string $title): array {
-            $this->kept->exchangeArray([]);
-            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->graph([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true])]), 'prefs' => $this->preferences()]);
+        $save = function (string $title, string $node = 'Ada', ?string $name = null, string $id = 'n-self'): array {
+            $this->kept->exchangeArray($name === null ? [] : ['os/user_name' => $name]);
+            $nodes = [new Node($id, NodeKind::Person, $node, ['is_self' => $id === 'n-self'])];
+            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->graph($nodes), 'osGraph' => $this->world($nodes), 'prefs' => $this->preferences()]);
             $payload = new WeaveNodeSavePayload();
-            $payload->setId('n-self');
+            $payload->setId($id);
             $payload->setTitle($title);
             $payload->setPropsJson('{"role": "Gardener"}');
             $told = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true, 16, JSON_THROW_ON_ERROR);
@@ -298,6 +299,16 @@ final class ChatLanguageTest extends TestCase
         };
 
         self::assertSame([['Ada', null], ['Yulia', 'Yulia'], ['You', 'You'], ['Ви', 'Ви']], [$save(''), $save('Yulia'), $save('You'), $save('Ви')]);
+        // Only the role was changed, and the name in the field is the one the form came with.
+        self::assertSame(['You', 'Olena'], $save('Olena', 'You', 'Olena'), 'the node goes on following the name of the console');
+        self::assertSame(['Ada', 'Lena'], $save('Ada', 'Ada', 'Lena'), 'a name taken in the chat stays');
+        self::assertSame(['Lena', 'Lena'], $save('Lena', 'You', 'Olena'));
+        self::assertSame(['Olena', 'Olena'], $save('Olena', 'You', 'Olena', 'n-other'), 'another node takes the name it is given');
+
+        $gone = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->createStub(GraphStoreInterface::class), 'osGraph' => $this->world([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true])]), 'prefs' => $this->preferences()]);
+        $payload = new WeaveNodeSavePayload();
+        $payload->setId('n-gone');
+        self::assertSame(404, $gone->handle($payload, new ResourceResponse())->getStatusCode());
     }
 
     #[Test]
