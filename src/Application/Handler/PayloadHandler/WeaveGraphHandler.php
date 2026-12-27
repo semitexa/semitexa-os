@@ -10,7 +10,9 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Application\Service\OsGraph;
+use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Weave\Domain\Model\Node;
 
 /**
  * Serve the Weave graph for the Ambient Workspace (3D force-graph). Shapes the
@@ -63,11 +65,16 @@ final class WeaveGraphHandler implements TypedHandlerInterface
             }
         }
 
-        $nodes = array_map(static fn ($n): array => [
+        // A person without a name sees the console's word in its place. The page is told that it is no name: their form asks for one.
+        $name = $this->osGraph->nameOn($self);
+        $you = $name !== '' ? $name : OsReplies::resolve('os.shell.you', [], OsGraph::NAMELESS);
+        $label = static fn (Node $n): string => $n->getId() === $selfId ? $you : $n->getTitle();
+        $nodes = array_map(static fn (Node $n): array => [
             'id' => $n->getId(),
-            'label' => $n->getTitle(),
+            'label' => $label($n),
             'kind' => $n->getKind()->value,
             'self' => $n->getId() === $selfId,
+            'nameless' => $n->getId() === $selfId && $name === '',
             // The record a node mirrors, when it mirrors one. The shell needs it
             // to open the right editor; without it a page node knows what kind
             // of thing it is and not which thing.
@@ -86,7 +93,7 @@ final class WeaveGraphHandler implements TypedHandlerInterface
                     'nodes' => $nodes,
                     'links' => $links,
                     'self' => $selfId,
-                    'focus' => $focusNode !== null ? ['id' => $focusNode->getId(), 'label' => $focusNode->getTitle()] : null,
+                    'focus' => $focusNode !== null ? ['id' => $focusNode->getId(), 'label' => $label($focusNode)] : null,
                 ],
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ))

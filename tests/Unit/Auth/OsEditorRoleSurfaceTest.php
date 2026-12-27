@@ -318,7 +318,7 @@ final class OsEditorRoleSurfaceTest extends TestCase
 
     private static function registered(string $report): int
     {
-        self::assertSame(1, preg_match('/^Skills registered : (\d+)$/m', $report, $m), $report);
+        self::assertSame(1, preg_match('/^Skills you can use: (\d+), of them on this screen: \d+\.$/m', $report, $m), $report);
 
         return (int) $m[1];
     }

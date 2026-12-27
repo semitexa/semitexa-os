@@ -29,9 +29,13 @@ final class OsSkillText
     /** What its tile and its window are called; a skill with no title of its own reads by its name. */
     public static function title(SkillEntry $skill): string
     {
-        $name = ucfirst(str_replace(['-', '_', ':'], ' ', $skill->name));
+        return self::titleOf($skill->name, $skill->title);
+    }
 
-        return OsReplies::resolve(self::key($skill->name, 'title'), [], $skill->title ?? $name);
+    /** The same where only the name is at hand, as in what a person did before. */
+    public static function titleOf(string $name, ?string $declared = null): string
+    {
+        return OsReplies::resolve(self::key($name, 'title'), [], $declared ?? ucfirst(str_replace(['-', '_', ':'], ' ', $name)));
     }
 
     public static function summary(SkillEntry $skill): string

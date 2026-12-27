@@ -21,6 +21,8 @@
         // fallback so a missing key/pack can never blank the UI.
         const STR = (boot.strings && typeof boot.strings === 'object') ? boot.strings : {};
         function t(key, fallback) { return typeof STR[key] === 'string' ? STR[key] : fallback; }
+        // The whole sentence is the language's own: a name put between two halves of it stood in a wrong case.
+        function named(sentence, name) { return sentence.split('{{name}}').join(name); }
 
         // ---------- window-hosting mode ----------
         // Two independent facts decide whether a Window-kind dialog is hosted
@@ -89,11 +91,14 @@
         const root = document.getElementById('root');
         const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
         const ico = (n, w) => '<i data-lucide="' + n + '" style="width:' + (w||18) + 'px;height:' + (w||18) + 'px;stroke-width:1.5"></i>';
-        const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         // The date is words, so it is in the console's language: the way this browser writes it, where it knows how.
         const SPOKEN = document.documentElement.lang || 'en';
         const DATES = (navigator.languages || []).find((l) => l.toLowerCase().split('-')[0] === SPOKEN) || SPOKEN;
         const fmtDate = (d) => d.toLocaleDateString(DATES, { weekday: 'short', month: 'short', day: 'numeric' });
+        // The hours are written as the browser writes them, unless it adds a word (AM): then as the console's language does, 15:04 in Ukrainian.
+        const HOURS = { hour: '2-digit', minute: '2-digit' };
+        const TIMES = /\p{L}/u.test(new Date().toLocaleTimeString([], HOURS)) ? DATES : [];
+        const fmtTime = (d) => d.toLocaleTimeString(TIMES, HOURS);
 
         // The compact chat dock (Focus/Chill) remembers open/collapsed across reloads.
         const CHATDOCK = (() => { try { return localStorage.getItem('semitexa_os_chatdock') === 'open' ? 'open' : 'collapsed'; } catch (e) { return 'collapsed'; } })();
@@ -397,7 +402,7 @@
                 let greet, sub;
                 if (boot.userName) {
                     greet = greeting() + '.';
-                    sub = t('tell_prefix', 'Tell ') + esc(boot.assistantName) + t('tell_suffix', ' what you want. A surface is raised only when the intent needs space.');
+                    sub = named(t('tell', 'Tell {{name}} what you want. A window opens only when it is needed.'), esc(boot.assistantName));
                 } else {
                     greet = t('hi_im', 'Hi, I\'m ') + esc(boot.assistantName) + '.';
                     sub = t('what_can_i_do', 'What can I do for you?');
@@ -512,7 +517,7 @@
                 title = t('you', 'You');
                 const av = p.avatar ? '<div class="os-nedit__avatar"><img src="' + esc(p.avatar) + '" alt=""></div>' : '';
                 body = av
-                    + field(t('name_label', 'Name'), 'we-name', e.node.label, t('your_name', 'Your name'))
+                    + field(t('name_label', 'Name'), 'we-name', e.node.nameless ? '' : e.node.label, t('your_name', 'Your name'))
                     + field(t('avatar_url', 'Avatar URL'), 'we-avatar', p.avatar, 'https://…')
                     + field(t('role_label', 'Role'), 'we-role', p.role, t('what_you_do', 'What you do'))
                     + field(t('email_label', 'Email'), 'we-email', p.email, 'you@example.com', 'email')
@@ -566,7 +571,7 @@
             const busy = S.busy;
             // The input is NEVER disabled — you can keep sending while the OS is
             // still thinking; messages queue and each appears instantly.
-            const placeholder = t('tell_prefix', 'Tell ') + boot.assistantName + t('what_you_want_ph', ' what you want…');
+            const placeholder = named(t('tell_ph', 'Tell {{name}} what you want…'), boot.assistantName);
             const idle = !((S.history && S.history.length) || (S.queue && S.queue.length) || S.run);
             return '<div class="os-intentbar">' + ambientViewToggleHTML()
                 + (idle ? '<div class="os-suggest">' + sugg + '</div>' : '')
@@ -979,7 +984,7 @@
                 if (k) counts[k] = (counts[k] || 0) + 1;
             });
             return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; })
-                .slice(0, 3).map(function (k) { return counts[k] + ' ' + k; }).join(' · ');
+                .slice(0, 3).map(function (k) { return t('kind_' + k, k) + ': ' + counts[k]; }).join(' · ');
         }
         function openNodePop(n, e) {
             const w = 300;

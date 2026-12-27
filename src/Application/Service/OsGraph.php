@@ -47,6 +47,9 @@ final class OsGraph
     /** Settings key caching the owner node's id — see {@see self()}. */
     private const SELF_ID_KEY = 'graph.self_node_id';
 
+    /** The title of the person's own node until they name it ({@see nameOn()}). */
+    public const string NAMELESS = 'You';
+
     #[InjectAsReadonly]
     protected GraphStoreInterface $graph;
 
@@ -91,10 +94,19 @@ final class OsGraph
         }
 
         $name = $this->prefs()->userName();
-        $created = $this->graph()->upsertNode(NodeKind::Person, $name !== '' ? $name : 'You', ['is_self' => true], 'os:self');
+        $created = $this->graph()->upsertNode(NodeKind::Person, $name !== '' ? $name : self::NAMELESS, ['is_self' => true], 'os:self');
         $this->cacheSelfId($created->getId());
 
         return $created;
+    }
+
+    /**
+     * What the person is called on their own node: the name they gave it, else the one they go by in the console, and '' while
+     * they gave none. Who names it "You" goes by that in the console too, until they take another name there.
+     */
+    public function nameOn(Node $self): string
+    {
+        return $self->getTitle() === self::NAMELESS ? $this->prefs()->userName() : $self->getTitle();
     }
 
     private function cacheSelfId(string $id): void
@@ -258,34 +270,35 @@ final class OsGraph
     {
         $query = trim($query);
         $selfId = $this->self()->getId();
+        $words = OsWords::ofConsole();
 
         if ($query !== '') {
             $hits = $this->graph()->search($query, self::RECALL_HITS);
             if ($hits === []) {
-                return 'I don\'t have anything about "' . $query . '" in your world yet.';
+                return $words->say('os.replies.weave.recall.unknown', ['query' => $query]);
             }
 
             $lines = [];
             foreach ($hits as $hit) {
                 $view = $this->graph()->neighborhood($hit->getId());
-                $lines[] = $this->recallLine($hit, $view['neighbors'] ?? [], $view['edges'] ?? [], $selfId);
+                $lines[] = $this->recallLine($hit, $view['neighbors'], $view['edges'], $selfId, words: $words);
             }
 
-            return 'Here\'s what I have about "' . $query . '":' . "\n" . implode("\n", $lines);
+            return $words->say('os.replies.weave.recall.about', ['query' => $query]) . "\n" . implode("\n", $lines);
         }
 
         $view = $this->graph()->neighborhood($selfId);
         $neighbors = $view['neighbors'] ?? [];
         if ($neighbors === []) {
-            return 'Your world is just getting started — nothing is connected to you yet. Tell me what you\'re working on.';
+            return $words->say('os.replies.weave.recall.empty');
         }
 
         $lines = [];
         foreach ($neighbors as $neighbor) {
-            $lines[] = $this->recallLine($neighbor, [$this->selfNodeFrom($view)], $view['edges'] ?? [], $selfId, $neighbor->getId());
+            $lines[] = $this->recallLine($neighbor, [$this->selfNodeFrom($view)], $view['edges'], $selfId, $neighbor->getId(), $words);
         }
 
-        return 'Here\'s what\'s in your world right now:' . "\n" . implode("\n", $lines);
+        return $words->say('os.replies.weave.recall.now') . "\n" . implode("\n", $lines);
     }
 
     /**
@@ -389,14 +402,15 @@ final class OsGraph
      * @param list<Edge> $edges   every edge in the view, filtered here
      * @param string     $focusId the node whose edges to render (defaults to $node)
      */
-    private function recallLine(Node $node, array $others, array $edges, string $selfId, string $focusId = ''): string
+    private function recallLine(Node $node, array $others, array $edges, string $selfId, string $focusId = '', ?OsWords $words = null): string
     {
         $focusId = $focusId !== '' ? $focusId : $node->getId();
         $titles = [$node->getId() => $node->getTitle()];
         foreach ($others as $other) {
             $titles[$other->getId()] = $other->getTitle();
         }
-        $titles[$selfId] = 'you';
+        $you = $words?->say('os.shell.you', [], self::NAMELESS) ?? self::NAMELESS;
+        $titles[$selfId] = mb_strtolower($you);
 
         $rendered = [];
         foreach ($edges as $edge) {
@@ -414,7 +428,9 @@ final class OsGraph
             }
         }
 
-        $line = '• ' . $node->getTitle() . ' (' . $node->getKind()->value . ')';
+        $kind = $node->getKind()->value;
+        $title = $node->getId() === $selfId ? $this->nameOn($node) : $node->getTitle();
+        $line = '• ' . ($title !== '' ? $title : $you) . ' (' . ($words?->say('os.shell.kind_' . $kind, [], $kind) ?? $kind) . ')';
 
         return $rendered === [] ? $line : $line . ' — ' . implode(', ', array_unique($rendered));
     }

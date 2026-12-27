@@ -190,6 +190,14 @@ final class OsWords
         return $this->written($at, 'd MMM y', 'j M Y');
     }
 
+    /** The day of a person's calendar, in the time zone the moment is told in: "Sat, 27 Dec", and inside a sentence "27 December". */
+    public function calendarDay(\DateTimeImmutable $at, bool $inSentence = false): string
+    {
+        $day = new \DateTimeImmutable($at->format('Y-m-d'), new \DateTimeZone('UTC'));
+
+        return $inSentence ? $this->written($day, 'd MMMM', 'j F') : $this->written($day, 'EEE, d MMM', 'D, j M');
+    }
+
     /** From one moment to another, in UTC: "24 Dec 2026, 15:04 – 16:04 UTC", with the second day where it is another. */
     public function span(\DateTimeImmutable $from, \DateTimeImmutable $until): string
     {

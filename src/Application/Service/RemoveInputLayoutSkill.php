@@ -50,22 +50,22 @@ final class RemoveInputLayoutSkill implements ToolInterface
         $raw = (string) ($arguments['language'] ?? '');
         $code = $this->catalog()->resolve($raw);
         if ($code === null) {
-            return 'Which layout should I remove? Currently enabled: ' . $this->enabledLabels() . '.';
+            return OsReplies::say('layout.remove', ['layouts' => $this->enabledLabels()], 'Which layout should I remove? Currently enabled: {{layouts}}.');
         }
 
         if (!in_array($code, $this->store()->enabledCodes(), true)) {
-            return 'That layout is not enabled. Currently enabled: ' . $this->enabledLabels() . '.';
+            return OsReplies::say('layout.not-enabled', ['layouts' => $this->enabledLabels()], 'That layout is not enabled. Currently enabled: {{layouts}}.');
         }
 
         $label = (string) ($this->catalog()->get($code)['label'] ?? $code);
 
         try {
             $this->store()->remove($code);
-        } catch (\InvalidArgumentException $e) {
-            return $e->getMessage();
+        } catch (\InvalidArgumentException) { // the one refusal there is: the layout to fall back to
+            return OsReplies::say('layout.stays', ['layout' => $label], 'The {{layout}} layout stays: it is what the keyboard falls back to.');
         }
 
-        return 'Done — removed the ' . $label . ' layout.';
+        return OsReplies::say('layout.removed', ['layout' => $label], 'Done — removed the {{layout}} layout.');
     }
 
     private function enabledLabels(): string

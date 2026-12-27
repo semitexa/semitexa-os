@@ -56,13 +56,12 @@ final class OsStatusSkill implements ToolInterface
         $skills = $this->skills();
         $webSkills = array_filter($skills, static fn (SkillEntry $s): bool => in_array('web', $s->channels, true));
 
+        $words = OsWords::ofConsole();
+
         return implode("\n", [
-            'Semitexa OS — live status',
-            '─────────────────────────',
-            'Skills registered : ' . count($skills),
-            'Web-channel skills: ' . count($webSkills),
-            'Time (UTC)        : ' . gmdate('Y-m-d H:i:s'),
-            'Channel           : web (invocable, no console command)',
+            $words->say('os.replies.status.works'),
+            $words->say('os.replies.status.skills', ['all' => count($skills), 'web' => count($webSkills)]),
+            $words->say('os.replies.status.time', ['time' => $words->when(new \DateTimeImmutable())]),
         ]);
     }
 

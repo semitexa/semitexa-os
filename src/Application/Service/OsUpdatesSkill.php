@@ -47,34 +47,33 @@ final class OsUpdatesSkill implements ToolInterface
     /** @param Report $report */
     public static function text(array $report): string
     {
-        $lines = ['Semitexa OS — updates'];
-        $lines[] = '─────────────────────';
-        $lines[] = 'Updater     : semitexa/update ' . ((string) ($report['updater_version'] ?? '') ?: '(dev workspace)');
-        $lines[] = 'Release set : ' . (count($report['release_dates']) > 1 ? 'mixed: ' : '') . (implode(', ', $report['release_dates']) ?: 'n/a')
-            . ' (' . $report['packages'] . ' packages)';
+        $words = OsWords::ofConsole();
+        $releases = implode(', ', $report['release_dates']) ?: '—';
+        $lines = [
+            $words->say('os.replies.updates.updater', ['version' => 'semitexa/update ' . ((string) ($report['updater_version'] ?? '') ?: $words->say('os.replies.updates.workspace'))]),
+            $words->say(count($report['release_dates']) > 1 ? 'os.replies.updates.mixed' : 'os.replies.updates.release', ['release' => $releases, 'packages' => $report['packages']]),
+        ];
 
         $lastRun = $report['last_run'];
         if (is_array($lastRun)) {
-            $lines[] = sprintf(
-                'Last run    : %s — %s%s (%s)',
-                substr((string) $lastRun['started_at'], 0, 19),
-                (string) $lastRun['outcome'],
-                $lastRun['failed_stage'] !== null ? ' @ ' . $lastRun['failed_stage'] : '',
-                (string) $lastRun['kind'],
-            );
+            $lines[] = $words->say('os.replies.updates.run', [
+                'at' => UpdateRunWords::moment($lastRun['started_at'], $words->when(...)),
+                'outcome' => UpdateRunWords::outcome($lastRun, $words),
+                'kind' => UpdateRunWords::kind($lastRun, $words),
+            ]);
         } else {
-            $lines[] = 'Last run    : never recorded';
+            $lines[] = $words->say('os.replies.updates.no-run');
         }
 
         $changes = $report['changes'];
         if ($changes !== []) {
             $lines[] = '';
-            $lines[] = 'Recent changes:';
+            $lines[] = $words->say('os.replies.updates.changes');
             foreach (array_slice($changes, 0, 8) as $change) {
                 $lines[] = sprintf(
                     '  %s  %s → %s',
                     (string) $change['package'],
-                    (string) ($change['from'] ?? '(none)'),
+                    (string) ($change['from'] ?? '—'),
                     (string) $change['to'],
                 );
             }
@@ -83,7 +82,7 @@ final class OsUpdatesSkill implements ToolInterface
         $notes = $report['notes'];
         if ($notes !== []) {
             $lines[] = '';
-            $lines[] = "What's new:";
+            $lines[] = $words->say('os.replies.updates.notes');
             foreach (array_slice($notes, 0, 3) as $note) {
                 $lines[] = sprintf('  %s %s', (string) $note['package'], (string) $note['version']);
                 foreach (array_slice(explode("\n", (string) $note['body']), 0, 6) as $bodyLine) {
@@ -93,7 +92,7 @@ final class OsUpdatesSkill implements ToolInterface
         }
 
         $lines[] = '';
-        $lines[] = 'Full view: say "open updates" for the Updates dialog.';
+        $lines[] = $words->say('os.replies.updates.window');
 
         return implode("\n", $lines);
     }

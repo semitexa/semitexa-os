@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { EMAIL, signIn, speak } from './support/shell';
+import { EMAIL, language, signIn, speak } from './support/shell';
 
 /**
  * tk-os-everyday-windows-speak-the-console-language: Notes, Terminal, Prompts and Calendar as a
@@ -42,7 +42,7 @@ let found = 'en';
 test.beforeEach(async ({ page }) => {
     await signIn(page);
     await page.goto('/os/app/notes', { waitUntil: 'domcontentloaded' });
-    found = await page.evaluate(async () => (await (await fetch('/os/preferences', { headers: { Accept: 'application/json' } })).json()).locale) || 'en';
+    found = await language(page);
     await speak(page, 'uk');
 });
 
