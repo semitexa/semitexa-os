@@ -250,8 +250,8 @@ final class ChatLanguageTest extends TestCase
     }
 
     /**
-     * The graph keeps "You" for somebody who gave it no name, and says so beside the word it shows. What they call
-     * themselves is never translated, and neither is another thing called "You".
+     * The graph keeps "You" for somebody who gave it no name. They go by the name the console has for them, and without one
+     * by its word, which the page is told is no name. A name is never translated, and neither is another thing called "You".
      */
     #[Test]
     public function the_graph_calls_a_person_without_a_name_by_the_word_of_the_console(): void
@@ -272,7 +272,8 @@ final class ChatLanguageTest extends TestCase
 
         self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], null], $drawn('You'));
         self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], 'Ви'], $drawn('You', focus: 'n-self'));
-        self::assertSame([['n-self' => 'Ви', 'n-other' => 'You'], ['n-self'], null], $drawn('You', 'Yulia'), 'named in the settings, not in the graph');
+        self::assertSame([['n-self' => 'Ada', 'n-other' => 'You'], [], 'Ada'], $drawn('You', 'Ada', 'n-self'), 'named in the chat after the graph was made');
+        self::assertSame([['n-self' => 'Yulia', 'n-other' => 'You'], [], null], $drawn('Yulia', 'Ada'), 'the name on the node is theirs too');
         self::assertSame([['n-self' => 'You', 'n-other' => 'You'], [], null], $drawn('You', 'You'), 'a name of theirs');
         self::assertSame([['n-self' => 'Yulia', 'n-other' => 'You'], [], 'Yulia'], $drawn('Yulia', 'Yulia', 'n-self'));
         LocaleContextStore::setLocale('en');
@@ -310,6 +311,11 @@ final class ChatLanguageTest extends TestCase
         self::assertSame('Додано до вашого світу: «Tennis», пов’язано з «Anna». Щоб побачити, відкрийте «Робочий простір».', $remember->invoke(['what' => 'Tennis', 'connect_to' => 'Anna']));
         self::assertSame("Ось що є про «Anna»:\n• Anna (людина) — Anna teaches ви", $world->recall('Anna'));
         self::assertSame("Ось що є про «You»:\n• Ви (людина) — Anna teaches ви", $world->recall('You'));
+        $this->kept['os/user_name'] = 'Ada';
+        self::assertSame("Ось що є про «You»:\n• Ada (людина) — Anna teaches ви", $world->recall('You'));
+        unset($this->kept['os/user_name']);
+        $namesake = $this->world([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true]), new Node('n-film', NodeKind::Project, 'You')], [new Edge('e2', 'n-self', 'n-film', 'shoots')]);
+        self::assertSame("Ось що є про «You»:\n• You (проєкт) — ви shoots You", $namesake->recall('You'), 'a film of that name');
         LocaleContextStore::setLocale('en');
         self::assertSame("Here's what I have about \"Anna\":\n• Anna (person) — Anna teaches you", $world->recall('Anna'));
     }

@@ -65,15 +65,16 @@ final class WeaveGraphHandler implements TypedHandlerInterface
             }
         }
 
-        // The word a person without a name sees in its place. The page is told that it is no name: their form asks for one.
-        $you = $this->osGraph->isNameless($self) ? OsReplies::resolve('os.shell.you', [], OsGraph::NAMELESS) : null;
-        $label = static fn (Node $n): string => $n->getId() === $selfId ? $you ?? $n->getTitle() : $n->getTitle();
+        // A person without a name sees the console's word in its place. The page is told that it is no name: their form asks for one.
+        $name = $this->osGraph->nameOn($self);
+        $you = $name !== '' ? $name : OsReplies::resolve('os.shell.you', [], OsGraph::NAMELESS);
+        $label = static fn (Node $n): string => $n->getId() === $selfId ? $you : $n->getTitle();
         $nodes = array_map(static fn (Node $n): array => [
             'id' => $n->getId(),
             'label' => $label($n),
             'kind' => $n->getKind()->value,
             'self' => $n->getId() === $selfId,
-            'nameless' => $n->getId() === $selfId && $you !== null,
+            'nameless' => $n->getId() === $selfId && $name === '',
             // The record a node mirrors, when it mirrors one. The shell needs it
             // to open the right editor; without it a page node knows what kind
             // of thing it is and not which thing.

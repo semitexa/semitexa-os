@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { assistantIsOff, closeKeptWindows, signIn, speak } from './support/shell';
+import { assistantIsOff, closeKeptWindows, language, signIn, speak } from './support/shell';
 
 /**
  * The graph has a button that adds to it, with its name on it. The plus and the minus over it were the zoom, and an
@@ -39,9 +39,6 @@ async function pick(page: Page, name: string): Promise<void> {
         await expect(page.locator('.os-nodepop__title')).toContainText(name, { timeout: 700 });
     }).toPass();
 }
-
-/** The language the account has, which need not be the one on screen. */
-const stored = async (page: Page): Promise<string> => await page.evaluate(async () => (await (await fetch('/os/preferences', { headers: { Accept: 'application/json' } })).json()).locale) || 'en';
 
 test.beforeEach(async ({ page }) => {
     await signIn(page);
@@ -220,7 +217,7 @@ test('the button is seen by its name and is apart from the zoom, on a wide scree
     const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     const zoom = () => page.evaluate(() => (window as unknown as { __wg: Drawn }).__wg.zoom());
     const words = { en: ['Add element', 'Zoom in', 'Zoom out'], uk: ['Додати елемент', 'Наблизити', 'Віддалити'] };
-    const found = await stored(page);
+    const found = await language(page);
 
     try {
         for (const [language, [adds, closer, farther]] of Object.entries(words)) {
@@ -250,7 +247,7 @@ test('the button is seen by its name and is apart from the zoom, on a wide scree
 });
 
 test('the graph has a word for a person without a name, and their own form does not take it for one', async ({ page }) => {
-    const found = await stored(page);
+    const found = await language(page);
     await page.route('**/os/weave/graph*', (route) => route.fulfill({ json: {
         nodes: [{ id: 'n1', label: 'Ви', kind: 'person', self: true, nameless: true, props: { role: 'Gardener' } }, { id: 'n2', label: 'Tom', kind: 'topic', self: false, props: {} }],
         links: [{ source: 'n1', target: 'n2', relation: 'part_of' }], self: 'n1', focus: null,

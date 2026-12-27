@@ -43,6 +43,11 @@ export async function assistantIsOff(page: Page): Promise<boolean> {
     });
 }
 
+/** The language to give an account back: the one it chose, or the one its console speaks when it chose none, as a choice cannot be taken back. */
+export async function language(page: Page): Promise<string> {
+    return page.evaluate(async () => (await (await fetch('/os/preferences', { headers: { Accept: 'application/json' } })).json()).locale || document.documentElement.lang);
+}
+
 /** This person's console speaks another language from now on, and a window says so, as Settings does. */
 export async function speak(page: Page, locale: string): Promise<void> {
     expect(await page.evaluate(async (language) => {

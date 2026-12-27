@@ -47,7 +47,7 @@ final class OsGraph
     /** Settings key caching the owner node's id — see {@see self()}. */
     private const SELF_ID_KEY = 'graph.self_node_id';
 
-    /** The title of the person's own node while it has no name of theirs; they see the console's word for it. */
+    /** The title of the person's own node until they name it ({@see nameOn()}). */
     public const string NAMELESS = 'You';
 
     #[InjectAsReadonly]
@@ -100,10 +100,13 @@ final class OsGraph
         return $created;
     }
 
-    /** Whether the title of the person's own node is no name of theirs. Who really is called that is called so in the preferences too. */
-    public function isNameless(Node $self): bool
+    /**
+     * What the person is called on their own node: the name they gave it, else the one they go by in the console, and '' while
+     * they gave none. Who names it "You" goes by that in the console too, until they take another name there.
+     */
+    public function nameOn(Node $self): string
     {
-        return $self->getTitle() === self::NAMELESS && $this->prefs()->userName() !== self::NAMELESS;
+        return $self->getTitle() === self::NAMELESS ? $this->prefs()->userName() : $self->getTitle();
     }
 
     private function cacheSelfId(string $id): void
@@ -426,8 +429,8 @@ final class OsGraph
         }
 
         $kind = $node->getKind()->value;
-        $title = $node->getId() === $selfId && $this->isNameless($node) ? $you : $node->getTitle();
-        $line = '• ' . $title . ' (' . ($words?->say('os.shell.kind_' . $kind, [], $kind) ?? $kind) . ')';
+        $title = $node->getId() === $selfId ? $this->nameOn($node) : $node->getTitle();
+        $line = '• ' . ($title !== '' ? $title : $you) . ' (' . ($words?->say('os.shell.kind_' . $kind, [], $kind) ?? $kind) . ')';
 
         return $rendered === [] ? $line : $line . ' — ' . implode(', ', array_unique($rendered));
     }
