@@ -66,12 +66,10 @@ final class WeaveRememberSkill implements ToolInterface
         }
 
         $parent = $result['parent'];
-        $link = ($parent->getProperties()['is_self'] ?? false) === true ? 'you' : '"' . $parent->getTitle() . '"';
+        $title = $result['node']->getTitle();
 
-        return OsReplies::say(
-            'weave.remember.added',
-            ['title' => $result['node']->getTitle(), 'link' => $link],
-            'Added "{{title}}" to your world, linked to {{link}}. Open Workspace to see it.',
-        );
+        return ($parent->getProperties()['is_self'] ?? false) === true
+            ? OsReplies::say('weave.remember.added', ['title' => $title], 'Added "{{title}}" to your world, linked to you. Open Workspace to see it.')
+            : OsReplies::say('weave.remember.linked', ['title' => $title, 'parent' => $parent->getTitle()], 'Added "{{title}}" to your world, linked to "{{parent}}". Open Workspace to see it.');
     }
 }

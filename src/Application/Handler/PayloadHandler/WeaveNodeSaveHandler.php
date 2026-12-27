@@ -9,8 +9,10 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveNodeSavePayload;
+use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Weave\Domain\Model\Node;
 
 /**
  * Persist Workspace node edits — rename + merge properties. When the edited node
@@ -38,6 +40,10 @@ final class WeaveNodeSaveHandler implements TypedHandlerInterface
         }
 
         $title = trim($payload->getTitle());
+        // The graph shows its own word for a person without a name: sent back with the rest of their form, it is still no name.
+        if (in_array($title, [OsGraph::NAMELESS, OsGraph::nameless()], true) && self::isSelf($this->graph->node($payload->getId()))) {
+            $title = '';
+        }
         $node = $this->graph->updateNode($payload->getId(), $title !== '' ? $title : null, $props);
 
         if ($node === null) {
@@ -45,7 +51,7 @@ final class WeaveNodeSaveHandler implements TypedHandlerInterface
         }
 
         // Keep the OS's idea of the user's name in step with the self node.
-        if (($node->getProperties()['is_self'] ?? false) === true && $title !== '') {
+        if (self::isSelf($node) && $title !== '') {
             try {
                 $this->prefs->setUserName($title);
             } catch (\InvalidArgumentException) {
@@ -54,6 +60,11 @@ final class WeaveNodeSaveHandler implements TypedHandlerInterface
         }
 
         return $this->json($resource, ['ok' => true, 'node' => $node->toArray()], 200);
+    }
+
+    private static function isSelf(?Node $node): bool
+    {
+        return ($node?->getProperties()['is_self'] ?? false) === true;
     }
 
     /**

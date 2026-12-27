@@ -11,6 +11,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Weave\Domain\Model\Node;
 
 /**
  * Serve the Weave graph for the Ambient Workspace (3D force-graph). Shapes the
@@ -63,9 +64,11 @@ final class WeaveGraphHandler implements TypedHandlerInterface
             }
         }
 
-        $nodes = array_map(static fn ($n): array => [
+        $you = OsGraph::nameless();
+        $label = static fn (Node $n): string => $n->getId() === $selfId && $n->getTitle() === OsGraph::NAMELESS ? $you : $n->getTitle();
+        $nodes = array_map(static fn (Node $n): array => [
             'id' => $n->getId(),
-            'label' => $n->getTitle(),
+            'label' => $label($n),
             'kind' => $n->getKind()->value,
             'self' => $n->getId() === $selfId,
             // The record a node mirrors, when it mirrors one. The shell needs it
@@ -86,7 +89,7 @@ final class WeaveGraphHandler implements TypedHandlerInterface
                     'nodes' => $nodes,
                     'links' => $links,
                     'self' => $selfId,
-                    'focus' => $focusNode !== null ? ['id' => $focusNode->getId(), 'label' => $focusNode->getTitle()] : null,
+                    'focus' => $focusNode !== null ? ['id' => $focusNode->getId(), 'label' => $label($focusNode)] : null,
                 ],
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ))

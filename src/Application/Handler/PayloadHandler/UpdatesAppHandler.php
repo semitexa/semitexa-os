@@ -11,6 +11,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\UpdatesAppPayload;
 use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Application\Service\UpdateRunWords;
 use Semitexa\Os\Application\Service\UpdatesReport;
 
 /**
@@ -23,7 +24,6 @@ use Semitexa\Os\Application\Service\UpdatesReport;
  * What it says is in the language of the console. The names of packages and
  * stages stay, and so do the release notes, which their packages write in English.
  *
- * @phpstan-import-type Run from UpdatesReport
  * @phpstan-import-type Report from UpdatesReport
  */
 #[AsPayloadHandler(payload: UpdatesAppPayload::class, resource: ResourceResponse::class)]
@@ -102,16 +102,16 @@ HTML;
 
         $changes = '';
         foreach (array_slice($report['changes'], 0, 12) as $change) {
-            $changes .= '<tr><td>' . $e(self::said($change['at'], $words->day(...))) . '</td>'
+            $changes .= '<tr><td>' . $e(UpdateRunWords::moment($change['at'], $words->day(...))) . '</td>'
                 . '<td>' . $e($change['package']) . '</td>'
                 . '<td>' . $e(($change['from'] ?? '—') . ' → ' . $change['to']) . '</td></tr>';
         }
 
         $runs = '';
         foreach ($report['runs'] as $run) {
-            $runs .= '<tr><td>' . $e(self::said($run['started_at'], $words->when(...))) . '</td>'
-                . '<td>' . $e(self::kind($run, $words)) . '</td>'
-                . '<td><span class="pill ' . $e($run['outcome']) . '">' . $e(self::outcome($run, $words)) . '</span></td>'
+            $runs .= '<tr><td>' . $e(UpdateRunWords::moment($run['started_at'], $words->when(...))) . '</td>'
+                . '<td>' . $e(UpdateRunWords::kind($run, $words)) . '</td>'
+                . '<td><span class="pill ' . $e($run['outcome']) . '">' . $e(UpdateRunWords::outcome($run, $words)) . '</span></td>'
                 . '<td>' . $run['deltas'] . '</td>'
                 . '<td>' . ($run['duration_ms'] !== null ? $e($run['duration_ms'] . ' ' . $words->say('os.units.ms')) : '—') . '</td></tr>';
         }
@@ -129,36 +129,10 @@ HTML;
             '%PACKAGES%' => $words->html('os.updates.packages', ['count' => $report['packages']]),
             '%LAST_RUN%' => $e($last === null
                 ? $words->say('os.updates.never')
-                : sprintf('%s — %s (%s)', self::said($last['started_at'], $words->when(...)), self::outcome($last, $words), self::kind($last, $words))),
+                : sprintf('%s — %s (%s)', UpdateRunWords::moment($last['started_at'], $words->when(...)), UpdateRunWords::outcome($last, $words), UpdateRunWords::kind($last, $words))),
             '%NOTES%' => $notes !== '' ? $notes : '<p class="empty">' . $words->html('os.updates.no-notes') . '</p>',
             '%CHANGES%' => $changes !== '' ? $words->fill(self::CHANGES, 'os.updates.', ['%ROWS%' => $changes]) : '',
             '%RUNS%' => $runs !== '' ? $runs : '<tr><td colspan="5" class="empty">' . $words->html('os.updates.no-runs') . '</td></tr>',
         ];
-    }
-
-    /** @param Run $run */
-    private static function outcome(array $run, OsWords $words): string
-    {
-        $outcome = $words->say('os.updates.outcomes.' . $run['outcome'], english: $run['outcome']);
-
-        return $run['failed_stage'] === null ? $outcome : $words->say('os.updates.at-stage', ['outcome' => $outcome, 'stage' => $run['failed_stage']]);
-    }
-
-    /** @param Run $run */
-    private static function kind(array $run, OsWords $words): string
-    {
-        return $words->say('os.updates.kinds.' . $run['kind'], english: $run['kind']);
-    }
-
-    /**
-     * The journal writes "2026-12-24T08:13:00.000000Z". What cannot be read as a moment is shown as it is written.
-     *
-     * @param \Closure(\DateTimeImmutable): string $say
-     */
-    private static function said(string $at, \Closure $say): string
-    {
-        $moment = $at === '' ? false : date_create_immutable($at);
-
-        return $moment === false ? $at : $say($moment);
     }
 }

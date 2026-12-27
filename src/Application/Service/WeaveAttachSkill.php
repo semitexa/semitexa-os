@@ -52,11 +52,11 @@ final class WeaveAttachSkill implements ToolInterface, OsSurfaceSkillInterface
     {
         $folder = trim((string) ($arguments['folder'] ?? ''));
         if ($folder === '') {
-            return 'Which folder should I attach?';
+            return OsReplies::say('weave.attach.ask', [], 'Which folder should I attach?');
         }
 
         // The actual filesystem lookup happens client-side (the bridge lives on
         // the user's machine); the shell picks this outcome up and completes it.
-        return 'Looking for the "' . $folder . '" folder among your files…';
+        return OsReplies::say('weave.attach.looking', ['folder' => $folder], 'Looking for the "{{folder}}" folder among your files…');
     }
 }

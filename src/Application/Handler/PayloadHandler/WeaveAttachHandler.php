@@ -11,6 +11,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveAttachPayload;
 use Semitexa\Os\Application\Service\ConversationStore;
 use Semitexa\Os\Application\Service\OsGraph;
+use Semitexa\Os\Application\Service\OsReplies;
 
 /**
  * Files-as-nodes seam: the Files app posts a path here and it becomes a
@@ -39,10 +40,12 @@ final class WeaveAttachHandler implements TypedHandlerInterface
             if ($payload->getNarrate()) {
                 // Intent flow: make the completed attach audible in the chat —
                 // the same proactive channel the weaver narrates through.
-                $where = ($parent->getProperties()['is_self'] ?? false) === true ? 'you' : '"' . $parent->getTitle() . '"';
+                $title = $result['node']->getTitle();
                 $this->conversation->append(
                     ConversationStore::ROLE_ASSISTANT,
-                    'Attached "' . $result['node']->getTitle() . '" to your world — under ' . $where . '. Open Workspace to see it.',
+                    ($parent->getProperties()['is_self'] ?? false) === true
+                        ? OsReplies::say('weave.attach.done', ['title' => $title], 'Attached "{{title}}" to your world — under you. Open Workspace to see it.')
+                        : OsReplies::say('weave.attach.under', ['title' => $title, 'parent' => $parent->getTitle()], 'Attached "{{title}}" to your world — under "{{parent}}". Open Workspace to see it.'),
                     ['proactive' => true, 'source' => 'files', 'kind' => 'attached', 'skill' => 'attach-folder'],
                 );
             }

@@ -20,6 +20,9 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
  * On a fresh install (no history) it falls back to gentle, generic starters
  * ("I want to listen to music", "Help me plan my day").
  *
+ * The engine's own suggestions are in the language of the console, for a pressed one is sent as the person's words; a
+ * person's own come back as they were said.
+ *
  * Time context is supplied by the caller (the shell sends the client's local
  * hour + weekend flag) so chips match the user's wall clock regardless of the
  * server timezone. Vacation / calendar awareness is a future context factor.
@@ -43,8 +46,9 @@ final class SuggestionEngine
         $limit = max(1, min($limit, 6));
         $bucket = $this->bucket($hour);
 
-        $history = $this->fromHistory();
-        $context = $this->fromContext($bucket, $isWeekend);
+        $words = OsWords::ofConsole(); // one for them all: each asking reads the person's language again
+        $history = $this->fromHistory($words);
+        $context = $this->fromContext($words, $bucket, $isWeekend);
 
         $out = [];
         $seen = [];
@@ -61,7 +65,7 @@ final class SuggestionEngine
         // but always keep at least one context chip when there's room for more than
         // one — so even day-one feels tied to *now* (morning ≠ evening), and a
         // seasoned user still gets a "fits right now" nudge among their habits.
-        $base = $history === [] ? $this->coldStart() : $history;
+        $base = $history === [] ? $this->coldStart($words) : $history;
         $contextSlots = $limit > 1 ? 1 : 0;
         $baseBudget = $limit - $contextSlots;
 
@@ -88,7 +92,7 @@ final class SuggestionEngine
      *
      * @return list<Suggestion>
      */
-    private function fromHistory(): array
+    private function fromHistory(OsWords $words): array
     {
         $events = $this->session->events();
         $total = count($events);
@@ -136,7 +140,9 @@ final class SuggestionEngine
         return array_map(
             static fn (array $r): array => [
                 'text' => $r['text'],
-                'hint' => $r['skill'] !== null ? ('you often open ' . $r['skill']) : 'you asked this before',
+                'hint' => $r['skill'] !== null
+                    ? $words->say('os.suggestions.why.often', ['app' => OsSkillText::titleOf($r['skill'])])
+                    : $words->say('os.suggestions.why.before'),
                 'source' => 'history',
             ],
             $ranked,
@@ -149,20 +155,24 @@ final class SuggestionEngine
      *
      * @return list<Suggestion>
      */
-    private function fromContext(string $bucket, bool $isWeekend): array
+    private function fromContext(OsWords $words, string $bucket, bool $isWeekend): array
     {
-        $c = static fn (string $text, string $hint): array => ['text' => $text, 'hint' => $hint, 'source' => 'context'];
+        $c = static fn (string $text, string $why): array => [
+            'text' => $words->say('os.suggestions.ask.' . $text),
+            'hint' => $words->say('os.suggestions.why.' . $why),
+            'source' => 'context',
+        ];
 
         if ($isWeekend) {
             $weekend = [
-                $c('Plan something fun', 'it\'s the weekend'),
-                $c('Help me unwind', 'weekend'),
-                $c('Catch up on reading', 'weekend'),
+                $c('plan-fun', 'weekend'),
+                $c('unwind', 'weekend'),
+                $c('read', 'weekend'),
             ];
             if ($bucket === 'morning') {
-                array_unshift($weekend, $c('Ease into the day', 'weekend morning'));
+                array_unshift($weekend, $c('ease-in', 'weekend-morning'));
             } elseif ($bucket === 'evening' || $bucket === 'night') {
-                array_unshift($weekend, $c('Wind down with some music', 'weekend evening'));
+                array_unshift($weekend, $c('quiet-music', 'weekend-evening'));
             }
 
             return $weekend;
@@ -170,26 +180,26 @@ final class SuggestionEngine
 
         return match ($bucket) {
             'morning' => [
-                $c('Help me plan my day', 'good morning'),
-                $c('What\'s on my schedule?', 'morning'),
-                $c('Brief me on what matters today', 'morning'),
+                $c('plan-day', 'morning'),
+                $c('schedule', 'morning'),
+                $c('brief', 'morning'),
             ],
             'midday' => [
-                $c('Where did I leave off?', 'midday'),
-                $c('Take a short break', 'midday'),
+                $c('left-off', 'midday'),
+                $c('break', 'midday'),
             ],
             'afternoon' => [
-                $c('Pick up where I left off', 'afternoon'),
-                $c('What\'s left for today?', 'afternoon'),
+                $c('pick-up', 'afternoon'),
+                $c('left-today', 'afternoon'),
             ],
             'evening' => [
-                $c('Wind down with some music', 'good evening'),
-                $c('Plan tomorrow', 'evening'),
-                $c('Recap my day', 'evening'),
+                $c('quiet-music', 'evening'),
+                $c('plan-tomorrow', 'evening'),
+                $c('recap', 'evening'),
             ],
             default => [ // night
-                $c('Set a gentle reminder for tomorrow', 'late'),
-                $c('Wind down', 'night'),
+                $c('reminder', 'night'),
+                $c('wind-down', 'night'),
             ],
         };
     }
@@ -197,15 +207,15 @@ final class SuggestionEngine
     /**
      * @return list<Suggestion>
      */
-    private function coldStart(): array
+    private function coldStart(OsWords $words): array
     {
-        $g = static fn (string $text): array => ['text' => $text, 'hint' => 'try me', 'source' => 'cold'];
+        $g = static fn (string $text): array => ['text' => $words->say('os.suggestions.ask.' . $text), 'hint' => $words->say('os.suggestions.why.try'), 'source' => 'cold'];
 
         return [
-            $g('I want to listen to music'),
-            $g('Help me plan my day'),
-            $g('Write a quick note'),
-            $g('What can you do?'),
+            $g('music'),
+            $g('plan-day'),
+            $g('note'),
+            $g('what-can-you-do'),
         ];
     }
 

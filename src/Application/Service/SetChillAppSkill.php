@@ -60,7 +60,7 @@ final class SetChillAppSkill implements ToolInterface
     {
         $activity = $this->normaliseActivity((string) ($arguments['activity'] ?? ''));
         if ($activity === null) {
-            return 'Which one should I change — music, video, or the game?';
+            return OsReplies::say('chill.ask', [], 'Which one should I change — music, video, or the game?');
         }
 
         $wanted = trim((string) ($arguments['app'] ?? ''));
@@ -71,12 +71,12 @@ final class SetChillAppSkill implements ToolInterface
                 return $e->getMessage();
             }
 
-            return 'Done — forgot the ' . $activity . ' app. Press the chip (or just ask) and I\'ll suggest options; your next pick sticks.';
+            return OsReplies::say('chill.forgot', ['activity' => self::called($activity)], 'Done — forgot the {{activity}} app. Press the chip (or just ask) and I\'ll suggest options; your next pick sticks.');
         }
 
         $resolved = $this->resolveSkill($wanted);
         if ($resolved === null) {
-            return 'I don\'t know an app called "' . $wanted . '". Press the chip and tell me what you\'d like — your next pick sticks.';
+            return OsReplies::say('chill.unknown', ['app' => $wanted], 'I don\'t know an app called "{{app}}". Press the chip and tell me what you\'d like — your next pick sticks.');
         }
 
         try {
@@ -85,7 +85,16 @@ final class SetChillAppSkill implements ToolInterface
             return $e->getMessage();
         }
 
-        return 'Done — the ' . $activity . ' chip now opens ' . $resolved['label'] . '.';
+        return OsReplies::say('chill.done', ['activity' => self::called($activity), 'app' => $resolved['label']], 'Done — the {{activity}} chip now opens {{app}}.');
+    }
+
+    private static function called(string $activity): string
+    {
+        return match ($activity) {
+            'music' => OsReplies::say('chill.music', [], 'music'),
+            'video' => OsReplies::say('chill.video', [], 'video'),
+            default => OsReplies::say('chill.game', [], 'game'),
+        };
     }
 
     /** Map loose phrasing to a chip activity, or null if none recognised. */
@@ -139,7 +148,7 @@ final class SetChillAppSkill implements ToolInterface
             }
             $name = mb_strtolower($skill->name);
             if ($name === $needle || str_contains($name, $needle) || str_contains($needle, $name)) {
-                return ['skill' => $skill->name, 'label' => $skill->name];
+                return ['skill' => $skill->name, 'label' => OsSkillText::title($skill)];
             }
         }
 

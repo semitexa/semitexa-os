@@ -10,7 +10,8 @@
 
 :root {
     /* ---------- Type families ---------- */
-    --font-display: "Syne", -apple-system, sans-serif;
+    --font-display: var(--os-display-face);
+    --os-display-face: "Syne", -apple-system, sans-serif;
     --font-ui:      "IBM Plex Sans", system-ui, sans-serif;
     --font-mono:    "IBM Plex Mono", ui-monospace, monospace;
 
@@ -32,3 +33,7 @@
     --leading-snug:  1.2;
     --leading-body:  1.75;
 }
+
+/* Syne has no Cyrillic: a Latin name in a Ukrainian heading stood in another face than the words around it.
+   Said through a name of its own, so a theme that sets --font-display keeps its face in every language. */
+:root:lang(uk) { --os-display-face: var(--font-ui); }

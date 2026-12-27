@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
@@ -31,6 +32,9 @@ use Semitexa\Core\Tool\ToolResult;
 )]
 final class SetUserNameSkill implements ToolInterface
 {
+    #[InjectAsReadonly]
+    protected OsPreferences $prefs;
+
     public function call(array $arguments, ToolCall $call): ToolResult
     {
         return ToolResult::text($this->invoke($arguments));
@@ -41,11 +45,16 @@ final class SetUserNameSkill implements ToolInterface
     {
         $name = trim((string) ($arguments['name'] ?? ''));
         if ($name === '') {
-            return 'What would you like me to call you?';
+            return OsReplies::say('name.ask', [], 'What would you like me to call you?');
         }
 
-        $prefs = (new OsPreferences())->setUserName($name);
+        $prefs = $this->prefs()->setUserName($name);
 
-        return 'Nice to meet you, ' . $prefs['user_name'] . '.';
+        return OsReplies::say('name.done', ['name' => $prefs['user_name']], 'Nice to meet you, {{name}}.');
+    }
+
+    private function prefs(): OsPreferences
+    {
+        return isset($this->prefs) ? $this->prefs : new OsPreferences();
     }
 }

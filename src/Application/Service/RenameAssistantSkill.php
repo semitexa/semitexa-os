@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
@@ -34,6 +35,9 @@ use Semitexa\Core\Tool\ToolResult;
 )]
 final class RenameAssistantSkill implements ToolInterface
 {
+    #[InjectAsReadonly]
+    protected OsPreferences $prefs;
+
     public function call(array $arguments, ToolCall $call): ToolResult
     {
         return ToolResult::text($this->invoke($arguments));
@@ -44,11 +48,16 @@ final class RenameAssistantSkill implements ToolInterface
     {
         $name = trim((string) ($arguments['name'] ?? ''));
         if ($name === '') {
-            return "I didn't catch a new name — what would you like to call me?";
+            return OsReplies::say('assistant.ask', [], 'I didn\'t catch a new name — what would you like to call me?');
         }
 
-        $prefs = (new OsPreferences())->setAssistantName($name);
+        $prefs = $this->prefs()->setAssistantName($name);
 
-        return 'Done — you can call me ' . $prefs['assistant_name'] . ' from now on.';
+        return OsReplies::say('assistant.done', ['name' => $prefs['assistant_name']], 'Done — you can call me {{name}} from now on.');
+    }
+
+    private function prefs(): OsPreferences
+    {
+        return isset($this->prefs) ? $this->prefs : new OsPreferences();
     }
 }

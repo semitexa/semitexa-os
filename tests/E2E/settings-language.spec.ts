@@ -277,3 +277,38 @@ for (const why of ['the session has ended', 'the language is another one']) {
         await closeKeptWindows(page);
     });
 }
+
+/** tk-os-chat-first-screen-speaks-half-ukrainian: an empty chat, so that nobody's own words are on it. */
+test('the chat’s first screen speaks one language, in one typeface', async ({ page }) => {
+    await cleanDesktop(page);
+    test.skip(await assistantIsOff(page), 'this site has no assistant, so there is no chat');
+    const found = (await page.locator('html').getAttribute('lang'))!;
+    const other = Object.keys(SPOKEN).find((code) => code !== found)!;
+    await page.route('**/os/conversation', (route) => route.fulfill(json({ turns: [], count: 0 })));
+    let offered: { text: string; hint: string; source: string }[] = [];
+    await page.route('**/os/suggestions?*', async (route) => {
+        const answer = await route.fetch();
+        offered = (await answer.json()).suggestions;
+        await route.fulfill({ response: answer });
+    });
+    for (const code of [other, found]) {
+        const [own, face] = code === 'uk' ? [/^[^a-z]*[а-яіїєґ][^a-z]*$/i, /^"?IBM Plex Sans/] : [/^[\x20-\x7e’…—]+$/, /^"?Syne/];
+        await speak(page, code); // the desktop loads itself again for it
+        await expect(page.locator('html')).toHaveAttribute('lang', code, { timeout: 15_000 });
+        offered = [];
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(() => offered.length, 'the console suggests something').toBeGreaterThan(1);
+        for (const one of offered.filter((suggestion) => suggestion.source !== 'history')) {
+            expect(one.text).toMatch(own);
+            expect(one.hint).toMatch(own);
+            await expect(page.locator(`.os-suggest-chip[data-text="${one.text}"]`)).toBeVisible();
+        }
+        expect(offered.some((suggestion) => suggestion.source !== 'history'), 'one of them at least is the console’s own').toBe(true);
+        const greeting = page.locator('.os-calm__greet');
+        expect(await greeting.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(face);
+        await expect(page.locator('.os-calm__sub')).toHaveText(own);
+        await expect(page.locator('#intent-input')).toHaveAttribute('placeholder', own);
+        // This browser is American: it says AM and PM.
+        await expect(page.locator('.os-clock__time')).toHaveText(code === 'uk' ? /^\d\d:\d\d$/ : /^\d\d:\d\d [AP]M$/);
+    }
+});

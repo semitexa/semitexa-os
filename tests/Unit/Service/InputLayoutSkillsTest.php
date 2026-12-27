@@ -128,7 +128,7 @@ final class InputLayoutSkillsTest extends TestCase
         self::assertSame(['en'], $this->store->enabledCodes());
 
         $refused = $this->removeSkill()->invoke(['language' => 'english']);
-        self::assertStringContainsString('cannot be removed', $refused);
+        self::assertSame('The English layout stays: it is what the keyboard falls back to.', $refused);
         self::assertSame(['en'], $this->store->enabledCodes());
     }
 

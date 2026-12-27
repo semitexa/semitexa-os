@@ -47,17 +47,17 @@ final class SetLayoutHotkeySkill implements ToolInterface
     {
         $raw = (string) ($arguments['combo'] ?? '');
         if (trim($raw) === '') {
-            return 'Which combination would you like — e.g. Alt+Shift, Ctrl+Space, Win+Space, or CapsLock with a modifier?';
+            return OsReplies::say('keys.ask', [], 'Which combination would you like — e.g. Alt+Shift, Ctrl+Space, Win+Space, or CapsLock with a modifier?');
         }
 
         $hotkey = InputHotkey::parse($raw);
         if ($hotkey === null) {
-            return 'I couldn\'t read "' . trim($raw) . '" as a shortcut. Use modifiers (Ctrl, Alt, Shift, Win) plus optionally Space, ` or CapsLock — e.g. "Ctrl+Space" or "Alt+Shift".';
+            return OsReplies::say('keys.unread', ['keys' => trim($raw)], 'I couldn\'t read "{{keys}}" as a shortcut. Use modifiers (Ctrl, Alt, Shift, Win) plus optionally Space, ` or CapsLock — e.g. "Ctrl+Space" or "Alt+Shift".');
         }
 
         $this->store()->setHotkey($hotkey);
 
-        return 'Done — layouts now switch with ' . $hotkey->label() . '.';
+        return OsReplies::say('keys.done', ['keys' => $hotkey->label()], 'Done — layouts now switch with {{keys}}.');
     }
 
     private function store(): InputLayoutStore

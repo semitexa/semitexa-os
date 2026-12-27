@@ -44,6 +44,9 @@ use Semitexa\Core\Tool\ToolResult;
 )]
 final class CalendarCreateSkill implements ToolInterface
 {
+    #[InjectAsReadonly]
+    protected OsPreferences $prefs;
+
     /**
      * The container's, which reads the site the request is for: built with
      * `new`, it had no tenant context and every site's events went to the
@@ -62,17 +65,17 @@ final class CalendarCreateSkill implements ToolInterface
     {
         $title = trim((string) ($arguments['title'] ?? ''));
         if ($title === '') {
-            return 'What should I call the event?';
+            return OsReplies::say('calendar.title', [], 'What should I call the event?');
         }
 
         // The user speaks in their local wall-clock ("13:00"); the server runs in
         // UTC and the calendar stores UTC instants (matching UI-created events),
         // so we parse in the OS timezone, then convert to UTC for storage.
-        $tz = (new OsPreferences())->timezone();
+        $tz = $this->prefs()->timezone();
 
         $start = $this->parse(trim((string) ($arguments['when'] ?? '')), $tz);
         if ($start === null) {
-            return 'When should I schedule "' . $title . '"? (e.g. "tomorrow 3pm" or "Friday 10:00")';
+            return OsReplies::say('calendar.when', ['title' => $title], 'When should I schedule "{{title}}"? (e.g. "tomorrow 3pm" or "Friday 10:00")');
         }
 
         $allDayArg = strtolower(trim((string) ($arguments['all_day'] ?? '')));
@@ -102,9 +105,10 @@ final class CalendarCreateSkill implements ToolInterface
         ));
 
         // Confirm in the user's local time (what they asked for), not UTC.
-        $when = $allDay ? $start->format('D M j') : $start->format('D M j, H:i');
+        $words = OsWords::ofConsole();
+        $when = $words->calendarDay($start) . ($allDay ? '' : ', ' . $start->format('H:i'));
 
-        return 'Added "' . $title . '" to your calendar for ' . $when . '.';
+        return $words->say('os.replies.calendar.added', ['title' => $title, 'when' => $when]);
     }
 
     private function parse(string $value, \DateTimeZone $tz): ?\DateTimeImmutable
@@ -157,5 +161,10 @@ final class CalendarCreateSkill implements ToolInterface
         }
 
         return null;
+    }
+
+    private function prefs(): OsPreferences
+    {
+        return isset($this->prefs) ? $this->prefs : new OsPreferences();
     }
 }

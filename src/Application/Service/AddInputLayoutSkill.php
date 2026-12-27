@@ -52,10 +52,11 @@ final class AddInputLayoutSkill implements ToolInterface
         $raw = (string) ($arguments['language'] ?? '');
         $code = $this->catalog()->resolve($raw);
         if ($code === null) {
-            return ($raw === ''
-                    ? 'Which layout would you like to add? '
-                    : 'I don\'t have a "' . trim($raw) . '" layout yet. ')
-                . 'Available: ' . $this->catalog()->describeSupported() . '.';
+            $layouts = $this->catalog()->describeSupported();
+
+            return $raw === ''
+                ? OsReplies::say('layout.which', ['layouts' => $layouts], 'Which layout would you like to add? Available: {{layouts}}.')
+                : OsReplies::say('layout.unknown', ['layout' => trim($raw), 'layouts' => $layouts], 'I don\'t have a "{{layout}}" layout yet. Available: {{layouts}}.');
         }
 
         $alreadyEnabled = in_array($code, $this->store()->enabledCodes(), true);
@@ -63,8 +64,8 @@ final class AddInputLayoutSkill implements ToolInterface
         $hotkey = $this->store()->hotkey()->label();
 
         return $alreadyEnabled
-            ? 'The ' . $label . ' layout is already enabled — switch with ' . $hotkey . ' or the topbar switcher.'
-            : 'Done — added the ' . $label . ' layout. Switch layouts with ' . $hotkey . ' or click the layout badge in the topbar.';
+            ? OsReplies::say('layout.already', ['layout' => $label, 'keys' => $hotkey], 'The {{layout}} layout is already enabled — switch with {{keys}} or the topbar switcher.')
+            : OsReplies::say('layout.added', ['layout' => $label, 'keys' => $hotkey], 'Done — added the {{layout}} layout. Switch layouts with {{keys}} or click the layout badge in the topbar.');
     }
 
     private function store(): InputLayoutStore

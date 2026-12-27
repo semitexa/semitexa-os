@@ -245,3 +245,26 @@ test('the button is seen by its name and is apart from the zoom, on a wide scree
         await speak(page, found);
     }
 });
+
+test('the graph has a word for a person without a name, and their own form does not take it for one', async ({ page }) => {
+    const found = await page.evaluate(() => document.documentElement.lang);
+    await page.route('**/os/weave/graph*', (route) => route.fulfill({ json: {
+        nodes: [{ id: 'n1', label: 'Ви', kind: 'person', self: true, props: { role: 'Gardener' } }, { id: 'n2', label: 'Tom', kind: 'topic', self: false, props: {} }],
+        links: [{ source: 'n1', target: 'n2', relation: 'part_of' }], self: 'n1', focus: null,
+    } }));
+
+    try {
+        await speak(page, 'uk');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'uk');
+        await openGraph(page);
+        await pick(page, 'Ви');
+        await expect(page.locator('.os-nodepop__sub')).toHaveText('тема: 1');
+        await page.locator('[data-act="pop-edit"]').click();
+        await expect(page.locator('.os-nedit__title')).toHaveText('Ви');
+        await expect(page.locator('#we-role')).toHaveValue('Gardener');
+        await expect(page.locator('#we-name')).toHaveValue('');
+        await expect(page.locator('#we-name')).toHaveAttribute('placeholder', 'Ваше ім’я');
+    } finally {
+        await speak(page, found);
+    }
+});
