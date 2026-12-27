@@ -133,6 +133,22 @@ final class SettingsSessionsTest extends TestCase
         self::assertStringNotContainsString('account-17', $html);
     }
 
+    /** Owner's decision, 27.12: an account reads who switched it off, once it is let in again. */
+    #[Test]
+    public function the_security_activity_names_who_switched_the_account_off(): void
+    {
+        $laptop = $this->signIn('alice', 'Firefox on Linux');
+        $now = new \DateTimeImmutable();
+        $this->journal->record('alice', 'default', SecurityEventKind::Disabled, '', $now, ['sessions_ended' => 0, 'by' => 'account-17', 'name' => 'Boss <b>']);
+        $this->journal->record('alice', 'default', SecurityEventKind::Disabled, '', $now, ['sessions_ended' => 0, 'by' => 'console']);
+
+        $html = $this->settings($laptop);
+
+        self::assertStringContainsString('Account disabled by an administrator: Boss &lt;b&gt;<span class="when">', $html);
+        self::assertStringContainsString('Account disabled by an administrator<span class="when">', $html);
+        self::assertStringNotContainsString('account-17', $html);
+    }
+
     #[Test]
     public function the_security_activity_says_what_was_done_with_a_connection_to_a_model_provider(): void
     {
