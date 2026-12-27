@@ -280,9 +280,9 @@ final class UsersAppTest extends TestCase
         self::assertEquals([new UserDisabled('m', 'museum'), UserStatus::Disabled], $this->told[1] ?? null, 'again, while it is still off');
         self::assertCount(2, $this->told);
         self::assertSame(
-            [['m', 'disabled', '{"sessions_ended":1}']],
+            [['m', 'disabled', '{"sessions_ended":1,"by":"a","name":"A"}']],
             array_map(static fn (array $r): array => [$r['user_id'], $r['kind'], $r['detail']], $this->orm->getAdapter()->execute('SELECT user_id, kind, detail FROM platform_user_security_event')->fetchAll()),
-            'its journal has the switching off, and once',
+            'its journal has the switching off, who did it, and once',
         );
     }
 
