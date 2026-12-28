@@ -1,6 +1,6 @@
-/* The variables Semitexa OS is drawn with: the shell (shell.css) and the page inside each of its
-   windows (app.css) read these and no colours of their own. A site's theme (#[AsOsTheme], see
-   OsThemeCss) and a person's skin set them again after this file. */
+/* The variables Semitexa OS is drawn with: the shell (shell.css), the page inside each of its
+   windows (app.css) and the sign-in page (login.css) read these and no colours of their own. A
+   site's theme (#[AsOsTheme], see OsThemeCss) and a person's skin set them again after this file. */
 :root {
   color-scheme: dark;
   --os-topbar-h: 60px; /* the topbar, and the top of the window layer below it */
@@ -42,6 +42,24 @@
   --os-win-btn: #2a3956;
   /* The lightness an app's tint is drawn at, to read on a panel */
   --os-tint-l: .79;
+  --os-card: rgb(var(--os-panel-rgb));
+  --os-hairline: rgba(var(--os-line-rgb), .24);
+  /* The kit's colours are the OS's on each of its pages: no skin has to be there for them */
+  --ui-surface-page: var(--os-win-body);
+  --ui-surface-panel: var(--os-card);
+  --ui-surface-raised: var(--os-card);
+  --ui-surface-sunken: rgba(var(--os-line-rgb), .1);
+  --ui-border-subtle: var(--os-hairline);
+  --ui-border-strong: rgba(var(--os-line-rgb), .55);
+  --ui-text-primary: var(--os-text);
+  --ui-text-muted: var(--os-text-mute);
+  --ui-accent-brand: var(--accent);
+  --ui-accent-brand-contrast: var(--os-on-accent);
+  --ui-text-on-accent: var(--os-on-accent);
+  --ui-focus-ring: var(--accent);
+  --ui-state-success: var(--os-ok);
+  --ui-state-warning: var(--os-warn);
+  --ui-state-danger: var(--os-danger);
   --os-taskbar-h: 0px; /* the bar of open windows; set while there are any */
 }
 /* Light mode — the shell chrome flips its core surfaces; the JS resolves

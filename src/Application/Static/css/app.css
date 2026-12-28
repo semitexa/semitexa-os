@@ -1,31 +1,14 @@
-/* The page inside a window of Semitexa OS. The kit's own variables follow the OS's here, so a page
-   built with platform-ui looks as the window around it does; `body.os-app` is the look of a page
-   that writes its own markup. The colours are tokens.css's; js/app-theme-sync.js brings the site's
-   theme, the person's skin and the light or dark mode over from the shell. */
+/* The page inside a window of Semitexa OS. The kit's typefaces and corners follow the OS's here, as
+   its colours do in tokens.css, so a page built with platform-ui looks as the window around it does;
+   `body.os-app` is the look of a page that writes its own markup. js/app-theme-sync.js brings the
+   site's theme, the person's skin and the light or dark mode over from the shell. */
 :root {
   --font-ui: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --os-card: rgb(var(--os-panel-rgb));
   --os-field: color-mix(in srgb, rgb(var(--os-ink-rgb)) 55%, var(--os-win-body));
-  --os-hairline: rgba(var(--os-line-rgb), .24);
 
   --ui-font-sans: var(--font-ui);
   --ui-font-mono: var(--font-mono);
-  --ui-surface-page: var(--os-win-body);
-  --ui-surface-panel: var(--os-card);
-  --ui-surface-raised: var(--os-card);
-  --ui-surface-sunken: rgba(var(--os-line-rgb), .1);
-  --ui-border-subtle: var(--os-hairline);
-  --ui-border-strong: rgba(var(--os-line-rgb), .55);
-  --ui-text-primary: var(--os-text);
-  --ui-text-muted: var(--os-text-mute);
-  --ui-accent-brand: var(--accent);
-  --ui-accent-brand-contrast: var(--os-on-accent);
-  --ui-text-on-accent: var(--os-on-accent);
-  --ui-focus-ring: var(--accent);
-  --ui-state-success: var(--os-ok);
-  --ui-state-warning: var(--os-warn);
-  --ui-state-danger: var(--os-danger);
   --ui-radius-sm: 6px;
   --ui-radius-md: 10px;
   --ui-radius-lg: 14px;

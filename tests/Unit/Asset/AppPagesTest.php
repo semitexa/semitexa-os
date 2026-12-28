@@ -38,10 +38,9 @@ final class AppPagesTest extends TestCase
     #[Test]
     public function the_look_of_a_page_reads_only_variables_the_os_sets(): void
     {
-        $app = (string) file_get_contents(self::SRC . 'Static/css/app.css');
-        $set = $app . file_get_contents(self::SRC . 'Static/css/tokens.css');
+        $set = file_get_contents(self::SRC . 'Static/css/app.css') . file_get_contents(self::SRC . 'Static/css/tokens.css');
 
-        self::assertGreaterThan(20, preg_match_all('/var\((--[a-z0-9-]+)\)/', $app, $read));
+        self::assertGreaterThan(20, preg_match_all('/var\((--[a-z0-9-]+)\)/', $set, $read));
         foreach (array_unique($read[1]) as $name) {
             self::assertMatchesRegularExpression('/^\s*' . $name . ':/m', $set, $name);
         }
