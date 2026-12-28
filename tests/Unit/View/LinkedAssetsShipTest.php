@@ -85,7 +85,9 @@ final class LinkedAssetsShipTest extends TestCase
         /** @var \SplFileInfo $file */
         foreach ($files as $file) {
             if (str_ends_with($file->getFilename(), '.twig')) {
-                $templates[substr($file->getPathname(), strlen($root) + 1)] = (string) file_get_contents($file->getPathname());
+                $source = file_get_contents($file->getPathname());
+                self::assertIsString($source, $file->getPathname() . ' cannot be read');
+                $templates[substr($file->getPathname(), strlen($root) + 1)] = $source;
             }
         }
 
