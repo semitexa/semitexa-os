@@ -65,7 +65,7 @@
                 "semitexa/ssr": "2026.10.14.0919",
                 "semitexa/weave": "2026.11.23.0659",
                 "semitexa/assistant": "2026.12.26.2232",
-                "semitexa/api": "2026.12.23.1612"
+                "semitexa/api": "next"
             }
         }
     },
