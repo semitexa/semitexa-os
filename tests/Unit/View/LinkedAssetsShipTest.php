@@ -24,8 +24,7 @@ final class LinkedAssetsShipTest extends TestCase
     public static function linkedAssets(): iterable
     {
         foreach (self::templates() as $template => $source) {
-            preg_match_all('/\basset\(\s*\'([^\']+)\'\s*,\s*\'([^\']+)\'/', $source, $links, PREG_SET_ORDER);
-            foreach ($links as [, $path, $module]) {
+            foreach (self::links($source) as [$path, $module]) {
                 yield "{$template}: {$path} of {$module}" => [$template, $path, $module];
             }
         }
@@ -67,11 +66,31 @@ final class LinkedAssetsShipTest extends TestCase
         $pages = 0;
         foreach (self::templates() as $template => $source) {
             if (str_contains($source, '<html')) {
-                self::assertStringContainsString("asset('css/tokens.css', 'os')", $source, $template);
+                self::assertContains(['css/tokens.css', 'os'], self::links($source), $template);
                 ++$pages;
             }
         }
         self::assertGreaterThan(3, $pages);
+    }
+
+    #[Test]
+    public function either_quote_makes_a_link_and_a_comment_makes_none(): void
+    {
+        self::assertSame(
+            [['a.css', 'os'], ['b.css', 'theme'], ['c.css', 'os']],
+            self::links("{{ asset('a.css', 'os') }} {{ asset( \"b.css\" , \"theme\" ) }} {# {{ asset('gone.css', 'os') }}\n #} {{ asset(\"c.css\", 'os') }}"),
+        );
+    }
+
+    /**
+     * @return list<array{string, string}> the path and the module of each asset() that the page renders
+     */
+    private static function links(string $source): array
+    {
+        $rendered = (string) preg_replace('/\{#.*?#\}/s', '', $source);
+        preg_match_all('/\basset\(\s*([\'"])(?<path>.+?)\1\s*,\s*([\'"])(?<module>.+?)\3/', $rendered, $links, PREG_SET_ORDER);
+
+        return array_map(static fn (array $link): array => [$link['path'], $link['module']], $links);
     }
 
     /**
