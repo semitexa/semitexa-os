@@ -98,6 +98,15 @@ body {
 .os-layoutbtn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(var(--os-line-rgb),.18); background: rgba(var(--os-panel-rgb),.5); color: var(--os-text-3); cursor: pointer; transition: background .2s, color .2s; }
 .os-layoutbtn:hover { color: var(--os-text); }
 .os-layoutbtn__code { font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+/* A phone: the clock and the badge say it in words, so their pictures give way and every control stays on the screen, at 320 px too. */
+@media (max-width: 420px) {
+    .os-topbar { column-gap: 6px; }
+    .os-topbar .os-clock__ico, .os-layoutbtn svg { display: none; }
+    .os-topbar__clock { padding: 4px 6px; }
+    .os-topbar__right { gap: 6px; }
+    .os-themeswitch { gap: 0; padding: 3px; }
+    .os-xray-toggle { width: 34px; }
+}
 .os-layoutmenu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; min-width: 190px; padding: 6px; border-radius: 12px; border: 1px solid rgba(var(--os-line-rgb),.22); background: rgba(var(--os-panel-rgb),.96); backdrop-filter: blur(14px); box-shadow: 0 12px 32px rgba(0,0,0,.28); }
 .os-layoutitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: none; border-radius: 8px; background: transparent; color: var(--os-text-2); font-family: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .os-layoutitem:hover { background: rgba(var(--os-line-rgb),.12); color: var(--os-text); }
