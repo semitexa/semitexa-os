@@ -1,11 +1,9 @@
 /* ============================================================
    Semitexa OS — design extras
-   Tokens the canonical --ui-* skin schema has no slot for, taken
-   verbatim from the Claude Design system (source of truth):
-   type families, the type scale, tracking/leading. Colour, radius,
-   shadow, motion all live in the skin tokens.css (--ui-*).
-   Shared by both OS surfaces (site + shell). The font files are asked for
-   by os_theme_head(), unless an app's theme brings its own.
+   Type families, the type scale, tracking/leading, taken verbatim from
+   the Claude Design system (source of truth). The colours are in tokens.css.
+   The font files are asked for by os_theme_head(), unless an app's theme
+   brings its own.
    ============================================================ */
 
 :root {
