@@ -56,9 +56,11 @@ export async function speak(page: Page, locale: string): Promise<void> {
     expect(await page.evaluate(async (language) => {
         const token = decodeURIComponent((document.cookie.split(/;\s*/).find((c) => c.startsWith('XSRF-TOKEN=')) ?? '').slice(11));
         const answer = await fetch('/os/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify({ locale: language }) });
+        const said = [answer.status, (await answer.json()).ok]; // a language the console does not offer is refused with a 200
+        // Last: the shell loads itself again for it, and that ended this call before it had answered.
         window.postMessage({ type: 'os:prefs-changed', locale: language }, window.location.origin);
 
-        return [answer.status, (await answer.json()).ok]; // a language the console does not offer is refused with a 200
+        return said;
     }, locale)).toEqual([200, true]);
 }
 
