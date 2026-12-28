@@ -14,7 +14,10 @@ use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
 use Semitexa\Api\Domain\Model\OAuthClient;
+use Semitexa\Core\Discovery\DiscoveredRoute;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\HttpResponse;
+use Semitexa\Core\Pipeline\ResponseRenderer;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\DefaultTenantContext;
@@ -29,6 +32,7 @@ use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
+use Semitexa\Os\Application\Service\OsAgentRedirect;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsWords;
@@ -347,6 +351,94 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame('elsewhere.example', $this->dialog()['goesTo'] ?? null, 'the later one is still asked about');
     }
 
+    /** The browser was sent to `/`: a redirect keeps a visitor on this site, and the application waited for an answer that never came. */
+    #[Test]
+    public function the_browser_gets_back_to_the_application(): void
+    {
+        foreach (['code' => true, 'error' => false] as $given => $allowed) {
+            $this->ask();
+            $address = $this->address(OsAgentRedirect::send(new ResourceResponse(), $this->answer($this->dialog(), $allowed), '/os'));
+            self::assertArrayHasKey($given, self::returned($address, self::CLAUDE));
+        }
+
+        self::assertSame('/os', $this->address(OsAgentRedirect::send(new ResourceResponse(), null, '/os')), 'nothing to answer: the desktop says so');
+    }
+
+    /** What a connector whose address is known is told at once, by the route that takes its request. */
+    #[Test]
+    public function a_known_connector_is_told_at_its_own_address(): void
+    {
+        self::assertSame('invalid_scope', self::returned($this->asksFor(['scope' => 'everything']), self::CLAUDE)['error'] ?? null);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function addressesNobodyAgreedTo(): iterable
+    {
+        foreach (['https://evil.example/', self::CLAUDE . '/', self::CLAUDE . '?next=https://evil.example', self::CLAUDE . '#x', 'https://claude.ai/',
+            'https://CLAUDE.ai/api/mcp/auth_callback', 'http://claude.ai/api/mcp/auth_callback', 'https://claude.ai:444/api/mcp/auth_callback',
+            'https://claude.ai@evil.example/api/mcp/auth_callback', 'https://claude.ai.evil.example/api/mcp/auth_callback',
+            self::CLAUDE . "\r\nLocation: https://evil.example/", '//evil.example/', 'javascript:alert(1)'] as $address) {
+            yield 'not registered: ' . rawurlencode($address) => [['redirect_uri' => $address, 'scope' => 'everything']];
+        }
+        // Registered by whoever wrote the link, and no person has said yes to it.
+        yield 'an unknown application' => [['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x', 'scope' => 'everything']];
+        yield 'an application that is not there' => [['client_id' => '0193e9a0-0000-7000-8000-000000000009']];
+        yield 'an address of another application' => [['redirect_uri' => 'https://elsewhere.example/cb?from=x']];
+    }
+
+    /**
+     * Only an address the application registered, the whole of it, ever leaves the site.
+     *
+     * @param array<string, mixed> $change
+     */
+    #[Test]
+    #[DataProvider('addressesNobodyAgreedTo')]
+    public function no_link_sends_the_browser_anywhere_else(array $change): void
+    {
+        self::assertSame('/os', $this->asksFor($change));
+        self::assertNotSame('', $this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable())['refusal'] ?? '');
+        self::assertSame(0, $this->issued());
+    }
+
+    /** Anyone may register an application here: refusing one does not take the person to its site. */
+    #[Test]
+    public function a_refused_application_nobody_knows_does_not_get_the_browser(): void
+    {
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        self::assertSame('/os', $this->address(OsAgentRedirect::send(new ResourceResponse(), $this->answer($this->dialog(), false), '/os')));
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now), 'and it is not asked about again');
+
+        // Said yes to, it gets its answer at the whole address it registered, its own parameter kept.
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x', 'state' => "a\r\nLocation: https://evil.example/"]);
+        $address = (string) $this->address(OsAgentRedirect::send(new ResourceResponse(), $this->answer($this->dialog(), true), '/os'));
+        self::assertStringStartsWith('https://elsewhere.example/cb?from=x&code=', $address);
+        self::assertStringContainsString('&state=a%0D%0ALocation%3A%20https%3A%2F%2Fevil.example%2F&', $address, 'what it sent goes back as a value');
+        self::assertDoesNotMatchRegularExpression('/[\x00-\x20]/', $address);
+    }
+
+    /** A program on the person's own computer listens on a port it takes when it starts (RFC 8252 §7.3). */
+    #[Test]
+    public function a_program_on_this_computer_is_told_either_way(): void
+    {
+        $this->orm->getAdapter()->execute("UPDATE api_oauth_clients SET redirect_uris_json = '[\"http://localhost/callback\"]'");
+        foreach (['code' => true, 'error' => false] as $given => $allowed) {
+            $this->ask(['redirect_uri' => 'http://localhost:51234/callback']);
+            self::assertArrayHasKey($given, self::returned($this->address(OsAgentRedirect::send(new ResourceResponse(), $this->answer($this->dialog(), $allowed), '/os')), 'http://localhost:51234/callback'));
+        }
+    }
+
+    /** The application was taken away while the person was reading: their yes has nowhere to go. */
+    #[Test]
+    public function an_address_that_is_no_longer_registered_gets_no_answer(): void
+    {
+        $this->ask();
+        $dialog = $this->dialog();
+        $this->orm->getAdapter()->execute("UPDATE api_oauth_clients SET redirect_uris_json = '[\"https://elsewhere.example/cb\"]'");
+
+        self::assertSame('/os', $this->address(OsAgentRedirect::send(new ResourceResponse(), $this->answer($dialog, true), '/os')));
+        self::assertSame(0, $this->issued());
+    }
+
     /** Whoever signed in next was asked about it, and their yes let the other person's application in as them. */
     #[Test]
     public function signing_out_ends_the_request(): void
@@ -402,6 +494,43 @@ final class OsAgentConnectionTest extends TestCase
         self::assertIsString($id);
 
         return $this->agents->answer($this->session, self::ISSUER, $this->anna(), $id, $allowed, $at ?? $this->now);
+    }
+
+    /**
+     * Where the browser goes from the link of an application.
+     *
+     * @param array<string, mixed> $change
+     */
+    private function asksFor(array $change): ?string
+    {
+        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
+        putenv('OAUTH_SERVER=on');
+        putenv('APP_URL=' . self::ISSUER);
+        try {
+            $sent = self::query($change);
+            parse_str($sent, $parsed);
+            $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
+            $handler = $this->createWithDependencies(AgentAskHandler::class, ['session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy()]);
+
+            return $this->address($handler->handle(new AgentAskPayload(), new ResourceResponse()));
+        } finally {
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : $name . '=' . $value);
+            }
+        }
+    }
+
+    /** Where the browser is told to go, as the response leaves the site. */
+    private function address(ResourceResponse $resource): ?string
+    {
+        $route = new DiscoveredRoute(path: '/os/agent', methods: ['POST'], name: 'agent', requestClass: 'Stub\\Payload', responseClass: null,
+            handlers: [], type: 'http_request', transport: null, produces: null, consumes: null, module: 'stub');
+        $response = (new ResponseRenderer())->render($resource, null, new Request('POST', '/os/agent', ['Host' => 'clinic.example'], [], [], [], []), $route);
+        self::assertTrue($response instanceof HttpResponse || $response instanceof ResourceResponse);
+        self::assertSame(303, $response->getStatusCode());
+        $location = $response->getHeaders()['Location'] ?? null;
+
+        return is_string($location) ? $location : null;
     }
 
     private function anna(): UserPrincipal

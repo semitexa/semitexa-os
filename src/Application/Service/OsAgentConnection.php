@@ -8,6 +8,7 @@ use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeError;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequest;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
+use Semitexa\Api\Application\Service\OAuth\OAuthClientMetadata;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Session\SessionInterface;
@@ -147,7 +148,8 @@ final class OsAgentConnection
 
     /**
      * Carries the answer out: the client's address to go to, with the code or the refusal; null
-     * when there is nothing to answer any more, which the desktop then says.
+     * when there is nothing to answer any more, which the desktop then says, and when an application
+     * nobody knows was refused: the person said no to it, so they are not sent to its site.
      */
     public function answer(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, string $id, bool $allowed, \DateTimeImmutable $now): ?string
     {
@@ -172,7 +174,7 @@ final class OsAgentConnection
             }
             $whyNot = $this->whyNot($principal, $request);
             if (!$allowed || $whyNot !== null || $principal === null) {
-                return self::denied($allowed ? $whyNot : null, $request)->redirectUrl($issuer);
+                return self::isKnown($request) ? self::denied($allowed ? $whyNot : null, $request)->redirectUrl($issuer) : null;
             }
             $code = $this->codes->issue($request, $principal->user->getId(), $now);
         } catch (OAuthAuthorizeError $e) {
@@ -183,6 +185,13 @@ final class OsAgentConnection
         $answer = ['code' => $code] + ($request->state === null ? [] : ['state' => $request->state]) + ['iss' => $issuer];
 
         return $request->redirectUri . (str_contains($request->redirectUri, '?') ? '&' : '?') . http_build_query($answer, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** A connector whose address is known, or a program on the person's own computer. Anyone else may register here. */
+    private static function isKnown(OAuthAuthorizeRequest $request): bool
+    {
+        return $request->client->isVerified()
+            || in_array(strtolower((string) parse_url($request->redirectUri, PHP_URL_HOST)), OAuthClientMetadata::LOOPBACK_HOSTS, true);
     }
 
     /** What the application is told, in English whatever the person reads: RFC 6749 §4.1.2.1 allows ASCII only. */
