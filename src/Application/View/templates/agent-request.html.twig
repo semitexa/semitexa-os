@@ -20,7 +20,7 @@
         {% endif %}
         {% if asked.whyNot %}
         <form method="dialog" class="os-question__actions">
-            <a href="{{ asked.back }}" rel="noreferrer">{{ w.back }}</a>
+            {% if asked.back %}<a href="{{ asked.back }}" rel="noreferrer">{{ w.back }}</a>{% endif %}
             <button autofocus>{{ w.close }}</button>
         </form>
         {% else %}
