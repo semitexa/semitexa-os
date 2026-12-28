@@ -209,6 +209,13 @@ final class OsAgentConnectionTest extends TestCase
 
         self::assertSame('Connecting applications is turned off on this site.', $dialog['whyNot'] ?? null);
         self::assertSame(['access_denied', 0], [self::returned($dialog['back'] ?? null, self::CLAUDE)['error'], $this->issued()]);
+
+        // Anyone may send a person here for an application of their own: this page leads to no site of theirs.
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now) ?? [];
+        self::assertSame('Connecting applications is turned off on this site.', $dialog['whyNot'] ?? null);
+        self::assertArrayHasKey('back', $dialog);
+        self::assertNull($dialog['back']);
     }
 
     /** The protocol lets an application be told in ASCII only (RFC 6749 §4.1.2.1); the person reads their own language. */

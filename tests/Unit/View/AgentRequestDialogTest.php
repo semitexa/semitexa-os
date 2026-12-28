@@ -40,14 +40,20 @@ final class AgentRequestDialogTest extends TestCase
     #[Test]
     public function whoever_cannot_say_yes_is_offered_no_such_button(): void
     {
-        $page = self::page(['whyNot' => 'Choose your own password first.', 'back' => 'https://elsewhere.example/cb?error=access_denied&state=s'] + self::ASKED);
+        $page = self::page(['whyNot' => 'Choose your own password first.', 'verified' => true, 'goesTo' => 'claude.ai', 'back' => 'https://claude.ai/cb?error=access_denied&state=s'] + self::ASKED);
 
         self::assertStringContainsString('Choose your own password first.', $page);
-        self::assertStringContainsString('<b>elsewhere.example</b>', $page, 'where the link leads');
-        self::assertStringContainsString('does not know this application', $page);
+        self::assertStringContainsString('<b>claude.ai</b>', $page, 'where the link leads');
         self::assertStringContainsString('<form method="dialog"', $page, 'closed without a word to the server');
-        self::assertStringContainsString('href="https://elsewhere.example/cb?error=access_denied&amp;state=s"', $page);
+        self::assertStringContainsString('href="https://claude.ai/cb?error=access_denied&amp;state=s"', $page);
         self::assertSame([], self::answers($page));
+
+        $unknown = self::page(['whyNot' => 'Choose your own password first.'] + self::ASKED);
+
+        self::assertStringContainsString('<b>elsewhere.example</b>', $unknown, 'named');
+        self::assertStringContainsString('does not know this application', $unknown);
+        self::assertStringNotContainsString('<a ', $unknown, 'and no way there');
+        self::assertSame([], self::answers($unknown));
     }
 
     #[Test]

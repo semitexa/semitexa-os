@@ -4,7 +4,7 @@
     var dialog = document.querySelector('[data-agent-request]');
     if (!dialog) return;
     var deny = dialog.querySelector('[data-agent-deny]');
-    // Escape is an answer too: the application is told, rather than left waiting.
+    // Escape is an answer too: the server hears No, rather than keeps the question.
     dialog.addEventListener('cancel', function (event) {
         if (!deny) return;
         event.preventDefault();
