@@ -492,6 +492,7 @@ final class OsAgentConnectionTest extends TestCase
         self::assertIsArray($asked, 'nothing is asked');
         self::assertSame(['', 'Claude', 'claude.ai'], [$asked['refusal'] ?? null, $asked['client'] ?? null, $asked['goesTo'] ?? null]);
         self::assertSame('DENY', $shell->getHeaders()['X-Frame-Options'] ?? null);
+        self::assertSame('no-store', $shell->getHeaders()['Cache-Control'] ?? null, 'Back brings one person\'s desktop to nobody else');
     }
 
     /** Whoever asks it reads the site from the store: nothing but this service asks the framework's class. */

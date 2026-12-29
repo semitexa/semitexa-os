@@ -10,15 +10,19 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Os\Application\Handler\PayloadHandler\PreferencesHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\PreferencesUpdateHandler;
+use Semitexa\Os\Application\Payload\Request\PreferencesPayload;
 use Semitexa\Os\Application\Payload\Request\PreferencesUpdatePayload;
 use Semitexa\Os\Application\Service\InputLayoutStore;
+use Semitexa\Os\Application\Service\OsPersonalSetting;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Domain\Model\UserAct;
+use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
  * Review, os#69: a member's shell reads GET /os/preferences, so a choice the POST refused was put
@@ -26,6 +30,8 @@ use Semitexa\Platform\User\Domain\Model\UserAct;
  */
 final class MemberPreferencesUpdateTest extends TestCase
 {
+    use BuildsContainerManagedObjects;
+
     private ?AuthenticatableInterface $userBefore = null;
     private ?AuthResult $resultBefore = null;
 
@@ -58,6 +64,32 @@ final class MemberPreferencesUpdateTest extends TestCase
         self::assertSame('light', $prefs->all()['theme_mode']);
         $this->signIn('olena', UserRole::Member);
         self::assertSame('auto', $prefs->all()['theme_mode'], 'another member keeps the default');
+    }
+
+    /** tk-os-back-brings-the-desktop-of-who-signed-out: a desktop the browser kept alive asks whether it is still theirs. */
+    #[Test]
+    public function what_is_read_says_whose_it_is_by_the_desktop_s_own_mark(): void
+    {
+        $settings = self::settings();
+        [$written, $prefs] = self::handler($settings);
+        $handler = $this->createWithDependencies(PreferencesHandler::class, [
+            'prefs' => $prefs,
+            'inputLayouts' => (new \ReflectionProperty($written, 'inputLayouts'))->getValue($written),
+        ]);
+        $whose = static function () use ($handler): string {
+            $answer = json_decode($handler->handle(new PreferencesPayload(), new ResourceResponse())->getContent(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertIsArray($answer);
+            self::assertIsString($answer['account'] ?? null);
+
+            return $answer['account'];
+        };
+
+        $this->signIn('mira', UserRole::Member);
+        $mira = $whose();
+        self::assertSame(OsPersonalSetting::mark(OsPersonalSetting::DESKTOP), $mira);
+        self::assertStringNotContainsString('mira', $mira);
+        $this->signIn('olena', UserRole::Member);
+        self::assertNotSame($mira, $whose());
     }
 
     #[Test]
