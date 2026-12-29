@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Console\Command;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
+use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Os\Application\Service\SkinStore;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -15,14 +16,14 @@ use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolArgumentPolicy;
 
-/** Revert the OS to its default (navy/cyan) look — clears the active skin. */
+/** Takes off this person's own skin: what they see then is the site's look, or the default (navy/cyan) one. */
 #[AsCommand(
     name: 'os:reset-skin',
     description: 'Revert the OS interface to its default look (clear the active skin).',
 )]
 #[AsTool(
     name: 'reset-skin',
-    summary: 'Revert the OS interface to its default look.',
+    summary: 'Take off your own skin: back to the site\'s look, or to the default one.',
     useWhen: 'The user wants to reset / undo / revert / remove the theme or skin, or go back to the default / original interface look (e.g. "reset the theme", "back to normal", "поверни стандартний вигляд").',
     avoidWhen: 'The user wants a NEW style (use design-skin).',
     destructive: false,
@@ -44,7 +45,10 @@ final class ResetSkinCommand extends BaseCommand
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $this->skin->clear();
-        $output->writeln('Back to the default look.');
+        // Asked after the reset: a site may share a look of its own, and that one shows then.
+        $output->writeln($this->skin->css() === ''
+            ? OsReplies::say('skin.default', [], 'Done — back to the default look.')
+            : OsReplies::say('skin.site', [], 'Done — you have the site’s look now, the one it shares with everyone.'));
 
         return Command::SUCCESS;
     }

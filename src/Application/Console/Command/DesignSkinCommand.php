@@ -12,6 +12,7 @@ use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Os\Application\Service\ModelAtHand;
 use Semitexa\Os\Application\Prompt\SkinAccentColorPrompt;
+use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
 use Semitexa\Theme\Application\Service\Skin\KnobResolver;
@@ -86,7 +87,7 @@ final class DesignSkinCommand extends BaseCommand
 
         if ($seed === '') {
             if ($prompt === '') {
-                $output->writeln('Tell me the style — e.g. "a seaside evening in Sicily".');
+                $output->writeln(OsReplies::say('skin.ask', [], 'Tell me the style — e.g. "a seaside evening in Sicily".'));
                 return Command::SUCCESS;
             }
             $label = $prompt;
@@ -121,7 +122,7 @@ final class DesignSkinCommand extends BaseCommand
             label: $label,
         );
 
-        $output->writeln('Reskinned the interface to match "' . $label . '". Say "reset the theme" to go back.');
+        $output->writeln(OsReplies::say('skin.done', ['style' => $label], 'Reskinned the interface to match "{{style}}". Say "reset the theme" to go back.'));
 
         return Command::SUCCESS;
     }
