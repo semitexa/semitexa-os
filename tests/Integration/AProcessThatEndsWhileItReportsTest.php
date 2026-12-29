@@ -35,11 +35,40 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
     #[DataProvider('lateReports')]
     public function the_report_does_not_bring_it_back(\Closure $late): void
     {
-        $told = $failure = null;
+        [$answer, $stored] = self::reportWhile(static fn (ProcessRegistry $r, string $id): ?Process => $r->complete($id, '12 files'), $late);
+
+        self::assertSame([['done', 100, '12 files'], ['done', 100, '12 files']], [self::told($answer), self::told($stored)]);
+    }
+
+    /**
+     * A report that waited counts from when it was written: with the time it began to wait, the process was stalled
+     * that much sooner.
+     *
+     * @param \Closure(ProcessRegistry, string): ?Process $late
+     */
+    #[Test]
+    #[DataProvider('lateReports')]
+    public function the_report_has_the_time_it_was_written_at(\Closure $late): void
+    {
+        [$answer, , $freed] = self::reportWhile(static fn (ProcessRegistry $r, string $id): ?Process => $r->progress($id, 50), $late);
+
+        self::assertGreaterThanOrEqual($freed, $answer?->getUpdatedAt());
+    }
+
+    /**
+     * @param \Closure(ProcessRegistry, string): ?Process $first writes, and is committed 0.2 s after $late was asked
+     * @param \Closure(ProcessRegistry, string): ?Process $late
+     * @return array{?Process, ?Process, \DateTimeImmutable} what $late answered, what is in the table then, and when $first let the row go
+     */
+    private static function reportWhile(\Closure $first, \Closure $late): array
+    {
+        /** @var \ArrayObject<int, array{?Process, ?Process, \DateTimeImmutable}> $came */
+        $came = new \ArrayObject();
+        $failure = null;
         $hooks = Runtime::getHookFlags();
         Runtime::enableCoroutine(SWOOLE_HOOK_ALL);
         try {
-            Coroutine\run(static function () use ($late, &$told, &$failure): void {
+            Coroutine\run(static function () use ($first, $late, $came, &$failure): void {
                 // A pool of one would hold the report up by itself: it would wait for the connection, not for the row.
                 [$orm, $other] = [new OrmManager(), new OrmManager(connectionName: 'reports')];
                 $id = 'ends-' . bin2hex(random_bytes(6));
@@ -48,20 +77,23 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
                     $registry->begin($id, 'files', 'Export');
                     self::assertSame('running', $reports->find($id)?->getStatus(), 'its connection is open');
                     $reported = new Channel(1);
-                    $orm->getTransactionManager()->run(static function () use ($registry, $reports, $id, $late, $reported): void {
-                        $registry->complete($id, '12 files');
+                    $freed = $orm->getTransactionManager()->run(static function () use ($registry, $reports, $id, $first, $late, $reported): \DateTimeImmutable {
+                        $first($registry, $id);
                         Coroutine::create(static function () use ($reports, $id, $late, $reported): void {
                             try {
-                                $reported->push([self::told($late($reports, $id))]);
+                                $reported->push($late($reports, $id) ?? false);
                             } catch (\Throwable $e) {
                                 $reported->push($e);
                             }
                         });
                         Coroutine::sleep(0.2);
-                        self::assertTrue($reported->isEmpty(), 'the report waits for the end');
+                        self::assertTrue($reported->isEmpty(), 'the report waits for the row');
+
+                        return new \DateTimeImmutable();
                     });
+                    self::assertInstanceOf(\DateTimeImmutable::class, $freed);
                     $answer = $reported->pop(10);
-                    $told = $answer instanceof \Throwable ? throw $answer : [$answer, self::told($registry->find($id))];
+                    $came[] = [$answer instanceof \Throwable ? throw $answer : self::process($answer), $registry->find($id), $freed];
                 } catch (\Throwable $e) {
                     $failure = $e;
                 } finally {
@@ -76,8 +108,13 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
             Coroutine::set(['hook_flags' => $hooks ?: SWOOLE_HOOK_ALL]);
         }
 
-        $failure === null || throw $failure;
-        self::assertSame([[['done', 100, '12 files']], ['done', 100, '12 files']], $told);
+        return $came[0] ?? throw $failure ?? new \LogicException('Nothing came.');
+    }
+
+    /** What a channel gave: false is the null it cannot carry, and what it gives when its time is up. */
+    private static function process(mixed $given): ?Process
+    {
+        return $given instanceof Process ? $given : null;
     }
 
     private static function registry(OrmManager $orm): ProcessRegistry

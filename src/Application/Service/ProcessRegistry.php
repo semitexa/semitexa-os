@@ -161,7 +161,6 @@ final class ProcessRegistry
         $changes = [
             'status' => ProcessStatus::Running->value, // a stalled process that reports again is alive
             'progress' => $this->clampRunning($progress),
-            'updated_at' => new \DateTimeImmutable(),
         ];
         if ($detail !== null) {
             $changes['detail'] = $this->detail($detail);
@@ -173,10 +172,7 @@ final class ProcessRegistry
     /** "Still alive" without new numbers — keeps the stall reaper away. */
     public function heartbeat(string $id): ?Process
     {
-        return $this->stillGoing($id, [
-            'status' => ProcessStatus::Running->value,
-            'updated_at' => new \DateTimeImmutable(),
-        ]);
+        return $this->stillGoing($id, ['status' => ProcessStatus::Running->value]);
     }
 
     /**
@@ -191,6 +187,7 @@ final class ProcessRegistry
             fn (Process $now): bool => $this->owns($now) && !$now->statusEnum()->isFinal(),
             $this->storageKey($id),
             $changes,
+            at: ['updated_at'],
         );
 
         return $p !== null && $this->owns($p) ? $p : null;
@@ -364,9 +361,8 @@ final class ProcessRegistry
                 [
                     'status' => ProcessStatus::Failed->value,
                     'detail' => 'Too many processes at once',
-                    'updated_at' => new \DateTimeImmutable(),
-                    'completed_at' => new \DateTimeImmutable(),
                 ],
+                at: ['updated_at', 'completed_at'],
             );
         }
     }
@@ -492,10 +488,11 @@ final class ProcessRegistry
      *
      * @param \Closure(Process): bool $holds
      * @param array<string, mixed> $changes
+     * @param list<string> $at the times of the change: when it is written, not when it began to wait for its turn
      */
-    private function changeWhile(\Closure $holds, string $storageKey, array $changes): ?Process
+    private function changeWhile(\Closure $holds, string $storageKey, array $changes, array $at = []): ?Process
     {
-        return $this->orm()->getTransactionManager()->runWithRetry(function () use ($holds, $storageKey, $changes): ?Process {
+        return $this->orm()->getTransactionManager()->runWithRetry(function () use ($holds, $storageKey, $changes, $at): ?Process {
             $now = $this->scoped()->query()
                 ->where(ProcessResource::column('id'), Operator::Equals, $storageKey)
                 ->forUpdate()
@@ -504,7 +501,7 @@ final class ProcessRegistry
                 return null;
             }
 
-            return $holds($now) ? $this->save($this->copy($now, $changes)) : $now;
+            return $holds($now) ? $this->save($this->copy($now, $changes + array_fill_keys($at, new \DateTimeImmutable()))) : $now;
         });
     }
 
