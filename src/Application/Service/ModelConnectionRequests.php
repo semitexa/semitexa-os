@@ -21,6 +21,9 @@ use Semitexa\Platform\User\Domain\Enum\SecurityEventKind;
  * A request of the AI providers window: whether it may be made, what is answered, and what the journal of whoever made
  * it says. The gate lets only the server's owner through to these routes; it is asked here once more, as a provider is
  * sent the platform's key on the word of such a request.
+ *
+ * @phpstan-import-type Shown from ModelConnectionsView
+ * @phpstan-import-type OfSettings from ModelConnectionsView
  */
 #[AsService]
 final class ModelConnectionRequests
@@ -73,7 +76,7 @@ final class ModelConnectionRequests
             }
         }
 
-        return OsJsonAnswer::of($resource, 200, ['ok' => true, 'said' => $words->say($said, ['name' => $connection->getName()]), 'connections' => $this->view->connections($words)]);
+        return OsJsonAnswer::of($resource, 200, ['ok' => true, 'said' => $words->say($said, ['name' => $connection->getName()])] + $this->listed($words));
     }
 
     private function refused(ResourceResponse $resource, ModelConnectionRefusedException $e, OsWords $words): ResourceResponse
@@ -90,6 +93,12 @@ final class ModelConnectionRequests
         };
 
         // Where what the window shows is not what there is any more, the answer brings what there is.
-        return OsJsonAnswer::of($resource, $status, $body + ($isStale ? ['connections' => $this->view->connections($words)] : []));
+        return OsJsonAnswer::of($resource, $status, $body + ($isStale ? $this->listed($words) : []));
+    }
+
+    /** @return array{connections: list<Shown>, settings: list<OfSettings>} what the window lists */
+    private function listed(OsWords $words): array
+    {
+        return ['connections' => $this->view->connections($words), 'settings' => $this->view->ofSettings($words)];
     }
 }

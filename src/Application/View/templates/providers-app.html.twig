@@ -1,5 +1,5 @@
 {#
- # The AI providers window (ProvidersAppHandler): the connections to model providers and, in their place while one is
+ # The AI providers window (ProvidersAppHandler): the connections to model providers, those of the server's settings and, in their place while one is
  # added or changed, its form. js/providers-app.js draws the list from #providers-data and sends what is asked for.
  # A key is typed here and sent from here; nothing that comes to the page holds one.
  #}
@@ -44,6 +44,7 @@
         <p class="sub" id="none" hidden>{{ words.none }}</p>
         <div class="hint" id="note"></div>
         <div id="connections" sx-layout="stack" sx-gap="4"></div>
+        <div id="settings" sx-layout="stack" sx-gap="4"></div>
     </div>
     <div ui-zone="bottom"><button type="button" id="add">{{ words.add }}</button></div>
 </section>

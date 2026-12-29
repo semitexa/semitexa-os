@@ -7,6 +7,7 @@ namespace Semitexa\Os\Tests\Unit\Handler;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Llm\Application\Service\LlmRoutes;
+use Semitexa\Llm\Domain\Enum\LlmStanding;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Os\Application\Resource\Response\ProvidersAppResource;
 use Semitexa\Os\Application\Service\ModelConnectionsView;
@@ -89,10 +90,11 @@ final class ProvidersLanguageTest extends TestCase
     #[Test]
     public function every_answer_to_a_change_has_its_sentence_in_each_language(): void
     {
-        $params = ['max' => 60, 'model' => 'gemini-2.5-flash', 'name' => 'Мій ключ'];
+        $params = ['max' => 60, 'model' => 'gemini-2.5-flash', 'name' => 'Мій ключ', 'names' => 'GEMINI_API_KEY'];
         $answers = [
             ...array_map(static fn (string $did): string => 'did.' . $did, ['added', 'changed', 'key_changed', 'used', 'removed', 'checked', 'checked-without-key']),
             ...array_map(static fn (ModelConnectionRefusal $why): string => 'refused.' . $why->value, ModelConnectionRefusal::cases()),
+            ...array_map(static fn (string $standing): string => 'settings.' . $standing, ['missing', 'partly', ...array_column(LlmStanding::cases(), 'value')]),
         ];
         $said = ['en' => [], 'uk' => []];
         foreach ($answers as $answer) {
@@ -105,7 +107,7 @@ final class ProvidersLanguageTest extends TestCase
             self::assertCount(\count($answers), array_unique(array_filter($sentences)), $language);
             self::assertSame([], array_values(preg_grep('/[{}]/', $sentences) ?: []), $language);
         }
-        self::assertSame([], array_values(preg_grep('~[A-Za-z]~', (array) preg_replace('~gemini-2\.5-flash|https?://|ai\.example\.com/v1|API~', '', $said['uk'])) ?: []), 'nothing is left in English');
+        self::assertSame([], array_values(preg_grep('~[A-Za-z]~', (array) preg_replace('~gemini-2\.5-flash|GEMINI_API_KEY|https?://|ai\.example\.com/v1|API~', '', $said['uk'])) ?: []), 'nothing is left in English');
         self::assertSame(['Провайдер не приймає цей ключ.', '«Мій ключ» підключено.'], [$said['uk']['refused.key-refused'], $said['uk']['did.added']]);
     }
 
@@ -166,7 +168,7 @@ final class ProvidersLanguageTest extends TestCase
             'routes' => [], 'inUse' => true, 'hasKey' => true, 'key' => 'The key was set today.', 'broken' => false,
         ];
 
-        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)], [['route' => 'chat', 'title' => 'The chat', 'setting' => '', 'decided' => false]]);
+        return (new ProvidersAppResource())->asWindow(new OsWords($language), $refused ? null : [$connection], [], [new LlmProviderType('gemini', 'Google Gemini', 'https://ai.example.com', 'one', true)], [['route' => 'chat', 'title' => 'The chat', 'setting' => '', 'decided' => false]]);
     }
 
     private static function rendered(ProvidersAppResource $page): string

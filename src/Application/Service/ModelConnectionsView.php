@@ -11,6 +11,8 @@ use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Domain\Contract\LlmRouteOverrideInterface;
+use Semitexa\Llm\Domain\Enum\LlmBackend;
+use Semitexa\Llm\Domain\Enum\LlmStanding;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Os\Domain\Model\ModelConnection;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
@@ -18,6 +20,7 @@ use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 /**
  * What the AI providers window is told of the connections. Of a key only that there is one, since when and from whom.
  *
+ * @phpstan-type OfSettings array{name: string, title: string, address: string, models: list<string>, inUse: bool, said: string, replace: string}
  * @phpstan-type Shown array{id: string, revision: int, name: string, provider: string, title: string, address: string, models: non-empty-list<string>, routes: array<string, string>, inUse: bool, hasKey: bool, key: string, broken: bool}
  */
 #[AsService]
@@ -66,7 +69,7 @@ final class ModelConnectionsView
         }
         $tasks = [];
         foreach (OsWords::sorted($titles) as $route => $title) {
-            $setting = 'LLM_ROUTE_' . strtoupper((string) preg_replace('/[^A-Za-z0-9]+/', '_', $route));
+            $setting = LlmRoutes::settingOf($route);
             $tasks[] = ['route' => $route, 'title' => $title, 'setting' => trim((string) Environment::getEnvValue($setting, '')) === '' ? '' : $setting, 'decided' => $this->isDecided($route)];
         }
 
@@ -108,6 +111,40 @@ final class ModelConnectionsView
                 'hasKey' => $connection->hasKey(),
                 'key' => $opens ? self::keySaid($connection, $names[$connection->getKeySetBy()], $words) : $words->say('os.providers.refused.key-does-not-open'),
                 'broken' => !$opens,
+            ];
+        }
+
+        return $shown;
+    }
+
+    /**
+     * The providers of the server's settings (.env). With none of them told of, an empty list would say that nothing is
+     * connected while the assistant answers by a key of the settings (tk-llm-env-connection-is-not-in-the-window).
+     * `replace`: the kind of connection that can take its place, '' when there is none or one has taken it already.
+     *
+     * @return list<OfSettings> those in use first
+     */
+    public function ofSettings(OsWords $words): array
+    {
+        $kinds = array_column($this->types(), 'name');
+        $shown = [];
+        foreach ($this->providers->ofSettings(array_keys($this->routes->titles())) as $one) {
+            // The Ollama beside the application is connected as any other server of it is: by its address.
+            $kind = $one->name === LlmBackend::Local->value ? LlmBackend::RemoteOllama->value : $one->name;
+            $isReplaced = $one->standing === LlmStanding::Unused && $one->missing === [];
+            $said = match (true) {
+                $one->missing === [] => $one->standing->value,
+                $one->standing === LlmStanding::Unused => 'missing',
+                default => 'partly',
+            };
+            $shown[] = [
+                'name' => $one->name,
+                'title' => $one->title,
+                'address' => $one->address,
+                'models' => $one->models,
+                'inUse' => $one->standing === LlmStanding::InUse,
+                'said' => $words->say('os.providers.settings.' . $said, ['names' => implode(', ', $one->missing)]),
+                'replace' => !$isReplaced && in_array($kind, $kinds, true) ? $kind : '',
             ];
         }
 
