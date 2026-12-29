@@ -1122,7 +1122,7 @@
                 : (S.weaveFocus ? '&focus=' + encodeURIComponent(S.weaveFocus.id) + '&depth=1' : '');
             const asked = ++weaveAsked, focusQ = world();
             try {
-                const r = await fetch('/os/weave/graph?t=' + Date.now() + focusQ, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+                const r = await read('/os/weave/graph?t=' + Date.now() + focusQ);
                 if (!r.ok) return; // what is on screen stays, and is asked for again
                 const d = await r.json();
                 // Older than what is on screen, or about another world than the one looked at by now.
@@ -1328,15 +1328,21 @@
         }
         // Whoever it belongs to may have signed out meanwhile, and what is pressed on it goes as the one who is signed in
         // now. So it goes away shut, and is opened when the server has said that this is the same account.
-        function shut(on) { document.body.inert = on; document.body.style.visibility = on ? 'hidden' : ''; }
+        function shut(on) {
+            document.body.inert = on;
+            document.body.style.visibility = on ? 'hidden' : '';
+            if (on) document.activeElement?.blur(); // a window that has the keyboard keeps it, inert or not
+        }
         async function whoseIsIt() {
             shut(true);
             try {
-                const d = await (await fetch('/os/preferences', { headers: { 'Accept': 'application/json' } })).json();
-                if (d.account === boot.account) { shut(false); return; }
+                const d = await (await read('/os/preferences', { signal: AbortSignal.timeout(8000) })).json();
+                if (d.account === boot.account) { shut(false); processQueue(); return; }
             } catch (e) {}
-            window.location.reload();
-            setTimeout(whoseIsIt, 5000); // still here: somebody stays for text that one of its windows has not saved
+            loadAgain();
+            // Still here: the load takes its time, and another one would only break it off, or somebody stays for text
+            // that one of the windows has not saved.
+            setTimeout(whoseIsIt, 5000);
         }
         function takeUnsent() {
             let left = null;
@@ -1349,6 +1355,10 @@
             // What was on its way then has nobody to bring its answer to.
             const asks = { plan: 'unanswered', execute: 'confirm' }[S.run.stage];
             if (asks) { S.run.stage = asks; S.run.why = t('loaded_again', 'The page was loaded again.'); }
+        }
+        // Never from what the browser has kept: after Back it answers with what the one before was told.
+        function read(url, more = {}) {
+            return fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store', ...more });
         }
         // Where nothing of the OS's own comes back (an error, a gateway's page, no network), `unanswered` says why.
         async function post(url, body) {
@@ -1442,7 +1452,7 @@
         // live so more can be sent while this runs; each is answered in turn.
         // Pauses while an interactive gate (S.run) is open.
         async function processQueue() {
-            if (S.busy || S.run || S.queue.length === 0) return;
+            if (S.busy || S.run || S.queue.length === 0 || document.body.inert) return;
             const { text, ref } = S.queue[0]; // peek — the message stays shown until answered
             if (S.mode !== 'chill') S.mode = 'ambient'; // stay in the zone the intent came from
             const run = S.run = { intent: text, ref, stage: 'plan', decision: 'plan' }; S.units = []; S.busy = true; startBusyHints();
@@ -1614,7 +1624,7 @@
             await bridgeProbed; // the launcher is there before the bridge answered; where windows open is settled first
             const asked = ++dialogsAsked;
             try {
-                const r = await fetch('/os/dialogs', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/dialogs');
                 const j = await r.json();
                 if (asked < dialogsKnown) return;
                 dialogsKnown = asked;
@@ -1638,7 +1648,7 @@
         async function fetchWebApps() {
             if (!HAS_WEB_APPS) return;
             try {
-                const r = await fetch('/os/webapps', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/webapps');
                 const j = await r.json();
                 S.webApps = j.apps || [];
             } catch (e) {}
@@ -1723,7 +1733,7 @@
             try {
                 const now = new Date();
                 const weekend = (now.getDay() === 0 || now.getDay() === 6) ? 1 : 0;
-                const r = await fetch('/os/suggestions?hour=' + now.getHours() + '&weekend=' + weekend + '&limit=4', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/suggestions?hour=' + now.getHours() + '&weekend=' + weekend + '&limit=4');
                 const d = await r.json();
                 S.suggestions = Array.isArray(d.suggestions) ? d.suggestions : [];
                 render();
@@ -1733,7 +1743,7 @@
         // Settings dialog) and re-render so it takes effect everywhere at once.
         async function refreshPrefs() {
             try {
-                const r = await fetch('/os/preferences', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/preferences');
                 const d = await r.json();
                 let changed = false;
                 if (d && d.assistant_name) { boot.assistantName = d.assistant_name; changed = true; }
@@ -1811,7 +1821,7 @@
             if (!ASSISTANT) return;
             let turns = null;
             try {
-                const r = await fetch('/os/conversation', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/conversation');
                 turns = (await r.json()).turns;
             } catch (e) {}
             historyMissed = !Array.isArray(turns);
@@ -1826,7 +1836,7 @@
         // it, so one fetch shows internal AND external work.
         async function refreshProcesses() {
             try {
-                const r = await fetch('/os/process/list', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/process/list');
                 if (!r.ok) { S.processes = []; return; }
                 const d = await r.json();
                 S.processes = Array.isArray(d.processes) ? d.processes : [];
@@ -1862,7 +1872,7 @@
         // interface reskins. Empty → the default navy/cyan look.
         async function applySkin() {
             try {
-                const r = await fetch('/os/skin', { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/skin');
                 if (r.status === 401) { signInAgain(); return; }
                 const d = r.ok ? await r.json() : { css: '' };
                 let el = document.getElementById('os-skin');
@@ -1880,7 +1890,7 @@
             if (S.nodeEditor || S.nodePop) return; // don't re-render (and wipe form input) mid-edit
             if (historyMissed || S.run?.why) refreshHistory();
             try {
-                const r = await fetch('/os/proactive?since=' + encodeURIComponent(PROACTIVE_CURSOR), { headers: { 'Accept': 'application/json' } });
+                const r = await read('/os/proactive?since=' + encodeURIComponent(PROACTIVE_CURSOR));
                 if (r.status === 401) { signInAgain(); return; }
                 const d = await r.json();
                 if (d.cursor) setProactiveCursor(d.cursor);
@@ -2473,7 +2483,7 @@
         setInterval(() => { S.clock = new Date(); { const c = root.querySelector('.os-clock__time'); if (c) c.textContent = fmtTime(S.clock); const dt = root.querySelector('.os-clock__date'); if (dt) dt.textContent = fmtDate(S.clock); } if (S.themeMode === 'auto') applyThemeMode(); }, 1000);
 
         // The last session's log (OS-owned), for X-Ray and Chill's list.
-        fetch('/os/snapshot', { headers: { 'Accept': 'application/json' } })
+        read('/os/snapshot')
             .then(r => r.json()).then(s => {
                 S.snapshot = s;
                 if (Array.isArray(s.recent) && s.recent.length) {
