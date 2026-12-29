@@ -13,6 +13,8 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\Session;
 use Semitexa\Core\Session\TransientSessionHandler;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
+use Semitexa\Llm\Application\Service\ScriptedProvider;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionActHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionSaveHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProvidersAppHandler;
@@ -39,7 +41,8 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  * The AI providers window and what it asks for: the server's owner alone, and a key goes in and never comes out.
  *
  * @phpstan-import-type Shown from ModelConnectionsView
- * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
+ * @phpstan-import-type OfSettings from ModelConnectionsView
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, settings?: list<OfSettings>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
  */
 final class ProvidersAppTest extends TestCase
 {
@@ -63,7 +66,9 @@ final class ProvidersAppTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->set('LLM_BACKEND', 'gemini');
+        foreach (['LLM_BACKEND' => 'gemini', 'LLM_FALLBACK' => '', 'LLM_ROUTE_CHAT' => '', 'LLM_ROUTE_SEO' => '', 'LLM_DECIDER_MODEL' => '', 'LLM_DECIDER_MODEL_GEMINI' => ''] as $name => $value) {
+            $this->set($name, $value);
+        }
         $this->set('APP_SECRET', 'made-up-secret-of-a-test-one');
         $this->set('APP_SECRET_PREVIOUS', '');
         $this->emptyDatabase();
@@ -104,7 +109,7 @@ final class ProvidersAppTest extends TestCase
         $this->http->reset();
 
         $page = $this->open($who);
-        self::assertSame([403, true, '{"connections":[],"types":[],"tasks":[]}'], [$page->getStatusCode(), $page->getRenderContext()['refused'], $page->getRenderContext()['data']]);
+        self::assertSame([403, true, '{"connections":[],"settings":[],"types":[],"tasks":[]}'], [$page->getStatusCode(), $page->getRenderContext()['refused'], $page->getRenderContext()['data']]);
         $refusal = ['error' => 'Only the server’s owner can see and change these connections.'];
         self::assertSame([403, $refusal], $this->save(['id' => $row[0]['id'], 'name' => 'Theirs', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::OTHER_KEY], $who));
         foreach ([ProviderConnectionActPayload::CHECK, ProviderConnectionActPayload::USE, ProviderConnectionActPayload::REMOVE] as $act) {
@@ -139,6 +144,82 @@ final class ProvidersAppTest extends TestCase
             ['changed', 'First', 'gemini'], ['key_changed', 'First', 'gemini'], ['removed', 'Second', 'anthropic'],
         ], $this->journaled());
         self::assertSame([SecurityEventKind::ModelConnection], array_values(array_unique(array_column($events, 'kind'), SORT_REGULAR)));
+    }
+
+    /** The list was empty while the assistant answered by a key of .env, and the owner took it that nothing is connected. */
+    #[Test]
+    public function a_provider_of_the_server_s_settings_is_listed_until_a_connection_answers_instead(): void
+    {
+        $this->providersAgree();
+        $ofSettings = ['name' => 'gemini', 'title' => 'Google Gemini', 'address' => 'https://gemini.settings.test', 'models' => ['model-of-settings'], 'inUse' => true, 'said' => 'From the server’s settings.', 'replace' => 'gemini'];
+        $page = $this->page('boss');
+        self::assertSame([[], [$ofSettings]], [$page['connections'] ?? null, $page['settings'] ?? null]);
+        self::assertSame([], $this->http->recorded(), 'nobody is asked to show it');
+
+        [, $said] = $this->save(['name' => 'Main', 'provider' => 'gemini', 'models' => 'one', 'apiKey' => self::KEY], 'boss');
+        $replaced = ['inUse' => false, 'said' => 'From the server’s settings. Not used: a connection answers instead.', 'replace' => ''] + $ofSettings;
+        ksort($replaced);
+        $told = $said['settings'][0] ?? [];
+        ksort($told);
+        self::assertSame($replaced, $told);
+
+        [$main] = self::shown($said);
+        self::assertSame([$ofSettings], $this->act(ProviderConnectionActPayload::REMOVE, $main['id'], $main['revision'], 'boss')[1]['settings'] ?? null);
+        $all = json_encode([$page, $said], JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('model-of-settings', $all);
+        self::assertStringNotContainsString(self::KEY_OF_SETTINGS, $all);
+    }
+
+    /** @return iterable<string, array{array<string, string>, array<string, string>, list<array{string, bool, string, string}>}> */
+    public static function settings(): iterable
+    {
+        yield 'none' => [['LLM_BACKEND' => '', 'LLM_BASE_URL' => '', 'LLM_MODEL' => ''], [], []];
+        yield 'one with a reserve' => [['LLM_FALLBACK' => 'anthropic'], [], [
+            ['gemini', true, 'From the server’s settings.', 'gemini'],
+            ['anthropic', false, 'From the server’s settings. Asked when the one in use does not answer.', 'anthropic'],
+        ]];
+        yield 'one without its key' => [[], ['gemini' => 'apiKey'], [['gemini', false, 'From the server’s settings. Not used: GEMINI_API_KEY is empty there.', 'gemini']]];
+        yield 'one without a model to answer by' => [['LLM_BACKEND' => 'openai_compatible', 'LLM_DECIDER_MODEL' => 'cheap'], ['openai_compatible' => 'model'], [
+            ['openai_compatible', true, 'From the server’s settings. OPENAI_COMPATIBLE_MODEL is empty there, so it only picks tools and does not answer.', 'openai_compatible'],
+        ]];
+        yield 'an Ollama beside the application is connected by its address' => [['LLM_BACKEND' => 'local'], [], [['local', true, 'From the server’s settings.', 'remote_ollama']]];
+        yield 'one of another package' => [['LLM_BACKEND' => 'acme'], [], [['acme', true, 'From the server’s settings.', 'acme']]];
+        yield 'another one for a task' => [['LLM_ROUTE_SEO' => 'anthropic'], [], [
+            ['gemini', true, 'From the server’s settings.', 'gemini'], ['anthropic', true, 'From the server’s settings.', 'anthropic'],
+        ]];
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @param array<string, string> $empty provider => what it lacks
+     * @param list<array{string, bool, string, string}> $expected
+     */
+    #[Test]
+    #[DataProvider('settings')]
+    public function each_provider_of_the_settings_says_whether_it_is_asked_and_what_can_take_its_place(array $env, array $empty, array $expected): void
+    {
+        foreach ($env as $name => $value) {
+            $this->set($name, $value);
+        }
+        foreach ($empty as $name => $property) {
+            $provider = $this->models->provider($name);
+            new \ReflectionProperty($provider, $property)->setValue($provider, '');
+        }
+
+        $settings = $this->page('boss')['settings'] ?? null;
+        self::assertIsArray($settings);
+        self::assertSame($expected, array_map(static fn (array $one): array => [$one['name'], $one['inUse'], $one['said'], $one['replace']], $settings));
+    }
+
+    /** A kind that no installed package connects is shown, and there is nothing to press. */
+    #[Test]
+    public function a_provider_that_cannot_be_connected_offers_nothing_in_its_place(): void
+    {
+        $this->set('LLM_BACKEND', 'scripted');
+        $registry = new \ReflectionProperty($this->models, 'providers');
+        $registry->setValue($this->models, LlmProviderRegistry::of(['scripted' => new ScriptedProvider([])]));
+
+        self::assertSame([['scripted', '']], array_map(static fn (array $one): array => [$one['name'], $one['replace']], $this->page('boss')['settings'] ?? []));
     }
 
     #[Test]
@@ -302,7 +383,7 @@ final class ProvidersAppTest extends TestCase
         ];
 
         self::assertSame([false, true, $why], [$main['broken'], $card['broken'], $card['key']]);
-        self::assertSame(array_fill(0, 3, [422, ['error' => $why, 'errors' => ['apiKey' => [$why]], 'connections' => [$card]]]), $answers);
+        self::assertSame(array_fill(0, 3, [422, ['error' => $why, 'errors' => ['apiKey' => [$why]], 'connections' => [$card], 'settings' => $this->page('boss')['settings'] ?? null]]), $answers);
     }
 
     /** @return iterable<string, array{array<string, string>, array<string, list<string>>}> */

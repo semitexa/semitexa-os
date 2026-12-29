@@ -1,4 +1,4 @@
-// The AI providers window: the connections to model providers. What there is arrives in #providers-data, and again with
+// The AI providers window: the connections to model providers, and those of the server's settings. What there is arrives in #providers-data, and again with
 // the answer to every change. A key is only ever sent from here: nothing that arrives holds one.
 (function () {
     'use strict';
@@ -6,7 +6,7 @@
     var by = function (id) { return document.getElementById(id); };
     var html = document.documentElement, list = by('providers-list'), form = by('connection-form');
     var FIELDS = ['provider', 'name', 'apiKey', 'models', 'address'];
-    var open = null, was = ''; // the connection in the form ({} = a new one), and its fields as the form was opened
+    var open = null, was = ''; // the connection in the form (without an id = a new one), and its fields as the form was opened
     var routes = Object.create(null); // and the model of its own each task has there, by its route, whatever that is called
 
     // The double-submit CSRF token, as every window sends it.
@@ -16,7 +16,7 @@
         try {
             var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrfToken() }, body: JSON.stringify(body) });
             var d = await r.json().catch(function () { return {}; });
-            if (Array.isArray(d.connections)) { data.connections = d.connections; draw(); }
+            if (Array.isArray(d.connections)) { data.connections = d.connections; data.settings = d.settings || data.settings; draw(); }
             var why = r.status === 401 ? say('signed-out') : r.status === 429 ? say('asked-too-often') : d.error || say('not-done');
             return { ok: r.ok && d.ok === true, said: d.said, errors: d.errors || {}, why: why, listed: Array.isArray(d.connections) };
         } catch (e) { return { ok: false, errors: {}, why: say('no-answer') }; }
@@ -38,8 +38,24 @@
 
     function draw() {
         by('connections').replaceChildren.apply(by('connections'), data.connections.map(card)); // first: it alone could fail
-        by('none').hidden = data.connections.length > 0;
-        by('lead').hidden = data.connections.length === 0;
+        by('settings').replaceChildren.apply(by('settings'), data.settings.map(ofSettings));
+        var answers = data.connections.length > 0 || data.settings.some(function (s) { return s.inUse; });
+        by('none').hidden = answers;
+        by('lead').hidden = !answers;
+    }
+
+    // A provider of the server's settings: nothing of it can be changed here, but a connection can take its place.
+    function ofSettings(s) {
+        var box = el('article', 'card'), head = el('header'), acts = el('div', 'acts');
+        box.dataset.setting = s.name;
+        head.append(el('h2', '', s.title));
+        if (s.inUse) head.append(el('span', 'tag', say('in-use')));
+        box.append(head, el('div', 'fact', [s.models.join(', '), s.address].filter(Boolean).join(' · ')), el('div', 'fact', s.said));
+        if (s.replace) {
+            acts.append(button(say('replace'), 'quiet', function () { edit({ provider: s.replace, models: s.models, address: s.address.indexOf('…') < 0 ? s.address : '', setting: s.name }, takesKey(type(s.replace)) ? 'apiKey' : 'name'); }));
+            box.append(acts);
+        }
+        return box;
     }
 
     function card(c, i) {
@@ -92,11 +108,11 @@
         by(at).focus();
     }
     function close() {
-        var id = open.id; open = null;
+        var from = open.id ? '[data-id="' + CSS.escape(open.id) + '"]' : open.setting ? '[data-setting="' + CSS.escape(open.setting) + '"]' : ''; open = null;
         by('apiKey').value = '';
         html.removeAttribute('data-unsaved');
         form.hidden = true; list.hidden = false;
-        ((id && by('connections').querySelector('[data-id="' + CSS.escape(id) + '"] button')) || by('add')).focus();
+        ((from && list.querySelector(from + ' button')) || by('add')).focus();
     }
     // What the form says of itself, which the connection it is for, the kind of provider and the address decide.
     function suited() {

@@ -35,9 +35,9 @@ final class ProvidersAppHandler implements TypedHandlerInterface
         if (!$this->requests->mayBeMadeBy($this->session)) {
             $resource->setStatusCode(403);
 
-            return $resource->asWindow($words, null, [], []);
+            return $resource->asWindow($words, null, [], [], []);
         }
 
-        return $resource->asWindow($words, $this->view->connections($words), $this->view->types(), $this->view->tasks($words));
+        return $resource->asWindow($words, $this->view->connections($words), $this->view->ofSettings($words), $this->view->types(), $this->view->tasks($words));
     }
 }

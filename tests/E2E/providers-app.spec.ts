@@ -78,6 +78,23 @@ async function ask(page: Page, path: string, body: object): Promise<Shown[]> {
     }, [`/os/app/providers/${path}`, body] as const);
 }
 
+type OfSettings = { name: string; title: string; address: string; models: string[]; inUse: boolean; said: string; replace: string };
+
+/** What this machine's .env names is its own: here the window is told $settings instead, by the page and by every answer. */
+async function settingsSay(page: Page, settings: OfSettings[]): Promise<void> {
+    const told = (json: string) => {
+        const said = JSON.parse(json);
+        if ('connections' in said) expect(Array.isArray(said.settings)).toBe(true); // the site says them with each list
+        return JSON.stringify('connections' in said ? { ...said, settings } : said).replace(/</g, '\\u003c');
+    };
+    await page.route(/\/os\/app\/providers(?=$|[/?])/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        const isPage = (response.headers()['content-type'] ?? '').includes('html');
+        await route.fulfill({ response, body: isPage ? body.replace(/(id="providers-data">)(.*?)(?=<\/script>)/s, (_, tag, json) => tag + told(json)) : told(body) });
+    });
+}
+
 const connect = (page: Page, name: string): Promise<Shown[]> => ask(page, 'save', { name, provider: 'gemini', address, models: 'e2e-one', apiKey: KEY });
 
 /** No connection of these cases is left, also not one of a run that was stopped half way. */
@@ -92,6 +109,7 @@ const parts = (at: Page | FrameLocator) => ({
     spoken: at.locator('#spoken'),
     add: at.getByRole('button', { name: 'Add a connection' }),
     cards: at.locator('#connections article'),
+    ofSettings: at.locator('#settings article'),
     card: (name: string) => at.locator('#connections article', { has: at.getByRole('heading', { name, exact: true }) }),
     title: at.locator('#form-title'),
     kind: at.getByLabel('Provider'),
@@ -119,6 +137,7 @@ async function openApp(page: Page): Promise<Locator> {
 }
 
 test('a provider is asked before a connection is stored, and its key is seen nowhere again', async ({ page }) => {
+    await settingsSay(page, []);
     const answers: Promise<string>[] = [];
     page.on('response', (response) => { if (response.url().includes('/os/app/providers')) answers.push(response.text()); });
     const at = (await openApp(page)).frameLocator('iframe');
@@ -160,6 +179,67 @@ test('a provider is asked before a connection is stored, and its key is seen now
     const said = await Promise.all(answers);
     expect(said.length).toBeGreaterThan(4);
     expect(said.filter((body) => body.includes(KEY) || body.includes(WRONG_KEY))).toEqual([]);
+});
+
+/** The list was empty while the assistant answered by a key of the server's settings, and its owner took it that nothing is connected. */
+test('a provider of the server’s settings is listed, and a connection can take its place', async ({ page }) => {
+    const gemini = { name: 'gemini', title: 'Google Gemini', address, models: ['e2e-one', 'e2e-two'], inUse: true, said: 'From the server’s settings.', replace: 'gemini' };
+    const lacking = { name: 'acme', title: 'Acme AI', address: '', models: ['medium'], inUse: false, said: 'From the server’s settings. Not used: ACME_API_KEY is empty there.', replace: '' };
+    await settingsSay(page, [gemini, lacking]);
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, cards, ofSettings, card, title, kind, name, key, models, address: where, save, cancel } = parts(at);
+    await expect(ofSettings).toHaveCount(2);
+    await expect(ofSettings.first()).toContainText('Google Gemini');
+    await expect(ofSettings.first()).toContainText(`e2e-one, e2e-two · ${address}`);
+    await expect(ofSettings.first()).toContainText('From the server’s settings.');
+    await expect(ofSettings.locator('.tag')).toHaveText(['In use']);
+    await expect(ofSettings.last().getByRole('button')).toHaveCount(0);
+    await expect(cards).toHaveCount(0);
+    await expect(at.getByText('Nothing is connected yet.')).toBeHidden();
+    await expect(at.locator('#lead')).toBeVisible();
+
+    const replace = ofSettings.first().getByRole('button', { name: 'Replace with my own' });
+    await replace.click();
+    await expect(title).toHaveText('New connection');
+    await expect(kind).toHaveValue('gemini');
+    await expect(models).toHaveValue('e2e-one\ne2e-two');
+    await expect(where).toHaveValue(address);
+    await expect(key).toBeFocused();
+    await expect(key).toHaveValue('');
+    await expect(at.locator('html')).not.toHaveAttribute('data-unsaved');
+    await cancel.click();
+    await expect(replace).toBeFocused();
+
+    await replace.click();
+    await name.fill('E2E Main');
+    await key.fill(KEY);
+    await settingsSay(page, [{ ...gemini, inUse: false, said: 'From the server’s settings. Not used: a connection answers instead.', replace: '' }]);
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is connected.');
+    await expect(card('E2E Main').locator('.tag')).toHaveText('In use');
+    await expect(ofSettings).toHaveText([/Not used: a connection answers instead\./]);
+    await expect(ofSettings.locator('.tag')).toHaveCount(0);
+    await expect(ofSettings.getByRole('button')).toHaveCount(0);
+});
+
+/** What the site leaves out of an address may be a key, and `…` in the field would be taken for a part of the address. */
+test('an address that is not said whole is not put into the form', async ({ page }) => {
+    await settingsSay(page, [{ name: 'gemini', title: 'Google Gemini', address: 'https://ai.example.com/…', models: ['e2e-one'], inUse: true, said: 'From the server’s settings.', replace: 'gemini' }]);
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { ofSettings, models, address: where } = parts(at);
+    await expect(ofSettings).toContainText('e2e-one · https://ai.example.com/…');
+    await ofSettings.getByRole('button', { name: 'Replace with my own' }).click();
+    await expect(models).toHaveValue('e2e-one');
+    await expect(where).toHaveValue('');
+});
+
+/** What the site itself says of this machine's .env, whatever that is. */
+test('of a provider of the settings the site says seven things, and a key is none of them', async ({ page }) => {
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const said: OfSettings[] = await page.locator('#providers-data').evaluate((data) => JSON.parse(data.textContent!).settings);
+
+    await expect(parts(page).ofSettings).toHaveCount(said.length);
+    for (const one of said) expect(Object.keys(one).sort()).toEqual(['address', 'inUse', 'models', 'name', 'replace', 'said', 'title']);
 });
 
 /** Its card and its form say that there is a key and since when, and that is all there is of it. */
@@ -211,10 +291,11 @@ test('a new key that is refused leaves the old one at work', async ({ page }) =>
 });
 
 test('one of two is chosen, and removing one says what is used after it', async ({ page }) => {
+    await settingsSay(page, [{ name: 'acme', title: 'Acme AI', address: '', models: [], inUse: false, said: 'From the server’s settings. Not used: ACME_API_KEY is empty there.', replace: 'gemini' }]);
     await connect(page, 'E2E Main');
     await connect(page, 'E2E Second');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
-    const { note, cards, card } = parts(page);
+    const { note, cards, ofSettings, card } = parts(page);
     await expect(cards.getByRole('heading')).toHaveText(['E2E Main', 'E2E Second']);
 
     await card('E2E Second').getByRole('button', { name: 'Use' }).click();
@@ -237,7 +318,8 @@ test('one of two is chosen, and removing one says what is used after it', async 
     await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
     await expect(card('E2E Main')).toContainText('After that the models named in the server’s settings are asked, if there are any.');
     await card('E2E Main').getByRole('button', { name: 'Remove' }).click();
-    await expect(page.getByText('Nothing is connected yet.')).toBeVisible();
+    await expect(page.getByText('Nothing is connected yet.')).toBeVisible(); // what the settings name lacks its key
+    await expect(ofSettings).toHaveCount(1);
 });
 
 test('a service that may need no key is connected without one, and with one when it asks', async ({ page }) => {
@@ -349,6 +431,7 @@ test('a form that is late keeps what was typed and says what there is now', asyn
 });
 
 test('while the provider is asked nothing else can be pressed, and what it says is read out', async ({ page }) => {
+    await settingsSay(page, []);
     await connect(page, 'E2E Main');
     await connect(page, 'E2E Second');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
@@ -563,6 +646,7 @@ test('the assistant answers through the connection in use', async ({ page }) => 
 
 test('nothing hangs over the edge of a phone', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
+    await settingsSay(page, [{ name: 'acme', title: 'An OpenAI-compatible service', address: 'https://a-long-name-of-a-server.example.test/openai/v1', models: ['a-model-with-a-long-name-'.repeat(4)], inUse: true, said: 'From the server’s settings.', replace: 'openai_compatible' }]);
     await connect(page, 'E2E Main');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
     const { card, name, models, save } = parts(page);
