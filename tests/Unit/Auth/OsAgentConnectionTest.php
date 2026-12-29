@@ -29,15 +29,23 @@ use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\AgentAnswerHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\OsShellHandler;
 use Semitexa\Os\Application\Payload\Request\AgentAnswerPayload;
 use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
+use Semitexa\Os\Application\Payload\Request\OsShellPayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
+use Semitexa\Os\Application\Resource\Response\OsShellResource;
+use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
 use Semitexa\Os\Application\Service\OsAgentRedirect;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Domain\Enum\WindowMode;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
@@ -350,14 +358,51 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame(['access_denied', 'x1', self::ISSUER], [$given['error'] ?? null, $given['state'] ?? null, $given['iss'] ?? null]);
     }
 
-    /** The desktop asks it too, in a method too long to run here: nothing but this service asks the framework's class. */
+    /** The desktop shows the question of the site the store names, and no other page may frame its button. */
+    #[Test]
+    public function the_desktop_asks_on_the_site_that_was_asked(): void
+    {
+        self::assertSame('/os', $this->asksFor([]));
+        $settings = $this->createStub(SettingsStoreInterface::class);
+        [$own, $site] = [new OsAuthPolicy(), new OsAuthPolicy()];
+        (new \ReflectionProperty($own, 'windowMode'))->setValue($own, WindowMode::Os);
+        $handler = $this->createWithDependencies(OsShellHandler::class, [
+            'session' => $this->session, 'agents' => $this->agents, 'authPolicy' => $own,
+            'request' => new Request('GET', '/os', ['Host' => 'clinic.example'], [], [], [], []),
+            'admins' => $this->createWithDependencies(OsAdminSession::class),
+            'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings]),
+            'inputLayouts' => $this->createWithDependencies(InputLayoutStore::class, ['settings' => $settings]),
+            // Nobody is signed in: no skills, whose manifest would take the whole project.
+            'skillScope' => $this->createWithDependencies(OsSkillScope::class, ['policy' => $site]),
+            'windowMode' => WindowMode::Web, 'bridgeUrl' => '',
+        ]);
+        $before = getenv('SEMITEXA_OS_ASSISTANT');
+        putenv('SEMITEXA_OS_ASSISTANT=off');
+        try {
+            $shell = self::onTheSite(static fn (): OsShellResource => $handler->handle(new OsShellPayload(), new OsShellResource()));
+        } finally {
+            putenv($before === false ? 'SEMITEXA_OS_ASSISTANT' : 'SEMITEXA_OS_ASSISTANT=' . $before);
+        }
+
+        $asked = $shell->getRenderContext()['agentRequest'] ?? null;
+        self::assertIsArray($asked, 'nothing is asked');
+        self::assertSame(['', 'Claude', 'claude.ai'], [$asked['refusal'] ?? null, $asked['client'] ?? null, $asked['goesTo'] ?? null]);
+        self::assertSame('DENY', $shell->getHeaders()['X-Frame-Options'] ?? null);
+    }
+
+    /** Whoever asks it reads the site from the store: nothing but this service asks the framework's class. */
     #[Test]
     public function the_site_is_asked_of_one_place(): void
     {
         $asking = [];
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', \FilesystemIterator::SKIP_DOTS)) as $file) {
             assert($file instanceof \SplFileInfo);
-            if ($file->getExtension() === 'php' && str_contains((string) file_get_contents($file->getPathname()), 'OAuthIssuer::for(')) {
+            if ($file->getExtension() !== 'php') {
+                continue;
+            }
+            $source = file_get_contents($file->getPathname());
+            self::assertNotFalse($source, $file->getPathname());
+            if (str_contains($source, 'OAuthIssuer::for(')) {
                 $asking[] = $file->getFilename();
             }
         }
