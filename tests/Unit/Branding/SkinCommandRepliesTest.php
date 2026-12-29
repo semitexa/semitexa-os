@@ -42,6 +42,8 @@ final class SkinCommandRepliesTest extends TestCase
     /** @var \ArrayObject<string, mixed> what the settings hold */
     private \ArrayObject $kept;
 
+    private bool $failsAfterTheReset = false;
+
     protected function setUp(): void
     {
         $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
@@ -100,6 +102,27 @@ final class SkinCommandRepliesTest extends TestCase
         self::assertSame($shared ? ":root{\n  --accent: #0a7ea4;\n}\n" : '', $skin->css(), 'and that is what the shell shows');
     }
 
+    /** The settings fail between the reset and the question of what shows now: the reset is kept, and is no failure. */
+    #[Test]
+    #[DataProvider('unread')]
+    public function a_look_that_cannot_be_read_does_not_undo_the_reset(string $language, string $said): void
+    {
+        LocaleContextStore::setLocale($language);
+        $skin = $this->skin();
+        $skin->set(['--accent' => '#c2853d'], [], 'Sand');
+        $this->failsAfterTheReset = true;
+
+        self::assertSame($said, $this->answer(new ResetSkinCommand(), $skin));
+        self::assertSame('', $this->kept['os/skin@maria']);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function unread(): iterable
+    {
+        yield 'in English' => ['en', 'Done — your own skin is off.'];
+        yield 'in Ukrainian' => ['uk', 'Готово, ваше оформлення знято.'];
+    }
+
     /** With no account the skin is the console's own, and a site's look left there shows to nobody. */
     #[Test]
     public function with_no_account_the_default_look_is_back(): void
@@ -148,7 +171,11 @@ final class SkinCommandRepliesTest extends TestCase
         $settings->method('set')->willReturnCallback(function (string $module, string $key, mixed $value): void {
             $this->kept["{$module}/{$key}"] = $value;
         });
-        $settings->method('getForUser')->willReturnCallback(fn (string $module, string $key, string $user): mixed => $this->kept["{$module}/{$key}@{$user}"] ?? null);
+        $settings->method('getForUser')->willReturnCallback(function (string $module, string $key, string $user): mixed {
+            $mine = $this->kept["{$module}/{$key}@{$user}"] ?? null;
+
+            return $this->failsAfterTheReset && $mine === '' ? throw new \RuntimeException('the database went away') : $mine;
+        });
         $settings->method('setForUser')->willReturnCallback(function (string $module, string $key, mixed $value, string $user): void {
             $this->kept["{$module}/{$key}@{$user}"] = $value;
         });

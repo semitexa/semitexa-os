@@ -7,6 +7,7 @@ namespace Semitexa\Os\Application\Console\Command;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Os\Application\Service\OsReplies;
 use Semitexa\Os\Application\Service\SkinStore;
 use Symfony\Component\Console\Command\Command;
@@ -45,11 +46,22 @@ final class ResetSkinCommand extends BaseCommand
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $this->skin->clear();
-        // Asked after the reset: a site may share a look of its own, and that one shows then.
-        $output->writeln($this->skin->css() === ''
-            ? OsReplies::say('skin.default', [], 'Done — back to the default look.')
-            : OsReplies::say('skin.site', [], 'Done — you have the site’s look now, the one it shares with everyone.'));
+        $output->writeln($this->lookNow());
 
         return Command::SUCCESS;
+    }
+
+    /** Asked after the reset: a site may share a look of its own, and that one shows then. The reset is kept by now, whatever this read comes to. */
+    private function lookNow(): string
+    {
+        try {
+            return $this->skin->css() === ''
+                ? OsReplies::say('skin.default', [], 'Done — back to the default look.')
+                : OsReplies::say('skin.site', [], 'Done — you have the site’s look now, the one it shares with everyone.');
+        } catch (\Throwable $e) {
+            StaticLoggerBridge::warning('os', 'The look after a skin was taken off could not be read.', ['exception' => $e::class, 'message' => $e->getMessage()]);
+
+            return OsReplies::say('skin.off', [], 'Done — your own skin is off.');
+        }
     }
 }
