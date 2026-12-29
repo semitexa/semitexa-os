@@ -82,6 +82,73 @@ test('a window dragged past the right and bottom edges keeps its bar on screen',
 });
 
 /**
+ * tk-os-window-bottom-behind-the-taskbar: a window placed on a tall screen kept its top on a lower one,
+ * and the buttons at its bottom lay behind the taskbar.
+ */
+test('a window comes up whole on a lower screen, and goes back when there is room', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLauncher(page);
+    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    const win = page.locator('#wm-layer .os-win').first();
+    await expect(win).toBeVisible({ timeout: 10_000 });
+    // Read as it is placed: the opening animation scales the box.
+    const place = () => win.evaluate((node: HTMLElement) => ({ x: node.offsetLeft, y: node.offsetTop, right: node.offsetLeft + node.offsetWidth, bottom: node.offsetTop + node.offsetHeight }));
+    const layer = () => page.locator('#wm-layer').evaluate((node) => ({ right: node.clientWidth, bottom: node.clientHeight }));
+    const drag = async (dx: number, dy: number): Promise<void> => {
+        const bar = (await win.locator('.os-win__bar').boundingBox())!;
+        await page.mouse.move(bar.x + 40, bar.y + bar.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(bar.x + 40 + dx, bar.y + bar.height / 2 + dy, { steps: 20 }); // out of the bar by small ones
+        await page.mouse.up();
+    };
+    const lower = async (): Promise<void> => {
+        await page.setViewportSize({ width: 1000, height: 600 });
+        await expect.poll(async () => (await layer()).right).toBe(1000);
+    };
+
+    const placed = await place();
+    await lower();
+    await expect.poll(async () => (await place()).bottom, { message: 'its bottom is above the taskbar' }).toBeLessThanOrEqual((await layer()).bottom);
+    expect((await place()).right, 'and its right edge is on the screen').toBeLessThanOrEqual(1000);
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect.poll(place, { message: 'there is room again' }).toEqual(placed);
+
+    // One put lower by hand, and whole there, is no other.
+    await drag(100, 60);
+    const moved = await place();
+    expect(moved.y).toBeGreaterThan(placed.y);
+    expect(moved.bottom).toBeLessThanOrEqual((await layer()).bottom);
+    await lower();
+    await expect.poll(async () => (await place()).bottom).toBeLessThanOrEqual((await layer()).bottom);
+    // It moves from where it is seen, not from where it would be on the bigger screen.
+    const seen = await place();
+    await drag(-20, 0);
+    expect(await place()).toMatchObject({ x: seen.x - 20, y: seen.y });
+
+    // Left past the edge by hand, it stays there.
+    await drag(0, 200);
+    const left = await place();
+    expect(left.bottom).toBeGreaterThan((await layer()).bottom);
+    await page.setViewportSize({ width: 1010, height: 600 });
+    await expect.poll(async () => (await layer()).right).toBe(1010);
+    expect((await place()).y).toBe(left.y);
+    // Made narrower there, it stays there too.
+    const edge = (await win.locator('.os-win__rs[data-dir="w"]').boundingBox())!;
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + 40, edge.y + 20, { steps: 8 });
+    await page.mouse.up();
+    expect((await place()).x).toBe(left.x + 40);
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await expect.poll(async () => (await layer()).right).toBe(1000);
+    expect(await place()).toMatchObject({ x: left.x + 40, y: left.y });
+});
+
+/**
  * idea-os-window-placement-and-off-screen: a new window opened at a fixed 90,142, so on a
  * 1024x640 screen it was cut off below while a third of the screen above stood empty. It now
  * opens centred and whole.
