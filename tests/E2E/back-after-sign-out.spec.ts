@@ -242,3 +242,52 @@ test('a window opened as a page that was kept alive is shown again to whoever it
         expect(await same(), other ? 'loaded anew' : 'the same page, with all that was typed in it').toBe(other ? undefined : true);
     }
 });
+
+/**
+ * tk-os-desktop-in-another-tab-goes-on-as-somebody-else: the tabs share the session. The first desktop here is as one that
+ * was drawn for another account: all it says of whose it is, is that account's mark.
+ */
+test('a desktop goes as soon as another tab shows the one of somebody else', async ({ page, context }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'load' });
+    await expect(theDesktop(page)).toBeVisible();
+    const same = () => page.evaluate(() => (window as unknown as { same?: boolean }).same);
+    await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
+
+    const own = await context.newPage();
+    await own.goto('/os', { waitUntil: 'load' });
+    await own.waitForTimeout(1000);
+    expect(await same(), 'the same person has two of them open').toBe(true);
+
+    await drawnFor(own, 'f'.repeat(32));
+    await own.route('**/os/*', (route) => { // and that account is the one signed in there
+        const { 'x-os-account': _, ...headers } = route.request().headers();
+        return route.continue({ headers });
+    });
+    await own.reload({ waitUntil: 'commit' });
+    await expect.poll(async () => same().catch(() => true)).toBe(undefined);
+    await expect(theDesktop(page)).toBeVisible();
+});
+
+/** The next desktop this page is given is as one that was drawn for another account. */
+const drawnFor = (page: Page, mark: string) => page.route((url) => url.pathname === '/os', async (route) => {
+    const drawn = await route.fetch();
+    await route.fulfill({ response: drawn, body: (await drawn.text()).replace(/"account":"[0-9a-f]{32}"/, `"account":"${mark}"`) });
+}, { times: 1 });
+
+test('a desktop drawn for somebody else sends nothing as the one signed in now, and loads itself again', async ({ page }) => {
+    await signIn(page);
+    await drawnFor(page, 'f'.repeat(32));
+    const answers: Record<string, number[]> = {};
+    page.on('response', (answer) => {
+        const mark = answer.request().headers()['x-os-account'];
+        if (mark) (answers[mark] ??= []).push(answer.status());
+    });
+
+    await page.goto('/os', { waitUntil: 'commit' });
+    await expect.poll(() => answers['f'.repeat(32)]?.length ?? 0).toBeGreaterThan(0);
+    const drawnForNow = () => page.evaluate(() => JSON.parse(document.getElementById('os-boot')!.textContent!).account as string);
+    await expect.poll(() => drawnForNow().catch(() => 'f'.repeat(32)), { timeout: 15_000 }).not.toBe('f'.repeat(32));
+    expect([...new Set(answers['f'.repeat(32)])], 'neither is it told anything of the one signed in').toEqual([401]);
+    await expect(theDesktop(page)).toBeVisible();
+});
