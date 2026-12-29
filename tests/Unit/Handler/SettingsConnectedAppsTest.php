@@ -51,7 +51,7 @@ final class SettingsConnectedAppsTest extends TestCase
         $tokens = $this->createWithDependencies(OAuthTokens::class, ['grants' => $this->grants]);
         $this->apps = $this->createWithDependencies(OsConnectedApps::class, ['grants' => $this->grants, 'tokens' => $tokens]);
 
-        $users = new class ([self::account('alice'), self::account('bob'), self::account('carol', issued: true)]) implements PlatformUserRepositoryInterface {
+        $users = new class ([self::account('alice'), self::account('bob'), self::account('carol', issued: true), self::account('dan', endedAt: '2026-12-01 12:00:00')]) implements PlatformUserRepositoryInterface {
             /** @param list<PlatformUser> $all */
             public function __construct(private array $all) {}
             public function update(PlatformUser $user): void {}
@@ -107,6 +107,18 @@ final class SettingsConnectedAppsTest extends TestCase
         self::assertStringNotContainsString('Claude &lt;Code&gt;', $after);
     }
 
+    /** tk-os-tokens-ended-by-a-reset-are-counted-and-listed: at a reset it could not be ended, and it lets nobody in since. */
+    #[Test]
+    public function a_connection_from_before_a_reset_is_not_shown(): void
+    {
+        $this->connect(self::OLDER, 'dan', 'Claude Code', '2026-12-01 10:00:00');
+        $this->connect(self::NEWER, 'dan', 'ChatGPT', '2026-12-02 10:00:00');
+
+        preg_match_all('/data-connection="([^"]+)"/', $this->settings($this->signIn('dan')), $shown);
+        self::assertSame([self::NEWER], $shown[1]);
+        self::assertSame([self::NEWER, self::OLDER], $this->standing('dan'));
+    }
+
     #[Test]
     public function an_issued_password_and_a_stranger_end_nothing(): void
     {
@@ -151,9 +163,9 @@ final class SettingsConnectedAppsTest extends TestCase
         return (string) $handler->handle(new SettingsAppPayload(), new ResourceResponse())->getContent();
     }
 
-    private static function account(string $id, bool $issued = false): PlatformUser
+    private static function account(string $id, bool $issued = false, ?string $endedAt = null): PlatformUser
     {
-        return new PlatformUser(id: $id, email: $id . '@museum.test', passwordHash: 'x', displayName: ucfirst($id), role: UserRole::Member, tenantId: 'museum', passwordIssuedByOperator: $issued);
+        return new PlatformUser(id: $id, email: $id . '@museum.test', passwordHash: 'x', displayName: ucfirst($id), role: UserRole::Member, tenantId: 'museum', passwordIssuedByOperator: $issued, tokensCountFrom: $endedAt === null ? null : new \DateTimeImmutable($endedAt));
     }
 
     private static function session(): SessionInterface

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -13,6 +14,7 @@ use Semitexa\Os\Application\Payload\Request\UsersAppPayload;
 use Semitexa\Os\Application\Resource\Response\UsersAppResource;
 use Semitexa\Os\Application\Service\UsersExtensions;
 use Semitexa\Os\Domain\Contract\Users\UserCardSectionInterface;
+use Semitexa\Os\Application\Service\OsAccountAccess;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
@@ -20,6 +22,7 @@ use Semitexa\Platform\User\Application\Service\UserAdministration;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
 
 /**
  * The Users window. Without a ref, the page is the grid (rows from UsersFeed).
@@ -109,7 +112,7 @@ final class UsersAppHandler implements TypedHandlerInterface
             $over = 0;
             foreach (isset($this->tokens) ? $this->tokens->agents($user) : [] as ['act' => $act, 'token' => $token]) {
                 // Every live one is there to be revoked; of those that ended, the latest.
-                $live = !$act->isOver($now) && !$token->isRevoked();
+                $live = !$act->isOver($now) && OsPersonalTokens::works($user, $token);
                 if (!$live && ++$over > 20) {
                     continue;
                 }
@@ -118,7 +121,7 @@ final class UsersAppHandler implements TypedHandlerInterface
                     'id' => $token->getId(),
                     'name' => $token->getClientName(),
                     'line' => $words->say($live ? 'os.users.agent-works' : 'os.users.agent-ended', [
-                        'who' => $who($act->actorId), 'until' => $words->when($act->endedAt ?? $act->endsAt),
+                        'who' => $who($act->actorId), 'until' => $words->when($live ? $act->endsAt : self::stopped($user, $act, $token)),
                         'used' => $used === null ? $words->say('os.users.never-used') : $words->say('os.users.last-used', ['at' => $words->when($used)]),
                     ]),
                     'live' => $live,
@@ -135,6 +138,16 @@ final class UsersAppHandler implements TypedHandlerInterface
         $refusal = ActingAsUser::whyNot($owner, $user);
 
         return ['refusal' => $refusal === null ? null : $words->why($refusal), 'past' => $past, 'agents' => $agents, 'failed' => false];
+    }
+
+    /** When an agent stopped: with its act, with its token, or with all the tokens of the account, whichever came first. */
+    private static function stopped(PlatformUser $user, UserAct $act, MachineCredential $token): \DateTimeImmutable
+    {
+        return min(array_filter([
+            $act->endedAt ?? $act->endsAt,
+            $token->getRevokedAt(),
+            OsAccountAccess::counts($user, $token->getCreatedAt()) ? null : $user->getTokensCountFrom(),
+        ]));
     }
 
     /**

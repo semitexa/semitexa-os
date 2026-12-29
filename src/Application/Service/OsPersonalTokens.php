@@ -98,6 +98,12 @@ class OsPersonalTokens
         return $tenantId === null || !is_callable($ask) || $ask($tenantId) === true;
     }
 
+    /** Whether it lets anybody in as this account: neither revoked nor over, nor from before the account ended them all. */
+    public static function works(PlatformUser $user, MachineCredential $token): bool
+    {
+        return $token->isActive() && OsAccountAccess::counts($user, $token->getCreatedAt());
+    }
+
     /**
      * The account's own; an owner acting as the user sees and holds only those of their own agents.
      *
@@ -128,7 +134,7 @@ class OsPersonalTokens
         foreach ($tokens as $token) {
             $id = (string) $token->getActId();
             // One that still works is never left out, however many came after it: it has to be revocable.
-            $act = $acts[$id] ?? ($token->isActive() ? $this->acts->checkId($id, new \DateTimeImmutable())->act : null);
+            $act = $acts[$id] ?? (self::works($user, $token) ? $this->acts->checkId($id, new \DateTimeImmutable())->act : null);
             if ($act !== null) {
                 $agents[] = ['act' => $act, 'token' => $token];
             }
@@ -153,7 +159,7 @@ class OsPersonalTokens
         if ($days !== null && !in_array($days, ActingAsUser::AGENT_DAYS, true)) {
             throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.token-days', ['days' => implode(', ', ActingAsUser::AGENT_DAYS)]));
         }
-        $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => $c->isActive()));
+        $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => self::works($user, $c)));
         if ($live >= self::LIVE_MAX) {
             throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.too-many-tokens', ['max' => self::LIVE_MAX]));
         }

@@ -148,6 +148,43 @@ final class SettingsTokensTest extends TestCase
         self::assertCount(OsPersonalTokens::LIVE_MAX, $this->store->findOwnedBy('alice'));
     }
 
+    /**
+     * tk-os-tokens-ended-by-a-reset-are-counted-and-listed: whoever revokes the tokens at a reset could not be told. They are
+     * refused at their next use, but twenty of them left no room for a new one and stood in Settings as working.
+     */
+    #[Test]
+    public function a_token_from_before_a_reset_counts_for_nothing_and_is_shown_as_revoked(): void
+    {
+        $alice = $this->signIn('alice');
+        for ($i = 0; $i < OsPersonalTokens::LIVE_MAX; $i++) {
+            $this->issue($alice, 'agent ' . $i);
+        }
+        $this->orm->getAdapter()->execute("UPDATE api_machine_credentials SET created_at = '2026-12-01 10:00:00'");
+        self::assertSame(422, $this->issue($alice, 'one too many')->getStatusCode());
+
+        $this->accounts->update(self::account('alice')->withPasswordHash('new', endsTokens: true));
+        $alice = self::session();
+        $this->admins->signIn($alice, $this->accounts->findById('alice') ?? self::fail());
+
+        self::assertSame(201, $this->issue($alice, 'after it')->getStatusCode());
+        $ids = array_column(array_map(static fn (MachineCredential $c): array => [$c->getClientName(), $c->getId()], $this->store->findOwnedBy('alice')), 1, 0);
+        $html = $this->settings($alice);
+        self::assertSame(OsPersonalTokens::LIVE_MAX, substr_count($html, 'class="tag off">Revoked'));
+        preg_match_all('/data-token="([^"]+)"/', $html, $revocable);
+        self::assertSame([$ids['after it']], $revocable[1]);
+
+        // Where Settings makes none, only what works stays in sight.
+        $before = getenv(OsPersonalTokens::IN_SETTINGS);
+        putenv(OsPersonalTokens::IN_SETTINGS . '=off');
+        try {
+            $html = $this->settings($alice);
+        } finally {
+            putenv($before === false ? OsPersonalTokens::IN_SETTINGS : OsPersonalTokens::IN_SETTINGS . '=' . $before);
+        }
+        self::assertStringContainsString('after it', $html);
+        self::assertStringNotContainsString('agent 1', $html);
+    }
+
     /** @return iterable<string, array{\Closure(TokenAccounts, PlatformUser): void}> */
     public static function whatEndsTheTokensOfAnAccount(): iterable
     {

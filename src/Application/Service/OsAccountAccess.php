@@ -30,13 +30,21 @@ final class OsAccountAccess implements TokenAccountAccessInterface
         return $account === null ? null : $account->getStatus()->canAuthenticate() && $account->getTenantId() === $tenantId;
     }
 
-    /** In whole seconds: a token of the very second in which all were ended may have been made after it, and its account keeps no more. */
     public function mayActByToken(string $accountId, string $tenantId, \DateTimeImmutable $madeAt): ?bool
     {
         $account = $this->account($accountId);
-        $from = $account?->getTokensCountFrom()?->getTimestamp() ?? PHP_INT_MIN;
 
-        return $account === null ? null : $account->getStatus()->canAuthenticate() && $account->getTenantId() === $tenantId && $madeAt->getTimestamp() >= $from;
+        return $account === null ? null : $account->getStatus()->canAuthenticate() && $account->getTenantId() === $tenantId && self::counts($account, $madeAt);
+    }
+
+    /**
+     * Whether the account still takes a token or a connection made at $madeAt. A reset and a switch-off end all there are,
+     * and one that could not be revoked then is refused at its next use: no list may show it as working. In whole seconds:
+     * one of the very second in which all were ended may have been made after it, and its account keeps no more.
+     */
+    public static function counts(PlatformUser $account, \DateTimeImmutable $madeAt): bool
+    {
+        return $madeAt->getTimestamp() >= ($account->getTokensCountFrom()?->getTimestamp() ?? PHP_INT_MIN);
     }
 
     private function account(string $id): ?PlatformUser

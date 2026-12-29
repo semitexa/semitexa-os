@@ -259,6 +259,41 @@ final class UsersLanguageTest extends TestCase
         self::assertSame('uk', \Dom\HTMLDocument::createFromString($page, LIBXML_NOERROR)->documentElement?->getAttribute('lang'), 'its components read it there');
     }
 
+    /**
+     * tk-os-tokens-ended-by-a-reset-are-counted-and-listed: its act goes on, and it lets nobody in since the reset. A token
+     * revoked by itself, as `api:credential:revoke` does, is the same.
+     */
+    #[Test]
+    public function an_agent_whose_token_works_no_more_is_said_to_have_ended_then(): void
+    {
+        $this->consoleSpeaks('en', self::OWNER);
+        $this->agent('before the reset', self::OWNER, '2026-12-20 08:13:00', '2999-01-01 00:00:00');
+        $this->agent('revoked', self::OWNER, '2026-12-24 12:00:00', '2999-01-01 00:00:00');
+        $this->orm->getAdapter()->execute("UPDATE api_machine_credentials SET revoked_at = '2026-12-25 07:00:00' WHERE client_name = 'revoked'");
+        $this->agent('ended before', self::OWNER, '2026-12-10 08:13:00', '2026-12-11 08:13:00');
+        $this->agent('after it', self::OWNER, '2026-12-24 12:00:00', '2999-01-01 00:00:00');
+        $anna = $this->users[self::ANNA];
+        $this->users[self::ANNA] = new PlatformUser(
+            id: self::ANNA, email: $anna->getEmail(), passwordHash: 'y', displayName: $anna->getDisplayName(), tenantId: $anna->getTenantId(), role: $anna->getRole(),
+            tokensCountFrom: new \DateTimeImmutable('2026-12-24T10:00:00Z'),
+        );
+        $words = new OsWords('en');
+        $at = static fn (string $time): string => $words->when(new \DateTimeImmutable($time . 'Z'));
+
+        $texts = self::texts(self::rendered($this->page(self::ANNA)));
+        $said = [];
+        foreach (['before the reset', 'revoked', 'ended before', 'after it'] as $name) {
+            $said[$name] = $texts[(int) array_search($name, $texts, true) + 1] ?? '';
+        }
+        self::assertSame([
+            'before the reset' => 'You, ended ' . $at('2026-12-24 10:00:00') . ', never used',
+            'revoked' => 'You, ended ' . $at('2026-12-25 07:00:00') . ', never used',
+            'ended before' => 'You, ended ' . $at('2026-12-11 08:13:00') . ', never used',
+            'after it' => 'You, until ' . $at('2999-01-01 00:00:00') . ', never used',
+        ], $said);
+        self::assertSame(['Revoke the token of after it'], array_values(array_filter($texts, static fn (string $text): bool => str_starts_with($text, 'Revoke '))));
+    }
+
     /** What a card's script says itself, and why an owner may not sign in as somebody. */
     #[Test]
     public function what_stands_instead_of_signing_in_as_the_user_is_in_the_language_too(): void

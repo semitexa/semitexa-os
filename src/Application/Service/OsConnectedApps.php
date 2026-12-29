@@ -28,7 +28,7 @@ class OsConnectedApps
     /** @return list<OAuthGrant> those that still work, the newest first */
     public function of(PlatformUser $user): array
     {
-        return $this->grants->findStandingOf($user->getId());
+        return array_values(array_filter($this->grants->findStandingOf($user->getId()), static fn (OAuthGrant $g): bool => OsAccountAccess::counts($user, $g->getCreatedAt())));
     }
 
     /** Whether it is over now; false for an id that is no standing connection of this account. */
