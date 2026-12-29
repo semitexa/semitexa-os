@@ -2261,8 +2261,8 @@
             drawIcons();
         }
 
-        // A press on a window is none on the desktop, and one inside its page only takes the focus away.
-        wmLayer.addEventListener('pointerdown', closeAccountMenu);
+        // The windows and the graph lie beside the desktop, not in it, and a press inside a window's page only takes the focus away.
+        document.addEventListener('pointerdown', (e) => { if (!root.contains(e.target)) closeAccountMenu(); });
         window.addEventListener('blur', closeAccountMenu);
         wmLayer.addEventListener('click', (e) => {
             const t = e.target.closest('[data-act]'); if (!t) return;

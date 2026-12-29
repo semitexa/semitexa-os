@@ -20,6 +20,10 @@ test('signing out is on the desktop, and the session that ended opens nothing', 
     await expect(page.locator('.os-accountmenu')).toContainText(`Signed in as${EMAIL}`);
     await page.keyboard.press('Tab');
     await expect(out).toBeFocused();
+    await out.evaluate((button) => { button.dataset.old = '1'; });
+    await page.evaluate(() => window.postMessage({ type: 'os:prefs-changed' }, window.location.origin)); // draws the desktop again
+    await expect(out).not.toHaveAttribute('data-old', '1');
+    await expect(out).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(out).toHaveCount(0);
     await expect(account).toBeFocused();

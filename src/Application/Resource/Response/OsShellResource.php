@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Resource\Response;
 
 use Semitexa\Core\Attribute\AsResource;
 use Semitexa\Core\Contract\ResourceInterface;
+use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
@@ -71,12 +72,15 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
     }
 
     /**
-     * As whom the person is signed in, and where signing out is posted to. Null where nobody is: the console may ask for
-     * no sign-in at all. Null as well for one who acts as a user: the bar that says so has the way out of that account.
+     * As whom the person is signed in, and where signing out is posted to. Null where the console asks for no sign-in, also
+     * for one whose session is older than that. Null as well for one who acts as a user: the bar that says so has the way
+     * out of that account.
      */
-    public function withSignedIn(?UserPrincipal $principal, string $signOut): static
+    public function withSignedIn(?UserPrincipal $principal, OsAuthPolicy $policy): static
     {
-        return $this->with('signedIn', $principal === null || $principal->isActedAs() ? null : ['as' => $principal->user->getEmail(), 'out' => $signOut]);
+        $leaves = $principal !== null && !$principal->isActedAs() && $policy->isRequired();
+
+        return $this->with('signedIn', $leaves ? ['as' => $principal->user->getEmail(), 'out' => $policy->logoutPath()] : null);
     }
 
     /** The user's own name, or '' when unknown (triggers onboarding). */
