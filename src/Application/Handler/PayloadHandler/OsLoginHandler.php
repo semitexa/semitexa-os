@@ -51,17 +51,21 @@ final class OsLoginHandler implements TypedHandlerInterface
 
         $console = isset($this->return) ? $this->return->afterOver($this->sessionOrNull()) : null;
 
+        if (!$this->policy->isRequired()) {
+            return $resource->setRedirect($next);
+        }
+        // Read once: with a database that is away for a moment the first look saw nobody, and the second an account
+        // of this site, which was then told that it belongs to another.
+        $signedIn = $this->admins->current($this->sessionOrNull());
         // Signed in for this site only: another site's user was sent back to
         // the shell, which sent them here, and could not sign in as this one.
-        if (!$this->policy->isRequired() || $this->admins->currentHere($this->sessionOrNull()) !== null) {
+        if ($signedIn !== null && $this->admins->isLetInHere($signedIn)) {
             return $resource->setRedirect($next);
         }
         if ($console !== null) {
             return $resource->setRedirect($console);
         }
 
-        // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
-        $elsewhere = $this->admins->current($this->sessionOrNull());
         // It may name an account, and the browser's Back would show that to whoever sits there next.
         $resource->setHeader('Cache-Control', 'no-store');
 
@@ -74,7 +78,8 @@ final class OsLoginHandler implements TypedHandlerInterface
             )
             ->withEmail('')
             ->withError(null)
-            ->withNotice($elsewhere === null ? null : OsWords::ofVisitor()->say('os.login.other-site', ['email' => $elsewhere->getEmail()]))
+            // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
+            ->withNotice($signedIn === null ? null : OsWords::ofVisitor()->say('os.login.other-site', ['email' => $signedIn->getEmail()]))
             ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 

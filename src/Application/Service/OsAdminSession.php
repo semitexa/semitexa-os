@@ -275,7 +275,13 @@ final class OsAdminSession
     {
         $principal = $this->currentPrincipal($session);
 
-        return $principal !== null && SiteAccess::allows($principal->user, $this->site()) ? $principal : null;
+        return $principal !== null && $this->isLetInHere($principal->user) ? $principal : null;
+    }
+
+    /** Whether an account may use this site; {@see current()} is signed in here or on another one. */
+    public function isLetInHere(PlatformUser $user): bool
+    {
+        return SiteAccess::allows($user, $this->site());
     }
 
     private function site(): ?TenantContextInterface
