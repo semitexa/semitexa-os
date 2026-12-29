@@ -209,6 +209,26 @@ final class OsAgentConnectionTest extends TestCase
         self::assertNull($this->answer($this->dialog(), true), 'an application nobody knows is not told at all');
     }
 
+    /** The request waits no more by then and nobody got its code, so the application hears that it failed here. */
+    #[Test]
+    public function a_yes_that_cannot_be_carried_out_is_told_as_a_failure(): void
+    {
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $users->method('findById')->willThrowException(new \PDOException('the server has gone away'));
+        (new \ReflectionProperty($tokens, 'users'))->setValue($tokens, $users);
+
+        $this->ask();
+        $back = self::returned($this->answer($this->dialog(), true), self::CLAUDE);
+        self::assertSame(['error', 'error_description', 'state', 'iss'], array_keys($back));
+        self::assertSame('server_error', $back['error']);
+
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        self::assertNull($this->answer($this->dialog(), true));
+        self::assertSame(['refusal' => 'This request is no longer open. Start the connection again in the application.'], $this->dialog(), 'an application nobody knows is not told, the person is');
+    }
+
     /** @return iterable<string, array{UserPrincipal|null, string, bool}> who, what they read, and whether another account would help */
     public static function whoCannot(): iterable
     {

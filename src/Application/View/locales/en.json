@@ -428,7 +428,7 @@
   "settings.refused.no-such-token": "No such token of yours.",
   "settings.refused.no-tokens-here": "Access tokens are not made here.",
   "settings.refused.no-tokens-on-site": "Access tokens are not available on this site.",
-  "settings.refused.password-changed-meanwhile": "This account's password has just been changed, or the account was switched off. No token was made.",
+  "settings.refused.password-changed-meanwhile": "This account's password has just been changed, or the account was switched off or deleted. No token was made.",
   "settings.refused.token-days": "Choose {{days}} days.",
   "settings.refused.too-many-tokens": "You have {{max}} live tokens. Revoke one you no longer use first.",
   "settings.refused.token-without-name": "Name the token after the agent that will use it.",

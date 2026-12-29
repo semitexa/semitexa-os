@@ -176,7 +176,7 @@ final class SettingsTokensTest extends TestCase
         $answer = $this->issue($alice, 'meanwhile');
 
         self::assertSame(422, $answer->getStatusCode());
-        self::assertSame(['errors' => ['name' => ["This account's password has just been changed, or the account was switched off. No token was made."]]], json_decode((string) $answer->getContent(), true));
+        self::assertSame(['errors' => ['name' => ["This account's password has just been changed, or the account was switched off or deleted. No token was made."]]], json_decode((string) $answer->getContent(), true));
         $kept = array_map(static fn (MachineCredential $token): array => [$token->getClientName(), $token->isRevoked()], $this->store->findOwnedBy('alice'));
         self::assertEqualsCanonicalizing([['before', true], ['meanwhile', true]], $kept);
         self::assertSame(201, $this->issue($this->signIn('bob'), 'another account')->getStatusCode());

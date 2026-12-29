@@ -12,6 +12,7 @@ use Semitexa\Api\Application\Service\OAuth\OAuthClientMetadata;
 use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextAccess;
@@ -223,8 +224,15 @@ final class OsAgentConnection
             if (!$allowed || $whyNot !== null || $principal === null) {
                 return self::toldOfRefusal($whyNot, $request, $issuer);
             }
-            $code = $this->codes->issue($request, $principal->user->getId(), $now);
-            if (!$this->tokens->isStill($principal->user)) {
+            try {
+                $code = $this->codes->issue($request, $principal->user->getId(), $now);
+                $still = $this->tokens->isStill($principal->user);
+            } catch (OAuthAuthorizeError $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                return $this->toldOfFailure($session, $request, $issuer, $e);
+            }
+            if (!$still) {
                 // Nobody has seen the code, and nobody will: whoever said yes was let in with a password that is no more.
                 return self::toldOfRefusal('os.agent.why-not.no-account', $request, $issuer);
             }
@@ -254,6 +262,18 @@ final class OsAgentConnection
     private static function toldOfRefusal(?string $why, OAuthAuthorizeRequest $request, string $issuer): ?string
     {
         return self::isKnown($request) ? self::denied($why, $request)->redirectUrl($issuer) : null;
+    }
+
+    /** The request waits no more, so its answer is that it failed here; one that is told nothing leaves that to the desktop. */
+    private function toldOfFailure(SessionInterface $session, OAuthAuthorizeRequest $request, string $issuer, \Throwable $why): ?string
+    {
+        FallbackErrorLogger::log('An application was not connected: its code could not be made, or the account not be read after it', ['error' => $why->getMessage(), 'exception' => $why::class]);
+        if (self::isKnown($request)) {
+            return OAuthAuthorizeError::toClient('server_error', 'The connection could not be made. Start it again in the application.', $request)->redirectUrl($issuer);
+        }
+        $this->refuse($session, self::GONE);
+
+        return null;
     }
 
     /** A connector whose address is known, or a program on the person's own computer. Anyone else may register here. */
