@@ -1333,16 +1333,18 @@
             document.body.style.visibility = on ? 'hidden' : '';
             if (on) document.activeElement?.blur(); // a window that has the keyboard keeps it, inert or not
         }
+        let whoseAsked = 0; // the answer to an earlier question says nothing once there is a later one
         async function whoseIsIt() {
+            const question = ++whoseAsked;
             shut(true);
-            try {
-                const d = await (await read('/os/preferences', { signal: AbortSignal.timeout(8000) })).json();
-                if (d.account === boot.account) { shut(false); processQueue(); return; }
-            } catch (e) {}
+            let account = null;
+            try { account = (await (await read('/os/preferences', { signal: AbortSignal.timeout(8000) })).json()).account; } catch (e) {}
+            if (question !== whoseAsked) return;
+            if (account === boot.account) { shut(false); processQueue(); return; }
             loadAgain();
             // Still here: the load takes its time, and another one would only break it off, or somebody stays for text
             // that one of the windows has not saved.
-            setTimeout(whoseIsIt, 5000);
+            setTimeout(() => { if (question === whoseAsked) whoseIsIt(); }, 5000);
         }
         function takeUnsent() {
             let left = null;
@@ -2494,7 +2496,11 @@
 
         takeUnsent();
         window.addEventListener('pagehide', (e) => { keepUnsent(); if (e.persisted) shut(true); });
-        window.addEventListener('pageshow', (e) => { if (e.persisted) { cameBack(); whoseIsIt(); } });
+        window.addEventListener('pageshow', (e) => {
+            if (!e.persisted) return;
+            asked = false; // a load it had begun ended when the page was left
+            cameBack(); whoseIsIt();
+        });
         render();
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead

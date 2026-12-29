@@ -33,10 +33,21 @@
     try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
     var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
+  function preferences(){
+    return fetch('/os/preferences',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();});
+  }
+  var owner=null; // whose page this is
   function syncMode(){
-    fetch('/os/preferences',{headers:{'Accept':'application/json'}})
-      .then(function(r){return r.json();}).then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); })
+    preferences().then(function(d){ if(owner===null) owner=(d&&d.account)||null; applyMode(resolve((d&&d.theme_mode)||'auto')); })
       .catch(function(){});
   }
   syncMode(); window.addEventListener('focus', syncMode); setInterval(syncMode, 15000);
+  // Some browsers keep the whole page alive behind another one, whatever it says of its cache, and somebody else may be
+  // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
+  function whoseIsIt(){
+    preferences().then(function(d){ if(owner===null||d.account!==owner) throw new Error('not theirs'); root.style.visibility=''; })
+      .catch(function(){ location.reload(); setTimeout(whoseIsIt,5000); }); // still here when somebody stays for text not saved
+  }
+  window.addEventListener('pagehide',function(e){ if(e.persisted) root.style.visibility='hidden'; });
+  window.addEventListener('pageshow',function(e){ if(e.persisted) whoseIsIt(); });
 })();

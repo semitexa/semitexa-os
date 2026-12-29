@@ -34,6 +34,25 @@ test('back after a sign-out and another sign-in loads the desktop anew', async (
     }
 });
 
+/** tk-os-window-opened-as-a-page-is-shown-by-back: the browser kept a window that was opened as a page of its own. */
+test('back after a sign-out shows no window that was opened as a page', async ({ page }) => {
+    await signIn(page);
+    const shown = await page.goto('/os/app/users', { waitUntil: 'domcontentloaded' });
+    expect(shown?.headers()['cache-control']).toBe('no-store');
+    await expect(page.getByText(EMAIL).first()).toBeVisible();
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    await theDesktop(page).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/os/login*');
+
+    for (let step = 0; step < 4; step++) {
+        await page.goBack({ waitUntil: 'domcontentloaded' });
+        if (new URL(page.url()).pathname === '/os/app/users') break;
+    }
+    expect(new URL(page.url()).pathname, 'the window was come back to').toMatch(/^\/os\/(app\/users|login)$/);
+    await expect(page.getByText(EMAIL)).toHaveCount(0);
+});
+
 const goesAway = (page: Page) => page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); });
 const isShown = (page: Page) => page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
 
@@ -151,4 +170,75 @@ test('a slow load is not broken off by the next one', async ({ page }) => {
     await loaded;
     expect(loads).toBe(1);
     await expect(theDesktop(page)).toBeVisible();
+});
+
+/** tk-os-asked-reload-outlives-the-page-it-was-asked-on: a load is not asked for again within a minute, and that minute went with the page. */
+test('a desktop that was left while it loaded anew loads as soon as it is come back to', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'load' });
+    await expect(theDesktop(page)).toBeVisible();
+    // Somebody stays each time for a text that one of the windows has not saved.
+    let loads = 0;
+    page.on('dialog', (dialog) => { loads++; void dialog.dismiss(); });
+    await page.locator('body').click({ position: { x: 5, y: 5 } }); // a browser asks only somebody who did something here
+    await page.evaluate(() => { window.addEventListener('beforeunload', (ev) => ev.preventDefault()); });
+    await page.route('**/os/preferences', async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), account: 'f'.repeat(32) } }));
+
+    for (const time of [1, 2]) {
+        await goesAway(page);
+        await isShown(page);
+        await expect.poll(() => loads, { timeout: 4000 }).toBe(time);
+    }
+});
+
+test('an earlier question that fails late does not load the desktop its answer has opened', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'load' });
+    await expect(theDesktop(page)).toBeVisible();
+    let failNow = () => {};
+    const late = new Promise<void>((done) => { failNow = done; });
+    let questions = 0;
+    await page.route('**/os/preferences', async (route) => {
+        if (++questions > 1) return route.continue();
+        await late;
+        await route.abort();
+    });
+    await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => questions).toBe(1);
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => page.evaluate(() => document.body.inert)).toBe(false);
+
+    failNow();
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => [(window as unknown as { same?: boolean }).same, document.body.inert])).toEqual([true, false]);
+});
+
+test('a window opened as a page that was kept alive is shown again to whoever it belongs to alone', async ({ page }) => {
+    await signIn(page);
+    const seen = () => page.evaluate(() => getComputedStyle(document.documentElement).visibility);
+    const same = () => page.evaluate(() => (window as unknown as { same?: boolean }).same);
+    for (const other of [false, true]) {
+        const first = page.waitForResponse('**/os/preferences');
+        await page.goto('/os/app/users', { waitUntil: 'load' });
+        await first;
+        await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
+        let answer = () => {};
+        const held = new Promise<void>((done) => { answer = done; });
+        await page.route('**/os/preferences', async (route) => {
+            const own = await (await route.fetch()).json();
+            await held;
+            await route.fulfill({ json: other ? { ...own, account: 'f'.repeat(32) } : own });
+        }, { times: 1 });
+        await goesAway(page);
+        await isShown(page);
+        expect(await seen()).toBe('hidden');
+        const loaded = other ? page.waitForEvent('load') : null;
+        answer();
+        await loaded;
+        await expect.poll(seen).toBe('visible');
+        expect(await same(), other ? 'loaded anew' : 'the same page, with all that was typed in it').toBe(other ? undefined : true);
+    }
 });
