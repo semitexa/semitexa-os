@@ -85,7 +85,7 @@ final class ModelConnectionsTest extends TestCase
         yield 'the key' => [HttpResponse::make(401, '{}'), Refusal::KeyRefused, 'apiKey'];
         yield 'the model' => [HttpResponse::make(404, '{}'), Refusal::ModelUnknown, 'models'];
         yield 'an account without money' => [HttpResponse::make(402, '{}'), Refusal::NoCredit, ''];
-        yield 'an account at its limit' => [HttpResponse::make(429, '{"error":{"details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}]}}'), Refusal::QuotaUsedUp, ''];
+        yield 'an account at its limit' => [HttpResponse::make(429, '{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}]}}'), Refusal::QuotaUsedUp, ''];
         yield 'another server than a provider' => [HttpResponse::make(200, '<html>Hello</html>'), Refusal::AnotherAnswer, ''];
         yield 'asked too often' => [HttpResponse::make(429, '{}'), Refusal::AskedTooOften, ''];
         yield 'a failure of its own' => [HttpResponse::make(503, '{}'), Refusal::ProviderFailed, ''];

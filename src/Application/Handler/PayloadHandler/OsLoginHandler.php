@@ -62,6 +62,8 @@ final class OsLoginHandler implements TypedHandlerInterface
 
         // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
         $elsewhere = $this->admins->current($this->sessionOrNull());
+        // It may name an account, and the browser's Back would show that to whoever sits there next.
+        $resource->setHeader('Cache-Control', 'no-store');
 
         return $resource
             ->withForm(

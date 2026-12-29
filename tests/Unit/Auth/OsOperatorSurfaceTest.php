@@ -234,6 +234,7 @@ final class OsOperatorSurfaceTest extends TestCase
             // The form alone read as a sign-in that was lost.
             $notice = $page->getRenderContext()['notice'] ?? null;
             self::assertSame($ours ? null : "You are signed in as {$user->getEmail()}, but that account belongs to another site. Sign in with an account of this site.", $notice);
+            self::assertSame($ours ? null : 'no-store', $page->getHeaders()['Cache-Control'] ?? null, 'the page names an account');
         }
     }
 
