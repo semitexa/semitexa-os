@@ -30,7 +30,7 @@ final class SignInLanguageTest extends TestCase
     /** Names and addresses: the same in every language. */
     private const string NOT_WORDS = '/Semitexa OS|Claude|anna@clinic\.test|elsewhere\.example/';
 
-    private const array ASKED = ['refusal' => '', 'id' => 'r1', 'client' => 'Claude', 'verified' => false, 'goesTo' => 'elsewhere.example', 'account' => 'anna@clinic.test', 'whyNot' => null, 'back' => null];
+    private const array ASKED = ['refusal' => '', 'id' => 'r1', 'client' => 'Claude', 'verified' => false, 'goesTo' => 'elsewhere.example', 'account' => 'anna@clinic.test', 'whyNot' => null, 'another' => false, 'back' => null, 'told' => false];
 
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
@@ -85,6 +85,7 @@ final class SignInLanguageTest extends TestCase
             'one with no name' => [['client' => ''], 'Підключити застосунок?'],
             'one the site knows' => [['verified' => true], 'Ваша відповідь піде на'],
             'whoever cannot say yes' => [['whyNot' => 'Ні.', 'back' => 'https://elsewhere.example/cb'], 'Повернутися до застосунку'],
+            'whoever can with another account' => [['whyNot' => 'Ні.', 'another' => true, 'told' => true], 'Увійти з іншим акаунтом'],
             'a refused one' => [['refusal' => 'Ні.'], 'Застосунок не підключено'],
         ] as $what => [$asked, $sentence]) {
             yield $what => ['agent-request.html.twig', static fn (OsWords $words): array => ['asked' => new OsShellResource()->withAgentRequest($asked + self::ASKED, $words)->getRenderContext()['agentRequest']], $sentence];

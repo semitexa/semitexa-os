@@ -231,6 +231,10 @@ final class OsOperatorSurfaceTest extends TestCase
             // This site's user is sent on to the shell; another site's would be
             // sent there too, and back.
             self::assertSame($ours ? '/os' : null, $page->getRedirectUrl(), "sign-in page on {$site}");
+            // The form alone read as a sign-in that was lost.
+            $notice = $page->getRenderContext()['notice'] ?? null;
+            self::assertSame($ours ? null : "You are signed in as {$user->getEmail()}, but that account belongs to another site. Sign in with an account of this site.", $notice);
+            self::assertSame($ours ? null : 'no-store', $page->getHeaders()['Cache-Control'] ?? null, 'the page names an account');
         }
     }
 

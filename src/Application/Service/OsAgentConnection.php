@@ -43,6 +43,8 @@ final class OsAgentConnection
     /** The check refused it: what it said goes with it. */
     private const string INVALID = 'os.agent.refused.request';
 
+    private const string OTHER_SITE = 'os.agent.why-not.other-site';
+
     #[InjectAsReadonly]
     protected OAuthAuthorizeRequestValidator $validator;
 
@@ -107,9 +109,10 @@ final class OsAgentConnection
     /**
      * What the desktop shows in its dialog; null when nothing waits. A refusal is said once, and so
      * is why this person cannot say yes: the request is over then, and they are free to go and
-     * change what stands in the way.
+     * change what stands in the way. Where another account could say it, the request stays until
+     * they sign in with one, go back or close the dialog ({@see AgentAnswerPayload}).
      *
-     * @return array{refusal: string}|array{refusal: '', id: string, client: string, verified: bool, goesTo: string, account: string, whyNot: ?string, back: ?string}|null
+     * @return array{refusal: string}|array{refusal: '', id: string, client: string, verified: bool, goesTo: string, account: string, whyNot: ?string, another: bool, back: ?string, told: bool}|null
      */
     public function dialog(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, \DateTimeImmutable $now, OsWords $words = new OsWords()): ?array
     {
@@ -138,7 +141,8 @@ final class OsAgentConnection
 
         $id = $segment->getId();
         $whyNot = $this->whyNot($principal, $request);
-        if ($whyNot !== null) {
+        $another = $this->anotherAccountHelps($whyNot);
+        if ($whyNot !== null && !$another) {
             $this->forget($session);
         }
 
@@ -150,8 +154,43 @@ final class OsAgentConnection
             'goesTo' => $request->redirectHost(),
             'account' => $principal?->user->getEmail() ?? '',
             'whyNot' => $whyNot === null ? null : $words->say($whyNot),
-            'back' => $whyNot === null ? null : self::toldOfRefusal($whyNot, $request, $issuer),
+            'another' => $another,
+            // A link leaves the request behind it, so where that one still waits the way back is an answer.
+            'back' => $whyNot === null || $another ? null : self::toldOfRefusal($whyNot, $request, $issuer),
+            'told' => self::isKnown($request),
         ];
+    }
+
+    /**
+     * The request, for the account the person signs in with next: a sign-out ends what waits, and this is put in its
+     * place after it. Null when there is nothing to carry over: it is not the request asked about, its time is up, or
+     * another account would change nothing. Its time goes on from when the application asked, and what was open for the
+     * account before answers it no more.
+     */
+    public function forAnotherAccount(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, string $id, \DateTimeImmutable $now): ?OsAgentRequestSegment
+    {
+        $segment = $session->getPayload(OsAgentRequestSegment::class);
+        if ($issuer === null || $id === '' || !hash_equals($segment->getId(), $id)) {
+            return null;
+        }
+        try {
+            $request = $this->waiting($segment, $issuer, $now);
+        } catch (OAuthAuthorizeError) {
+            // The desktop says what is wrong with it.
+            return null;
+        }
+        if ($request === null) {
+            $this->refuse($session, self::GONE);
+        }
+        if ($request === null || !$this->anotherAccountHelps($this->whyNot($principal, $request))) {
+            return null;
+        }
+        $carried = new OsAgentRequestSegment();
+        $carried->setId(bin2hex(random_bytes(16)));
+        $carried->setQuery($segment->getQuery());
+        $carried->setAskedAt($segment->getAskedAt());
+
+        return $carried;
     }
 
     /**
@@ -182,7 +221,7 @@ final class OsAgentConnection
             }
             $whyNot = $this->whyNot($principal, $request);
             if (!$allowed || $whyNot !== null || $principal === null) {
-                return self::toldOfRefusal($allowed ? $whyNot : null, $request, $issuer);
+                return self::toldOfRefusal($whyNot, $request, $issuer);
             }
             $code = $this->codes->issue($request, $principal->user->getId(), $now);
         } catch (OAuthAuthorizeError $e) {
@@ -193,6 +232,14 @@ final class OsAgentConnection
         $answer = ['code' => $code] + ($request->state === null ? [] : ['state' => $request->state]) + ['iss' => $issuer];
 
         return $request->redirectUri . (str_contains($request->redirectUri, '?') ? '&' : '?') . http_build_query($answer, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** The dialog was closed: nothing waits any more, and nobody is told. A request that came since stays. */
+    public function close(SessionInterface $session, string $id): void
+    {
+        if ($id !== '' && hash_equals($session->getPayload(OsAgentRequestSegment::class)->getId(), $id)) {
+            $this->forget($session);
+        }
     }
 
     /**
@@ -225,12 +272,24 @@ final class OsAgentConnection
             $principal === null => 'os.agent.why-not.no-account',
             // It would go on in the user's name after the owner has left.
             $principal->act !== null => 'os.agent.why-not.acting',
+            // Before what the account itself lacks: neither a new password nor another account would help here.
+            !$this->tokens->offeredOn($request->tenantId) => 'os.agent.why-not.turned-off',
             $principal->user->isPasswordIssuedByOperator() => 'os.agent.why-not.issued-password',
-            $principal->user->getTenantId() === '' || $principal->user->getTenantId() !== $request->tenantId => 'os.agent.why-not.other-site',
-            !$this->tokens->offered($principal->user) => 'os.agent.why-not.turned-off',
+            $principal->user->getTenantId() === '' || $principal->user->getTenantId() !== $request->tenantId => self::OTHER_SITE,
             isset($this->access) && !$this->access->opens(AgentAnswerPayload::class) => 'os.agent.why-not.not-allowed',
             default => null,
         };
+    }
+
+    /**
+     * Whether another account could say yes here: the request waits on then, for the person to sign in with one. The
+     * app's root site has none of its own, only owners sign in there ({@see SiteAccess}).
+     */
+    private function anotherAccountHelps(?string $whyNot): bool
+    {
+        $site = isset($this->tenants) ? $this->tenants->tryGet() : null;
+
+        return $whyNot === self::OTHER_SITE && ($site === null || !TenantContextAccess::isDefault($site));
     }
 
     /** @throws OAuthAuthorizeError it no longer holds: its client is gone, or the site's address changed */

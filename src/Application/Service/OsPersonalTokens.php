@@ -69,14 +69,19 @@ class OsPersonalTokens
      */
     public function offered(?PlatformUser $user = null): bool
     {
+        return $user?->getTenantId() !== '' && $this->offeredOn($user?->getTenantId());
+    }
+
+    /** Whether a site has them for the accounts of its own; with none named, whether they are there at all. */
+    public function offeredOn(?string $tenantId): bool
+    {
         return $this->store() !== null
             && isset($this->issuer)
-            && ($this->endpointInstalled ?? self::hasEndpoint($user))
-            && ($user === null || $user->getTenantId() !== '');
+            && ($this->endpointInstalled ?? self::hasEndpoint($tenantId));
     }
 
     /** The endpoint may be installed and on some of the app's sites only (MCP_ENDPOINT). */
-    private static function hasEndpoint(?PlatformUser $user): bool
+    private static function hasEndpoint(?string $tenantId): bool
     {
         if (!class_exists(self::MCP_ENDPOINT)) {
             return false;
@@ -84,7 +89,7 @@ class OsPersonalTokens
         /** @var array{string, string} $ask a semitexa/mcp from before it could be asked has no such method: there, installed is all there is to know */
         $ask = [self::MCP_ENDPOINT, 'isServedOn'];
 
-        return $user === null || !is_callable($ask) || $ask($user->getTenantId()) === true;
+        return $tenantId === null || !is_callable($ask) || $ask($tenantId) === true;
     }
 
     /**

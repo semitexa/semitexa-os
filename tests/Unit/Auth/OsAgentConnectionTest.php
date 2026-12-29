@@ -40,13 +40,17 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
 use Semitexa\Os\Application\Service\OsAgentRedirect;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Domain\Model\UserAct;
@@ -62,6 +66,7 @@ final class OsAgentConnectionTest extends TestCase
     private const string CLAUDE = 'https://claude.ai/api/mcp/auth_callback';
     private const string KNOWN = '0193e9a0-0000-7000-8000-000000000001';
     private const string UNKNOWN = '0193e9a0-0000-7000-8000-000000000002';
+    private const string ROOTS = '0193e9a0-0000-7000-8000-000000000003';
     private const string ANNA = '01900000-0000-7000-8000-000000000002';
 
     // RFC 7636 Appendix B.
@@ -73,6 +78,9 @@ final class OsAgentConnectionTest extends TestCase
     private OsAgentConnection $agents;
     private SessionInterface $session;
     private \DateTimeImmutable $now;
+
+    /** The site that is asked; the app's root one when empty. */
+    private string $site = 'clinic';
 
     protected function setUp(): void
     {
@@ -86,12 +94,16 @@ final class OsAgentConnectionTest extends TestCase
         $this->codes = $this->createWithDependencies(OAuthAuthorizationCodes::class, [
             'codes' => $this->createWithDependencies(OAuthAuthorizationCodeRepository::class, ['orm' => $this->orm]), 'clients' => $clients,
         ]);
-        $site = new class implements TenantContextStoreInterface {
+        $site = new class(fn (): string => $this->site) implements TenantContextStoreInterface {
+            /** @param \Closure(): string $id */
+            public function __construct(private readonly \Closure $id) {}
             public function get(): TenantContextInterface { return $this->tryGet(); }
             public function tryGet(): TenantContextInterface
             {
                 $context = new DefaultTenantContext();
-                $context->setLayers(new OrganizationValue('clinic'));
+                if (($this->id)() !== '') {
+                    $context->setLayers(new OrganizationValue(($this->id)()));
+                }
 
                 return $context;
             }
@@ -146,7 +158,7 @@ final class OsAgentConnectionTest extends TestCase
         self::assertNull($this->ask(), 'nothing is sent to the application before the person answers');
         $dialog = $this->dialog();
         self::assertSame(
-            ['refusal' => '', 'client' => 'Claude', 'verified' => true, 'goesTo' => 'claude.ai', 'account' => 'anna@clinic.test', 'whyNot' => null, 'back' => null],
+            ['refusal' => '', 'client' => 'Claude', 'verified' => true, 'goesTo' => 'claude.ai', 'account' => 'anna@clinic.test', 'whyNot' => null, 'another' => false, 'back' => null, 'told' => true],
             array_diff_key($dialog, ['id' => 0]),
         );
 
@@ -174,30 +186,45 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame(0, $this->issued());
     }
 
-    /** @return iterable<string, array{UserPrincipal|null, string}> */
+    /** @return iterable<string, array{UserPrincipal|null, string, bool}> who, what they read, and whether another account would help */
     public static function whoCannot(): iterable
     {
         $user = static fn (string $site, bool $issued = false): PlatformUser => new PlatformUser(id: self::ANNA, email: 'anna@clinic.test', passwordHash: 'x', displayName: 'Anna', tenantId: $site, role: UserRole::Member, passwordIssuedByOperator: $issued);
         $act = new UserAct('a', 'boss', self::ANNA, 'clinic', 'x', new \DateTimeImmutable(), new \DateTimeImmutable('+1 hour'));
-        yield 'nobody' => [null, 'no account'];
-        yield 'an owner acting as the user' => [new UserPrincipal($user('clinic'), $act), 'only they can connect'];
-        yield 'a password the operator chose' => [new UserPrincipal($user('clinic', true)), 'your own password'];
-        yield 'an owner of no site' => [new UserPrincipal($user('')), 'belongs to this site'];
-        yield 'an account of another site' => [new UserPrincipal($user('shop')), 'belongs to this site'];
+        yield 'nobody' => [null, 'no account', false];
+        yield 'an owner acting as the user' => [new UserPrincipal($user('clinic'), $act), 'only they can connect', false];
+        yield 'a password the operator chose' => [new UserPrincipal($user('clinic', true)), 'your own password', false];
+        yield 'an owner of no site' => [new UserPrincipal($user('')), 'belongs to this site', true];
+        yield 'an account of another site' => [new UserPrincipal($user('shop')), 'belongs to this site', true];
     }
 
-    /** The dialog says why and is over: held open, it kept them from the Settings it sent them to. A yes sent past it is no yes. */
+    /**
+     * The dialog says why and is over: held open, it kept them from the Settings it sent them to. Where another account
+     * would help it waits for that instead, and has no link past the server. A yes sent past it is no yes.
+     */
     #[Test]
     #[DataProvider('whoCannot')]
-    public function whoever_cannot_let_it_in_is_told_why_and_no_code_is_made(?UserPrincipal $who, string $why): void
+    public function whoever_cannot_let_it_in_is_told_why_and_no_code_is_made(?UserPrincipal $who, string $why, bool $another): void
     {
         $this->ask();
         $dialog = $this->agents->dialog($this->session, self::ISSUER, $who, $this->now);
         self::assertIsArray($dialog);
         self::assertStringContainsString($why, $dialog['whyNot'] ?? '');
 
-        self::assertSame('access_denied', self::returned($dialog['back'] ?? null, self::CLAUDE)['error']);
-        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $who, $this->now), 'said once');
+        self::assertSame([$another, $who?->user->getEmail() ?? ''], [$dialog['another'] ?? null, $dialog['account'] ?? null]);
+        if ($another) {
+            self::assertNull($dialog['back'] ?? null, 'the way back ends the request, and a link ends nothing');
+            self::assertEquals($dialog, $this->agents->dialog($this->session, self::ISSUER, $who, $this->now), 'said until they choose');
+        } else {
+            self::assertSame('access_denied', self::returned($dialog['back'] ?? null, self::CLAUDE)['error']);
+            self::assertNull($this->agents->dialog($this->session, self::ISSUER, $who, $this->now), 'said once');
+        }
+        $id = $dialog['id'] ?? '';
+        self::assertNotSame('', $id);
+        $this->ask();
+        self::assertNull($this->agents->forAnotherAccount($this->session, self::ISSUER, $who, $id, $this->now), 'a request that came since is another one');
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+        self::assertSame($another, $this->agents->forAnotherAccount($this->session, self::ISSUER, $who, $id, $this->now) !== null, 'nobody is signed out for nothing');
 
         $this->ask();
         $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
@@ -219,6 +246,13 @@ final class OsAgentConnectionTest extends TestCase
 
         self::assertSame('Connecting applications is turned off on this site.', $dialog['whyNot'] ?? null);
         self::assertSame(['access_denied', 0], [self::returned($dialog['back'] ?? null, self::CLAUDE)['error'], $this->issued()]);
+
+        // Nor does it send anyone away for another account, or to Settings for another password: neither would help.
+        foreach (['an account of another site', 'a password the operator chose'] as $who) {
+            $this->ask();
+            $dialog = $this->agents->dialog($this->session, self::ISSUER, iterator_to_array(self::whoCannot())[$who][0], $this->now) ?? [];
+            self::assertSame(['Connecting applications is turned off on this site.', false], [$dialog['whyNot'] ?? null, $dialog['another'] ?? null], $who);
+        }
 
         // Anyone may send a person here for an application of their own: this page leads to no site of theirs.
         $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
@@ -537,6 +571,153 @@ final class OsAgentConnectionTest extends TestCase
         self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now));
     }
 
+    /** The owner of the app is signed in, and the application is for the clinic's own account. */
+    #[Test]
+    public function the_person_signs_in_with_another_account_and_the_same_request_goes_on(): void
+    {
+        [$boss, $admins] = $this->consoleOf(new PlatformUser(id: '01900000-0000-7000-8000-000000000001', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $admins->signIn($this->session, $boss);
+        $this->asksFor(['state' => 'x1']);
+        $asked = $this->session->getPayload(OsAgentRequestSegment::class);
+        $asked->setAskedAt($asked->getAskedAt() - 300);
+        $this->session->setPayload($asked);
+        $before = clone $asked;
+        $shown = $this->agents->dialog($this->session, self::ISSUER, $admins->principalHere($this->session), new \DateTimeImmutable());
+        self::assertSame(['boss@cloud.test', true], [$shown['account'] ?? null, $shown['another'] ?? null]);
+
+        self::assertSame('/os', $this->chooses($admins, 'another request', AgentAnswerPayload::SWITCH), 'not the one asked about');
+        self::assertSame('boss@cloud.test', $admins->currentHere($this->session)?->getEmail(), 'and nobody is signed out for it');
+
+        self::assertSame('/os/login', $this->chooses($admins, $before->getId(), AgentAnswerPayload::SWITCH));
+        self::assertNull($admins->current($this->session));
+        self::assertSame('/os', $admins->takeIntendedPath($this->session), 'the desktop is next, where it is asked again');
+        $after = $this->session->getPayload(OsAgentRequestSegment::class);
+        self::assertSame([$before->getQuery(), $before->getAskedAt()], [$after->getQuery(), $after->getAskedAt()], 'its time goes on');
+        self::assertNotSame($before->getId(), $after->getId());
+
+        $now = new \DateTimeImmutable();
+        self::assertNull($this->agents->answer($this->session, self::ISSUER, $this->anna(), $before->getId(), true, $now), 'a tab of the account before answers nothing');
+        self::assertSame(0, $this->issued(), 'nor is the switch itself a yes');
+        $asked = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), $now) ?? [];
+        self::assertSame(['Claude', 'anna@clinic.test', null, false], [$asked['client'] ?? null, $asked['account'] ?? null, $asked['whyNot'] ?? null, $asked['another'] ?? null]);
+        $given = self::returned($this->agents->answer($this->session, self::ISSUER, $this->anna(), $after->getId(), true, $now), self::CLAUDE);
+        self::assertSame(['x1', [self::ANNA]], [$given['state'] ?? null, array_column($this->orm->getAdapter()->execute('SELECT account_id FROM api_oauth_codes')->rows, 'account_id')]);
+    }
+
+    /**
+     * Review: with SESSION_COOKIE_DOMAIN one session is of every site. An owner who acts as a user of the shop is
+     * themselves at the clinic, and a sign-out ends an act under way and only that: /os/login sent them straight back.
+     */
+    #[Test]
+    public function an_owner_who_acts_on_another_site_is_signed_out_too(): void
+    {
+        $users = [
+            'boss' => new PlatformUser(id: 'boss', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner),
+            'olha' => new PlatformUser(id: 'olha', email: 'olha@shop.test', passwordHash: 'x', displayName: 'Olha', tenantId: 'shop', role: UserRole::Member),
+        ];
+        $all = $this->createStub(PlatformUserRepositoryInterface::class);
+        $all->method('findById')->willReturnCallback(static fn (string $id): ?PlatformUser => $users[$id] ?? null);
+        foreach ([
+            'CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36), credential_version INT, ended_at DATETIME)',
+            'CREATE TABLE platform_user_act (id CHAR(32) PRIMARY KEY, secret_hash CHAR(64), actor_id VARCHAR(36), actor_sign_in CHAR(64), actor_credential_version INT, target_id VARCHAR(36),
+                tenant_id VARCHAR(64), reason VARCHAR(500), started_at DATETIME, ends_at DATETIME, accepted_at DATETIME, ended_at DATETIME, ended_reason VARCHAR(32))',
+            "INSERT INTO platform_user_sign_in VALUES ('s', 'boss', 0, NULL)",
+            "INSERT INTO platform_user_act VALUES ('a', '" . hash('sha256', 'handle') . "', 'boss', 's', 0, 'olha', 'shop', 'Help', '2026-12-23 10:00:00', '2099-01-01 00:00:00', '2026-12-23 10:00:00', NULL, NULL)",
+        ] as $sql) {
+            $this->orm->getAdapter()->execute($sql);
+        }
+        $acts = $this->createWithDependencies(ActingAsUser::class, ['orm' => $this->orm, 'users' => $all, 'journal' => $this->createWithDependencies(SecurityJournal::class, ['orm' => $this->orm])]);
+        [, $admins] = $this->consoleOf($users['boss'], $acts);
+        $admins->signIn($this->session, $users['boss']);
+        $admins->actUnder($this->session, 'handle');
+        self::assertSame('boss', $admins->principalHere($this->session)?->user->getId(), 'themselves here');
+        $this->asksFor([]);
+
+        self::assertSame('/os/login', $this->chooses($admins, $this->session->getPayload(OsAgentRequestSegment::class)->getId(), AgentAnswerPayload::SWITCH));
+
+        self::assertNull($admins->current($this->session), 'nobody is signed in: the sign-in page has a form');
+        self::assertNotSame('', $this->session->getPayload(OsAgentRequestSegment::class)->getQuery());
+        self::assertSame([['ended_reason' => ActingAsUser::ENDED_BY_ACTOR]], array_map(static fn (array $row): array => ['ended_reason' => $row['ended_reason']], $this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->rows));
+    }
+
+    /** On the app's root site only owners sign in, and none of them is an account of a site. */
+    #[Test]
+    public function the_root_site_sends_nobody_to_sign_in_with_another_account(): void
+    {
+        $this->site = '';
+        $clients = $this->createWithDependencies(OAuthClientRepository::class, ['orm' => $this->orm]);
+        $clients->save(new OAuthClient(self::ROOTS, 'default', 'Claude', [self::CLAUDE], $this->now));
+        $this->ask(['client_id' => self::ROOTS]);
+        $boss = new UserPrincipal(new PlatformUser(id: 'b', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+
+        self::assertNull($this->agents->forAnotherAccount($this->session, self::ISSUER, $boss, $id, $this->now));
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $boss, $this->now) ?? [];
+        self::assertStringContainsString('belongs to this site', is_string($dialog['whyNot'] ?? null) ? $dialog['whyNot'] : '');
+        self::assertFalse($dialog['another'] ?? null);
+        self::assertSame('access_denied', self::returned(is_string($dialog['back'] ?? null) ? $dialog['back'] : null, self::CLAUDE)['error']);
+    }
+
+    /** The console is closed to them, its answer route too: the dialog must not need an answer. */
+    #[Test]
+    public function an_account_the_console_is_closed_to_is_told_and_has_nothing_to_answer(): void
+    {
+        $policy = new OsAuthPolicy();
+        (new \ReflectionProperty($this->agents, 'access'))->setValue($this->agents, $this->createWithDependencies(OsConsoleAccess::class, ['policy' => $policy]));
+        self::assertTrue($policy->isRequired());
+        $this->ask();
+
+        $dialog = $this->dialog();
+
+        self::assertSame(['Your account cannot connect applications on this site.', false], [$dialog['whyNot'] ?? null, $dialog['another'] ?? null]);
+        self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now), 'said once');
+    }
+
+    #[Test]
+    public function the_way_back_and_the_closed_dialog_end_the_request(): void
+    {
+        [$boss, $admins] = $this->consoleOf(new PlatformUser(id: '01900000-0000-7000-8000-000000000001', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $admins->signIn($this->session, $boss);
+        foreach ([AgentAnswerPayload::DENY => self::CLAUDE, AgentAnswerPayload::CLOSE => '/os'] as $answer => $goesTo) {
+            $this->asksFor([]);
+            $went = (string) $this->chooses($admins, $this->session->getPayload(OsAgentRequestSegment::class)->getId(), $answer);
+
+            self::assertSame($goesTo, explode('?', $went)[0]);
+            if ($answer === AgentAnswerPayload::DENY) {
+                self::assertStringContainsString('belongs to this site', self::returned($went, self::CLAUDE)['error_description'], 'the application hears why');
+            }
+            self::assertSame('', $this->session->getPayload(OsAgentRequestSegment::class)->getQuery(), $answer . ' leaves nothing for whoever signs in next');
+            self::assertSame('boss@cloud.test', $admins->current($this->session)?->getEmail());
+        }
+        self::assertSame(0, $this->issued());
+
+        // Closed in an old tab, or too late: nothing to say, and a request that came since waits on.
+        $this->asksFor([]);
+        $before = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+        $this->asksFor([]);
+        self::assertSame('/os', $this->chooses($admins, $before, AgentAnswerPayload::CLOSE));
+        $asked = $this->session->getPayload(OsAgentRequestSegment::class);
+        self::assertNotSame('', $asked->getQuery());
+        $asked->setAskedAt($asked->getAskedAt() - OsAgentConnection::WAITS_SECONDS - 5);
+        $this->session->setPayload($asked);
+        self::assertSame('/os', $this->chooses($admins, $asked->getId(), AgentAnswerPayload::CLOSE));
+        self::assertSame(['', ''], [$this->session->getPayload(OsAgentRequestSegment::class)->getQuery(), $this->session->getPayload(OsAgentRequestSegment::class)->getRefusal()]);
+    }
+
+    #[Test]
+    public function a_request_whose_time_is_up_signs_nobody_out(): void
+    {
+        $this->ask();
+        $boss = new UserPrincipal(new PlatformUser(id: 'b', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+
+        self::assertNotNull($this->agents->forAnotherAccount($this->session, self::ISSUER, $boss, $id, $this->now->modify('+600 seconds')));
+        self::assertNull($this->agents->forAnotherAccount($this->session, null, $boss, $id, $this->now));
+        self::assertNull($this->agents->forAnotherAccount($this->session, self::ISSUER, $boss, '', $this->now));
+        self::assertNull($this->agents->forAnotherAccount($this->session, self::ISSUER, $boss, $id, $this->now->modify('+601 seconds')));
+        self::assertStringContainsString('no longer open', $this->agents->dialog($this->session, self::ISSUER, $boss, $this->now)['refusal'] ?? '', 'and they are told');
+    }
+
     #[Test]
     public function a_request_waits_ten_minutes(): void
     {
@@ -550,6 +731,35 @@ final class OsAgentConnectionTest extends TestCase
         $this->ask();
         self::assertNull($this->agents->dialog($this->session, self::ISSUER, $this->anna(), $late), 'too late to ask');
         self::assertSame(0, $this->issued());
+    }
+
+    /** @return array{PlatformUser, OsAdminSession} the account, and the console of the clinic's site that knows it */
+    private function consoleOf(PlatformUser $user, ?ActingAsUser $acts = null): array
+    {
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $users->method('findById')->willReturnCallback(static fn (string $id): ?PlatformUser => $id === $user->getId() ? $user : null);
+
+        return [$user, $this->createWithDependencies(OsAdminSession::class, [
+            'users' => $users, 'tenants' => (new \ReflectionProperty($this->agents, 'tenants'))->getValue($this->agents),
+            'preferences' => $this->createWithDependencies(OsPreferences::class, ['settings' => $this->createStub(SettingsStoreInterface::class)]),
+        ] + ($acts === null ? [] : ['acts' => $acts]))];
+    }
+
+    /** Where a button of the dialog takes a person whose account may not connect it. */
+    private function chooses(OsAdminSession $admins, string $asked, string $answer): ?string
+    {
+        $payload = new AgentAnswerPayload();
+        $payload->setAsked($asked);
+        $payload->setAnswer($answer);
+
+        return self::onTheSite(function () use ($admins, $payload): ?string {
+            $request = new Request('POST', AgentAnswerPayload::PATH, ['Host' => 'clinic.example'], [], [], [], []);
+            $handler = $this->createWithDependencies(AgentAnswerHandler::class, [
+                'session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy(), 'admins' => $admins,
+            ]);
+
+            return $this->address($handler->handle($payload, new ResourceResponse()));
+        });
     }
 
     /** @param array<string, mixed> $change */

@@ -15,7 +15,7 @@ use Twig\TwigFunction;
 /** What a person reads and presses when an application asks to work as them. */
 final class AgentRequestDialogTest extends TestCase
 {
-    private const array ASKED = ['refusal' => '', 'id' => 'r1', 'client' => 'Claude <i>', 'verified' => false, 'goesTo' => 'elsewhere.example', 'account' => 'anna@clinic.test', 'whyNot' => null, 'back' => null];
+    private const array ASKED = ['refusal' => '', 'id' => 'r1', 'client' => 'Claude <i>', 'verified' => false, 'goesTo' => 'elsewhere.example', 'account' => 'anna@clinic.test', 'whyNot' => null, 'another' => false, 'back' => null, 'told' => false];
 
     #[Test]
     public function an_unknown_application_is_shown_with_its_address_and_a_warning(): void
@@ -54,6 +54,23 @@ final class AgentRequestDialogTest extends TestCase
         self::assertStringContainsString('does not know this application', $unknown);
         self::assertStringNotContainsString('<a ', $unknown, 'and no way there');
         self::assertSame([], self::answers($unknown));
+    }
+
+    /** Refused as one account, they are told as which, and offered to come back as another (tk-os-connect-agent-says-who-is-signed-in). */
+    #[Test]
+    public function whoever_may_say_yes_with_another_account_is_offered_to_sign_in_with_it(): void
+    {
+        $page = self::page(['whyNot' => 'Your account cannot connect applications here.', 'another' => true] + self::ASKED);
+
+        self::assertStringContainsString('Your account cannot connect applications here.', $page);
+        self::assertStringContainsString('<b>anna@clinic.test</b>', $page, 'as whom they are signed in');
+        self::assertStringContainsString('action="' . AgentAnswerPayload::PATH . '"', $page);
+        self::assertStringContainsString('name="_csrf"', $page);
+        self::assertStringContainsString('name="asked" value="r1"', $page);
+        self::assertSame([AgentAnswerPayload::CLOSE, AgentAnswerPayload::SWITCH], self::answers($page), 'no way to an application nobody knows');
+        self::assertMatchesRegularExpression('/value="close"[^>]*data-agent-deny[^>]*autofocus/', $page, 'Enter and Escape sign nobody out');
+
+        self::assertSame([AgentAnswerPayload::DENY, AgentAnswerPayload::CLOSE, AgentAnswerPayload::SWITCH], self::answers(self::page(['whyNot' => 'No.', 'another' => true, 'told' => true] + self::ASKED)));
     }
 
     #[Test]
