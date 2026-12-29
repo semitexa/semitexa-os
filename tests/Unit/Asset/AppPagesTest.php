@@ -57,6 +57,20 @@ final class AppPagesTest extends TestCase
         self::assertTrue($at[0] < $at[1] && $at[1] < $at[2]);
     }
 
+    /** tk-os-prompts-asks-for-the-theme-twice: a window with a copy of it asked again, and resolved `auto` in another way. */
+    #[Test]
+    public function the_script_of_the_head_is_the_only_one_that_sets_the_mode_of_a_page(): void
+    {
+        $setting = [];
+        foreach (glob(self::SRC . 'Static/js/*.js') ?: [] as $file) {
+            if (preg_match('/setAttribute\(\s*.data-(?:skin-)?mode/', (string) file_get_contents($file)) === 1) {
+                $setting[] = basename($file);
+            }
+        }
+
+        self::assertSame(['app-theme-sync.js', 'shell.js'], $setting);
+    }
+
     /** A rule whose selector was deleted leaves its declarations behind, and they take the next rule down with them. */
     #[Test]
     public function no_stylesheet_has_a_declaration_outside_a_rule(): void
