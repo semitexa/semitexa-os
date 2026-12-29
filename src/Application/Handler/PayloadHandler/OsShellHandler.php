@@ -203,6 +203,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::answersHere($provider))
             ->withAssistantName($this->prefs->assistantName())
             ->withAccount(OsPersonalSetting::mark('os/shell'))
+            ->withSignedIn($principal, $this->authPolicy)
             ->withUserName($staff ? $this->prefs->userName() : '')
             ->withLocale($language, $words->under('os.shell.'), $words->lang())
             ->withInputLayouts($this->inputLayouts->state())

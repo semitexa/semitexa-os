@@ -6,7 +6,9 @@ namespace Semitexa\Os\Application\Resource\Response;
 
 use Semitexa\Core\Attribute\AsResource;
 use Semitexa\Core\Contract\ResourceInterface;
+use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
 
 /**
@@ -67,6 +69,18 @@ final class OsShellResource extends HtmlResponse implements ResourceInterface
     public function withAccount(string $mark): static
     {
         return $this->with('account', $mark);
+    }
+
+    /**
+     * As whom the person is signed in, and where signing out is posted to. Null where the console asks for no sign-in, also
+     * for one whose session is older than that. Null as well for one who acts as a user: the bar that says so has the way
+     * out of that account.
+     */
+    public function withSignedIn(?UserPrincipal $principal, OsAuthPolicy $policy): static
+    {
+        $leaves = $principal !== null && !$principal->isActedAs() && $policy->isRequired();
+
+        return $this->with('signedIn', $leaves ? ['as' => $principal->user->getEmail(), 'out' => $policy->logoutPath()] : null);
     }
 
     /** The user's own name, or '' when unknown (triggers onboarding). */
