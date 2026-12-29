@@ -2093,6 +2093,16 @@
                 y: Math.max(0, Math.min(y, lh - WIN_BAR)),
             };
         }
+        // Whether a window that stands here goes past the right or the bottom edge: a person may leave it so.
+        const pastEdge = (x, y, w, h) => ({ pastRight: x + w > wmLayer.clientWidth, pastBottom: y + h > wmLayer.clientHeight });
+        // Where a window stands in the layer as it is now. Its saved place is left as it is, so the window is back there
+        // once there is room again. The buttons of a page are at its bottom: past an edge is only what a person put there.
+        function standsAt(p, w, h) {
+            const lw = wmLayer.clientWidth, lh = wmLayer.clientHeight;
+            const at = clampPos(p.x, p.y, w);
+            if (!lw || !lh) return at;
+            return { x: p.pastRight ? at.x : Math.max(0, Math.min(at.x, lw - w)), y: p.pastBottom ? at.y : Math.max(0, Math.min(at.y, lh - h)) };
+        }
         // Where a new window opens: centred in the layer and cascading, so a short screen does not
         // leave a third of itself empty above a cut-off window. The whole window stays inside: the
         // cascade steps 30px only while there is room for it, and syncDialogs has already capped
@@ -2130,8 +2140,7 @@
                 focusDialog(id);
                 if (fillsLayer()) return;
                 const startX = e.clientX, startY = e.clientY;
-                const pos = S.pos[id] || { x: node.offsetLeft, y: node.offsetTop };
-                const ox = pos.x, oy = pos.y;
+                const ox = node.offsetLeft, oy = node.offsetTop; // where it is seen: its saved place may be of a bigger screen
                 // Laid over the windows once the pointer moves: from the press on, it would take the
                 // second click of a double one.
                 const ov = document.createElement('div'); ov.className = 'os-drag-ov';
@@ -2141,7 +2150,7 @@
                     if (!ov.isConnected) document.body.appendChild(ov);
                     const at = clampPos(ox + (ev.clientX - startX), oy + (ev.clientY - startY), node.offsetWidth);
                     node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
-                    S.pos[id] = Object.assign({}, S.pos[id], at); // keep resized w/h
+                    S.pos[id] = Object.assign({}, S.pos[id], at, pastEdge(at.x, at.y, node.offsetWidth, node.offsetHeight)); // keep resized w/h
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
@@ -2189,12 +2198,13 @@
                     if (dir.includes('e')) w = Math.max(MIN_W, Math.min(w, lw - x));
                     if (dir.includes('s')) hh = Math.max(MIN_H, Math.min(hh, lh - y));
                     node.style.left = x + 'px'; node.style.top = y + 'px';
-                    // Only the axis being dragged changes: a window capped by a small layer keeps its
-                    // saved size on the other one (review, os#71).
-                    const saved = S.pos[id] || {};
+                    // Only the axis being dragged changes: a window that a small layer moved or capped keeps
+                    // its own place and size on the other one (review, os#71 and os#117).
                     if (sideways) node.style.width = w + 'px';
                     if (upright) node.style.height = hh + 'px';
-                    S.pos[id] = { x, y, w: sideways ? w : saved.w, h: upright ? hh : saved.h };
+                    const past = pastEdge(x, y, w, hh);
+                    S.pos[id] = Object.assign({ x, y }, S.pos[id],
+                        sideways && { x, w, pastRight: past.pastRight }, upright && { y, h: hh, pastBottom: past.pastBottom });
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
@@ -2228,8 +2238,8 @@
                     node.style.minWidth = ''; node.style.minHeight = ''; node.style.maxWidth = ''; node.style.maxHeight = '';
                 } else if (d.state !== 'minimized') {
                     // Placed when first shown (a minimized one waits: hidden, it measures 0 by 0);
-                    // a saved position is clamped on every sync, so a window the browser shrank
-                    // past while hidden, minimized or maximized comes back with its bar inside.
+                    // a saved position is held against the layer on every sync, so a window the browser
+                    // shrank past while hidden, minimized or maximized comes back whole (standsAt).
                     // A maximized window is left alone: its saved position is where it restores to.
                     // .os-win's 260x160 minimum yields to a smaller layer, as the resize floors do,
                     // and no window is larger than the layer: a big one (or one resized on a bigger
@@ -2254,8 +2264,8 @@
                     const p = S.pos[d.id];
                     if (p) {
                         node.style.width = p.w ? p.w + 'px' : ''; node.style.height = p.h ? p.h + 'px' : '';
-                        Object.assign(p, clampPos(p.x, p.y, node.offsetWidth || p.w || WIN_KEEP));
-                        node.style.left = p.x + 'px'; node.style.top = p.y + 'px';
+                        const at = standsAt(p, node.offsetWidth || p.w || WIN_KEEP, node.offsetHeight);
+                        node.style.left = at.x + 'px'; node.style.top = at.y + 'px';
                     }
                 }
                 cascade++;
