@@ -306,20 +306,32 @@
             const who = boot.signedIn;
             if (!who) return '';
             return '<div class="os-accountswitch">'
-                + '<button class="os-accountbtn" data-act="account-menu" aria-haspopup="true" aria-expanded="' + S.accountMenu + '" title="' + esc(who.as) + '" aria-label="' + esc(t('account', 'Account') + ': ' + who.as) + '">' + ico('user-round', 16) + '</button>'
+                + '<button class="os-accountbtn" data-act="account-menu" aria-expanded="' + S.accountMenu + '" title="' + esc(who.as) + '" aria-label="' + esc(t('account', 'Account') + ': ' + who.as) + '">' + ico('user-round', 16) + '</button>'
                 + (S.accountMenu
                     ? '<div class="os-layoutmenu os-accountmenu"><div class="os-accountmenu__who">' + t('signed_in_as', 'Signed in as') + '<b>' + esc(who.as) + '</b></div>'
                         + '<button class="os-layoutitem" data-act="sign-out">' + ico('log-out', 15) + t('sign_out', 'Sign out') + '</button></div>'
                     : '')
                 + '</div>';
         }
+        function closeAccountMenu() { if (S.accountMenu) { S.accountMenu = false; render(); } }
         function toggleAccountMenu(open) {
             S.accountMenu = open;
             render();
-            root.querySelector('.os-accountswitch [data-act="' + (open ? 'sign-out' : 'account-menu') + '"]')?.focus();
+            // Not on "Sign out": an Enter held down on the button would press that next.
+            root.querySelector('.os-accountbtn')?.focus();
         }
-        // Left by a form, as one leaves a page: the browser asks about what a window has not saved.
-        function signOut() {
+        let signingOut = false;
+        // Left by a form, as one leaves a page: the browser asks about what a window has not saved. What a window saves by
+        // itself goes first, since nobody takes it once the session has ended; a server that does not answer is not waited for.
+        async function signOut() {
+            if (signingOut) return;
+            signingOut = true;
+            const waits = [];
+            wmLayer.querySelectorAll('iframe').forEach((f) => {
+                try { f.contentDocument.dispatchEvent(new f.contentWindow.CustomEvent('os:leaving', { detail: { waits } })); } catch (err) { /* another origin (a web app) */ }
+            });
+            await Promise.race([Promise.allSettled(waits), new Promise((done) => { setTimeout(done, 5000); })]);
+            signingOut = false;
             const form = document.createElement('form');
             const token = document.createElement('input');
             form.method = 'post'; form.action = boot.signedIn.out; form.hidden = true;
@@ -2249,6 +2261,9 @@
             drawIcons();
         }
 
+        // A press on a window is none on the desktop, and one inside its page only takes the focus away.
+        wmLayer.addEventListener('pointerdown', closeAccountMenu);
+        window.addEventListener('blur', closeAccountMenu);
         wmLayer.addEventListener('click', (e) => {
             const t = e.target.closest('[data-act]'); if (!t) return;
             const id = t.dataset.id;
@@ -2262,7 +2277,7 @@
         root.addEventListener('click', (e) => {
             // A click anywhere outside the layout switch closes its dropdown.
             if (S.layoutMenu && !e.target.closest('.os-layoutswitch')) { S.layoutMenu = false; render(); }
-            if (S.accountMenu && !e.target.closest('.os-accountswitch')) { S.accountMenu = false; render(); }
+            if (!e.target.closest('.os-accountswitch')) closeAccountMenu();
             // Click the modal backdrop (not its panel) closes the node editor.
             if (e.target.id === 'we-backdrop') { S.nodeEditor = null; render(); return; }
             // The popover's backdrop lies over the button that adds: a press there is for the popover's node.
