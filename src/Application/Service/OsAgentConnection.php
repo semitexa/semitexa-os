@@ -9,8 +9,10 @@ use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeError;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequest;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
 use Semitexa\Api\Application\Service\OAuth\OAuthClientMetadata;
+use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
@@ -56,6 +58,12 @@ final class OsAgentConnection
     /** The site the request is for; absent without tenancy. */
     #[InjectAsReadonly(optional: true)]
     protected TenantContextStoreInterface $tenants;
+
+    /** Who this site is to an application; null when it takes none here. Asked of the store the project binds, as the metadata is. */
+    public function issuer(Request $request): ?string
+    {
+        return OAuthIssuer::for($request, $this->site());
+    }
 
     /**
      * Takes the request in: the client's address to go to when it is refused there, null when the

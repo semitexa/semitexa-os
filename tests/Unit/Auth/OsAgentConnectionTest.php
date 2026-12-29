@@ -27,7 +27,9 @@ use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Handler\PayloadHandler\AgentAnswerHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
+use Semitexa\Os\Application\Payload\Request\AgentAnswerPayload;
 use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Service\OsAdminSession;
@@ -310,10 +312,7 @@ final class OsAgentConnectionTest extends TestCase
     #[Test]
     public function the_route_reads_the_query_as_it_was_sent(): void
     {
-        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
-        putenv('OAUTH_SERVER=on');
-        putenv('APP_URL=' . self::ISSUER);
-        try {
+        self::onTheSite(function (): void {
             foreach (['response_type=token&' . self::query() => 'twice', self::query() => ''] as $sent => $said) {
                 parse_str($sent, $parsed);
                 $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
@@ -324,11 +323,46 @@ final class OsAgentConnectionTest extends TestCase
                 $refusal = ($this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked'))['refusal'];
                 self::assertSame($said !== '', str_contains($refusal, 'twice'));
             }
-        } finally {
-            foreach ($before as $name => $value) {
-                putenv($value === false ? $name : $name . '=' . $value);
+        });
+    }
+
+    /** The route takes the answer for the site of the store the project binds, as it took the request. */
+    #[Test]
+    public function the_route_sends_the_answer_from_the_site_that_was_asked(): void
+    {
+        self::assertSame('/os', $this->asksFor(['state' => 'x1']));
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked');
+        $payload = new AgentAnswerPayload();
+        $payload->setAsked($dialog['id'] ?? self::fail($dialog['refusal']));
+        $payload->setAnswer('deny');
+
+        $url = self::onTheSite(function () use ($payload): ?string {
+            $request = new Request('POST', AgentAnswerPayload::PATH, ['Host' => 'clinic.example'], [], [], [], []);
+            $handler = $this->createWithDependencies(AgentAnswerHandler::class, [
+                'session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy(),
+                'admins' => $this->createWithDependencies(OsAdminSession::class),
+            ]);
+
+            return $this->address($handler->handle($payload, new ResourceResponse()));
+        });
+
+        $given = self::returned($url, self::CLAUDE);
+        self::assertSame(['access_denied', 'x1', self::ISSUER], [$given['error'] ?? null, $given['state'] ?? null, $given['iss'] ?? null]);
+    }
+
+    /** The desktop asks it too, in a method too long to run here: nothing but this service asks the framework's class. */
+    #[Test]
+    public function the_site_is_asked_of_one_place(): void
+    {
+        $asking = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            assert($file instanceof \SplFileInfo);
+            if ($file->getExtension() === 'php' && str_contains((string) file_get_contents($file->getPathname()), 'OAuthIssuer::for(')) {
+                $asking[] = $file->getFilename();
             }
         }
+
+        self::assertSame(['OsAgentConnection.php'], $asking);
     }
 
     /** It took the known one's name: the dialog says it is not known, and where the answer goes. */
@@ -510,16 +544,31 @@ final class OsAgentConnectionTest extends TestCase
      */
     private function asksFor(array $change): ?string
     {
-        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
-        putenv('OAUTH_SERVER=on');
-        putenv('APP_URL=' . self::ISSUER);
-        try {
+        return self::onTheSite(function () use ($change): ?string {
             $sent = self::query($change);
             parse_str($sent, $parsed);
             $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
             $handler = $this->createWithDependencies(AgentAskHandler::class, ['session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy()]);
 
             return $this->address($handler->handle(new AgentAskPayload(), new ResourceResponse()));
+        });
+    }
+
+    /**
+     * With the clinic's address as the project states it, and the server on for the clinic alone: to the framework's own
+     * store, which knows no site here, there is no server.
+     *
+     * @template T
+     * @param \Closure(): T $do
+     * @return T
+     */
+    private static function onTheSite(\Closure $do): mixed
+    {
+        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'TENANT_CLINIC_PUBLIC_DOMAIN' => getenv('TENANT_CLINIC_PUBLIC_DOMAIN')];
+        putenv('OAUTH_SERVER=clinic');
+        putenv('TENANT_CLINIC_PUBLIC_DOMAIN=clinic.example');
+        try {
+            return $do();
         } finally {
             foreach ($before as $name => $value) {
                 putenv($value === false ? $name : $name . '=' . $value);

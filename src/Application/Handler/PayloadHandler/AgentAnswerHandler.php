@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
-use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -41,7 +40,7 @@ final class AgentAnswerHandler implements TypedHandlerInterface
     {
         $back = $this->agents->answer(
             $this->session,
-            OAuthIssuer::for($this->request),
+            $this->agents->issuer($this->request),
             $this->admins->principalHere($this->session),
             $payload->getAsked(),
             $payload->isAllowed(),
