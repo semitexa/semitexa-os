@@ -1326,6 +1326,18 @@
             render();
             loadAgain();
         }
+        // Whoever it belongs to may have signed out meanwhile, and what is pressed on it goes as the one who is signed in
+        // now. So it goes away shut, and is opened when the server has said that this is the same account.
+        function shut(on) { document.body.inert = on; document.body.style.visibility = on ? 'hidden' : ''; }
+        async function whoseIsIt() {
+            shut(true);
+            try {
+                const d = await (await fetch('/os/preferences', { headers: { 'Accept': 'application/json' } })).json();
+                if (d.account === boot.account) { shut(false); return; }
+            } catch (e) {}
+            window.location.reload();
+            setTimeout(whoseIsIt, 5000); // still here: somebody stays for text that one of its windows has not saved
+        }
         function takeUnsent() {
             let left = null;
             try { left = JSON.parse(sessionStorage.getItem(UNSENT)); } catch (e) {}
@@ -2471,8 +2483,8 @@
             }).catch(() => {});
 
         takeUnsent();
-        window.addEventListener('pagehide', keepUnsent);
-        window.addEventListener('pageshow', (e) => { if (e.persisted) cameBack(); });
+        window.addEventListener('pagehide', (e) => { keepUnsent(); if (e.persisted) shut(true); });
+        window.addEventListener('pageshow', (e) => { if (e.persisted) { cameBack(); whoseIsIt(); } });
         render();
         // Resolve the window-hosting mode (bridge probe) BEFORE restoring dialogs
         // so OS-mode windows are promoted to native from the first paint instead

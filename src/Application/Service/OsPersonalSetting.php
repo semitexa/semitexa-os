@@ -24,6 +24,9 @@ use Semitexa\Platform\User\Auth\UserPrincipal;
  */
 final class OsPersonalSetting
 {
+    /** What mark() is of, for the desktop and whoever is asked whose it is. */
+    public const string DESKTOP = 'os/shell';
+
     /**
      * @param bool $sharedDefault whether the owner and admins fall back to the site's value
      */

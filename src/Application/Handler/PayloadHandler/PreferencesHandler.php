@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\PreferencesPayload;
 use Semitexa\Os\Application\Service\InputLayoutStore;
+use Semitexa\Os\Application\Service\OsPersonalSetting;
 use Semitexa\Os\Application\Service\OsPreferences;
 
 /**
@@ -28,7 +29,8 @@ final class PreferencesHandler implements TypedHandlerInterface
 
     public function handle(PreferencesPayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $body = $this->prefs->all() + ['input_layouts' => $this->inputLayouts->state()];
+        // `account`: a desktop that the browser kept alive asks whether it is still theirs who is signed in.
+        $body = $this->prefs->all() + ['input_layouts' => $this->inputLayouts->state(), 'account' => OsPersonalSetting::mark(OsPersonalSetting::DESKTOP)];
 
         return $resource
             ->setContent((string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

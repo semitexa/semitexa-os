@@ -152,8 +152,9 @@ final class OsShellHandler implements TypedHandlerInterface
             // Nobody else's page may frame the button that says yes.
             $resource->setHeader('X-Frame-Options', 'DENY');
             $resource->setHeader('Content-Security-Policy', "frame-ancestors 'none'");
-            $resource->setHeader('Cache-Control', 'no-store');
         }
+        // It is one person's: after they signed out and another signed in, the browser's Back brought it from its cache.
+        $resource->setHeader('Cache-Control', 'no-store');
 
         // What the shell lists is what this admin may run: the manifest is
         // scoped to their tenant, so a museum's admin never sees — and the
@@ -202,7 +203,7 @@ final class OsShellHandler implements TypedHandlerInterface
             ->withFeatures($this->features($here))
             ->withProvider($provider?->name() ?? '', $provider?->model() ?? '', $healthy, $provider !== null && self::answersHere($provider))
             ->withAssistantName($this->prefs->assistantName())
-            ->withAccount(OsPersonalSetting::mark('os/shell'))
+            ->withAccount(OsPersonalSetting::mark(OsPersonalSetting::DESKTOP))
             ->withSignedIn($principal, $this->authPolicy)
             ->withUserName($staff ? $this->prefs->userName() : '')
             ->withLocale($language, $words->under('os.shell.'), $words->lang())
