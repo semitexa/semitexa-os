@@ -185,6 +185,7 @@ final class OsEditorRoleSurfaceTest extends TestCase
             \Semitexa\Os\Application\Payload\Request\ProvidersAppPayload::class,
             \Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload::class,
             \Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload::class,
+            \Semitexa\Os\Application\Payload\Request\ProviderModelsPayload::class,
             \Semitexa\Os\Application\Payload\Request\WeaveGraphPayload::class,
             \Semitexa\Os\Application\Payload\Request\WeaveNodeSavePayload::class,
         ] as $class) {

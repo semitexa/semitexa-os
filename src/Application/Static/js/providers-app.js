@@ -5,7 +5,7 @@
     var data = JSON.parse(document.getElementById('providers-data').textContent);
     var by = function (id) { return document.getElementById(id); };
     var html = document.documentElement, list = by('providers-list'), form = by('connection-form');
-    var FIELDS = ['provider', 'name', 'apiKey', 'models', 'address'];
+    var FIELDS = ['provider', 'name', 'address', 'apiKey', 'models']; // as they stand: the first that is refused gets the focus
     var open = null, was = ''; // the connection in the form (without an id = a new one), and its fields as the form was opened
     var routes = Object.create(null); // and the model of its own each task has there, by its route, whatever that is called
 
@@ -18,7 +18,7 @@
             var d = await r.json().catch(function () { return {}; });
             if (Array.isArray(d.connections)) { data.connections = d.connections; data.settings = d.settings || data.settings; draw(); }
             var why = r.status === 401 ? say('signed-out') : r.status === 429 ? say('asked-too-often') : d.error || say('not-done');
-            return { ok: r.ok && d.ok === true, said: d.said, errors: d.errors || {}, why: why, listed: Array.isArray(d.connections) };
+            return { ok: r.ok && d.ok === true, said: d.said, models: d.models, errors: d.errors || {}, why: why, listed: Array.isArray(d.connections) };
         } catch (e) { return { ok: false, errors: {}, why: say('no-answer') }; }
     }
     // Nothing in the list or the form can be pressed or typed while the site is asked.
@@ -105,29 +105,39 @@
         told(by('form-hint')); tell(by('note'));
         was = typed(); suited();
         list.hidden = true; form.hidden = false;
+        if (at === 'apiKey') models.stale(); else models.ask(); // with a key that is about to be changed nothing is asked
         by(at).focus();
     }
     function close() {
         var from = open.id ? '[data-id="' + CSS.escape(open.id) + '"]' : open.setting ? '[data-setting="' + CSS.escape(open.setting) + '"]' : ''; open = null;
-        by('apiKey').value = '';
+        by('apiKey').value = ''; models.leave();
         html.removeAttribute('data-unsaved');
         form.hidden = true; list.hidden = false;
         ((from && list.querySelector(from + ' button')) || by('add')).focus();
     }
+    // The stored key is good for the provider and the address it was given for alone.
+    function isAsStored(t) { return !!open.id && open.provider === t.name && (by('address').value.trim().replace(/\/+$/, '') || t.address) === (open.address || t.address); }
+    // What the provider is asked for its models with; what is still to be typed, where that is not enough.
+    function question() {
+        var t = type(by('provider').value), address = by('address').value.trim(), key = takesKey(t) ? by('apiKey').value.trim() : '';
+        if (!t.address && !address) return say('models-wait-address');
+        if (t.needsKey && !key && !(isAsStored(t) && open.hasKey && !open.broken)) return say('models-wait-key');
+        return { id: open.id || '', revision: open.revision || 0, provider: t.name, address: address, apiKey: key };
+    }
     // What the form says of itself, which the connection it is for, the kind of provider and the address decide.
     function suited() {
         by('form-title').textContent = open.id ? say('changing', { name: open.name }) : say('adding');
-        var t = type(by('provider').value), same = open.id && open.provider === t.name && (by('address').value.trim().replace(/\/+$/, '') || t.address) === (open.address || t.address);
+        var t = type(by('provider').value), same = isAsStored(t);
         by('key-field').hidden = !takesKey(t);
         by('name').placeholder = t.title;
-        by('models').placeholder = t.model;
         by('address').placeholder = t.address || t.addressExample || '';
         hint('provider', ''); hint('name', '');
         var free = t.needsKey ? '' : ' ' + say('key-optional'); // whoever runs the service decides whether one is needed
         hint('apiKey', !open.id ? say('key-new') + free : !same ? say('key-again') + free : open.broken ? open.key : open.key + (open.hasKey ? ' ' + say('key-stays') : ''));
-        hint('models', say('models-hint') + (t.model ? ' ' + say('models-own') : ''));
+        hint('models', say('models-hint') + (t.model ? ' ' + say('models-own', { model: t.model }) : ''));
         hint('address', t.address ? say('address-own', { address: t.address }) : say('address-needed'));
         suitedTasks(modelsOf(by('models').value.trim() || t.model));
+        models.mark();
     }
     function modelsOf(text) { return text.split(/[\r\n,]+/).map(function (m) { return m.trim(); }).filter(function (m, i, all) { return m && all.indexOf(m) === i; }); }
     // Nothing to choose with one model. A model that is typed no more stays chosen, and is told of, until another one is.
@@ -159,6 +169,13 @@
         row.append(label, select, hint); by('tasks').append(row);
         return { route: t.route, setting: t.setting, decided: t.decided, select: select, hint: hint };
     });
+    // Changed or removed from elsewhere: what is typed stays, and is stored over what there is now. Or its key does not open any more, which its field says.
+    function meanwhile(a) {
+        open = data.connections.find(function (c) { return c.id === open.id; }) || {};
+        a.why = open.id ? say('changed-meanwhile', { now: [open.name, fact(open)].concat(ofTasks(open)).join(' · ') }) : say('gone-meanwhile');
+    }
+    var models = OsProviderModels({ field: by('models'), names: function () { return modelsOf(by('models').value); }, question: question, send: send, say: say, tell: tell, told: told,
+        meanwhile: function (a) { meanwhile(a); suited(); if (!a.errors.apiKey) tell(by('form-hint'), a.why, 'err'); } });
     data.types.forEach(function (t) { var o = el('option', '', t.title); o.value = t.name; by('provider').append(o); });
     by('add').addEventListener('click', function () { edit({}, 'provider'); });
     by('cancel').addEventListener('click', close);
@@ -174,10 +191,7 @@
             tell(by('note'), a.said, 'ok');
             return;
         }
-        if (a.listed) { // changed or removed from elsewhere: what is typed stays, and is stored over what there is now. Or its key does not open any more, which its field says
-            open = data.connections.find(function (c) { return c.id === open.id; }) || {};
-            a.why = open.id ? say('changed-meanwhile', { now: [open.name, fact(open)].concat(ofTasks(open)).join(' · ') }) : say('gone-meanwhile');
-        }
+        if (a.listed) meanwhile(a);
         var first = null;
         FIELDS.forEach(function (f) {
             if (!a.errors[f]) { by(f).removeAttribute('aria-invalid'); return; }

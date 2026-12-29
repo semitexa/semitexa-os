@@ -47,6 +47,7 @@ use Semitexa\Os\Application\Payload\Request\OsLogoutPayload;
 use Semitexa\Os\Application\Payload\Request\PasswordChangePayload;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProviderModelsPayload;
 use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Payload\Request\SessionEndPayload;
 use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
@@ -477,7 +478,7 @@ final class OsActingTest extends TestCase
 
         self::assertSame([true, false, false], array_map($requests->mayBeMadeBy(...), [$here, $there, new ActSession()]));
         $refused = [];
-        foreach ([new ProvidersAppPayload(), new ProviderConnectionSavePayload(), new ProviderConnectionActPayload()] as $payload) {
+        foreach ([new ProvidersAppPayload(), new ProviderConnectionSavePayload(), new ProviderConnectionActPayload(), new ProviderModelsPayload()] as $payload) {
             $gate->handle($this->context($payload, 'POST', '/os/app/providers', $here));
             try {
                 $gate->handle($this->context($payload, 'POST', '/os/app/providers', $there));
@@ -485,7 +486,7 @@ final class OsActingTest extends TestCase
                 $refused[] = $e->getMessage();
             }
         }
-        self::assertSame(array_fill(0, 3, 'Only an owner of this install opens this.'), $refused);
+        self::assertSame(array_fill(0, 4, 'Only an owner of this install opens this.'), $refused);
     }
 
     #[Test]

@@ -27,6 +27,7 @@ use Semitexa\Os\Application\Payload\Request\PromptsAppPayload;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProviderModelsPayload;
 use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Payload\Request\QueuesAppPayload;
 use Semitexa\Os\Application\Payload\Request\TerminalAppPayload;
@@ -103,7 +104,7 @@ final class OsOperatorSurfaceTest extends TestCase
     {
         foreach ([
             TerminalAppPayload::class, TerminalRunPayload::class, UpdatesAppPayload::class, QueuesAppPayload::class,
-            ProvidersAppPayload::class, ProviderConnectionSavePayload::class, ProviderConnectionActPayload::class,
+            ProvidersAppPayload::class, ProviderConnectionSavePayload::class, ProviderConnectionActPayload::class, ProviderModelsPayload::class,
         ] as $class) {
             self::assertTrue(is_a($class, OsOperatorSurfaceInterface::class, true), $class);
         }

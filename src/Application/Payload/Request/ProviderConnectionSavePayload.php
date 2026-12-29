@@ -37,7 +37,8 @@ final class ProviderConnectionSavePayload implements ValidatablePayloadInterface
     /** Each one is asked for at its provider before the connection is stored. */
     public const int MODELS_MAX = 10;
 
-    private const int KEY_MAX = 1000;
+    /** What can be a key: it goes out in a header. */
+    public const string A_KEY = '/^[\x21-\x7E]{1,1000}$/D';
 
     private string $id = '';
 
@@ -78,7 +79,7 @@ final class ProviderConnectionSavePayload implements ValidatablePayloadInterface
             }
         }
         // Whatever is wrong with it, nothing of it is said back.
-        if ($this->apiKey !== '' && preg_match('/^[\x21-\x7E]{1,' . self::KEY_MAX . '}$/D', $this->apiKey) !== 1) {
+        if ($this->apiKey !== '' && preg_match(self::A_KEY, $this->apiKey) !== 1) {
             $refused[] = [Refusal::NotAKey, []];
         }
 

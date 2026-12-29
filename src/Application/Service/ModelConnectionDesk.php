@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LlmRoutes;
+use Semitexa\Llm\Application\Service\ProviderModels;
 use Semitexa\Llm\Domain\Enum\LlmFailure;
 use Semitexa\Llm\Domain\Model\LlmProviderType;
 use Semitexa\Orm\Application\Service\Uuid7;
@@ -38,6 +39,9 @@ final class ModelConnectionDesk
     protected LlmProviderResolver $providers;
 
     #[InjectAsReadonly]
+    protected ProviderModels $models;
+
+    #[InjectAsReadonly]
     protected LlmRoutes $routes;
 
     /** @return list<ModelConnection> the one in use first */
@@ -61,20 +65,8 @@ final class ModelConnectionDesk
         $address = self::address($wanted->getAddress(), $type);
         $before = $wanted->getId() === '' ? null : $this->find($wanted->getId(), $wanted->getRevision());
         $routes = $this->routesOf($routes, $before, $wanted->getModels());
-        // The stored key was given for this provider at this address, and is sent nowhere else.
-        $keyed = $before !== null && $before->getProvider() === $type->name && $before->getAddress() === $address ? $before : null;
-        $key = $type->takesKey() ? $key : '';
-        $isNew = $key !== '';
-        if (($type->needsKey || $isNew || $keyed?->hasKey()) && $address !== '' && !ModelAddress::takesAKey($address)) {
-            throw new ModelConnectionRefusedException(Refusal::KeyOverHttp);
-        }
-        if (!$isNew) {
-            $key = match (true) {
-                $keyed !== null => $this->storedKey($keyed, $type),
-                $type->needsKey => throw new ModelConnectionRefusedException($before === null ? Refusal::NoKey : Refusal::KeyOfAnotherAddress),
-                default => '',
-            };
-        }
+        $isNew = $key !== '' && $type->takesKey();
+        [$key, $keyed] = $this->keyFor($type, $address, $before, $key);
 
         $next = new ModelConnection(
             id: $before?->getId() ?? Uuid7::generate(),
@@ -110,6 +102,29 @@ final class ModelConnectionDesk
             $isNew => 'key_changed',
             default => 'changed',
         }];
+    }
+
+    /**
+     * The models the provider of $wanted has for its key, before anything is stored: that of a stored connection too, as
+     * long as it is of that provider at that address.
+     *
+     * @param string $key '' = the stored one
+     * @return list<array{name: string, title: string}>|null null = the provider gives no list
+     * @throws ModelConnectionRefusedException
+     */
+    public function models(ModelConnection $wanted, #[\SensitiveParameter] string $key): ?array
+    {
+        $type = $this->type($wanted->getProvider());
+        $address = self::address($wanted->getAddress(), $type);
+        [$key] = $this->keyFor($type, $address, $wanted->getId() === '' ? null : $this->find($wanted->getId(), $wanted->getRevision()), $key);
+        $list = $this->models->of($type->name, $address, $key === '' ? null : $key);
+
+        return match ($list?->failure) {
+            null => $list?->models,
+            // What answers there has no such page: names are typed, as with a provider that gives no list.
+            LlmFailure::Unconfigured => null,
+            default => throw new ModelConnectionRefusedException(self::whyNot($list->failure, $type, $key)),
+        };
     }
 
     /**
@@ -206,12 +221,40 @@ final class ModelConnectionDesk
             return;
         }
 
-        throw new ModelConnectionRefusedException(match (true) {
-            $key !== '' || $refusal->failure !== LlmFailure::Unauthorized => Refusal::ofProvider($refusal->failure),
+        throw new ModelConnectionRefusedException(self::whyNot($refusal->failure, $type, $key), ['model' => $refusal->model]);
+    }
+
+    private static function whyNot(LlmFailure $failure, LlmProviderType $type, #[\SensitiveParameter] string $key): Refusal
+    {
+        return match (true) {
+            $key !== '' || $failure !== LlmFailure::Unauthorized => Refusal::ofProvider($failure),
             $type->takesKey() => Refusal::NoKey,
             // As an Ollama server behind a sign-in of its own does.
             default => Refusal::AsksForAKey,
-        }, ['model' => $refusal->model]);
+        };
+    }
+
+    /**
+     * The key the provider is asked with at $address: the one that was typed, else the stored one, which was given for
+     * this provider at this address and is sent nowhere else.
+     *
+     * @param ModelConnection|null $before as it is stored; null = it is not yet
+     * @return array{string, ModelConnection|null} '' = there is none, and it does without; and $before, where its key is good for this address
+     */
+    private function keyFor(LlmProviderType $type, string $address, ?ModelConnection $before, #[\SensitiveParameter] string $typed): array
+    {
+        $keyed = $before !== null && $before->getProvider() === $type->name && $before->getAddress() === $address ? $before : null;
+        $typed = $type->takesKey() ? $typed : '';
+        if (($type->needsKey || $typed !== '' || $keyed?->hasKey()) && $address !== '' && !ModelAddress::takesAKey($address)) {
+            throw new ModelConnectionRefusedException(Refusal::KeyOverHttp);
+        }
+
+        return [match (true) {
+            $typed !== '' => $typed,
+            $keyed !== null => $this->storedKey($keyed, $type),
+            $type->needsKey => throw new ModelConnectionRefusedException($before === null ? Refusal::NoKey : Refusal::KeyOfAnotherAddress),
+            default => '',
+        }, $keyed];
     }
 
     private function type(string $provider): LlmProviderType

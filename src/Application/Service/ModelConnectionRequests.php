@@ -55,7 +55,7 @@ final class ModelConnectionRequests
     {
         $words = OsWords::ofConsole();
         if (!$this->mayBeMadeBy($session)) {
-            return OsJsonAnswer::of($resource, 403, ['error' => $words->say('os.providers.refused.not-the-owner')]);
+            return $this->notTheirs($resource, $words);
         }
         $user = $this->admins->currentPrincipal($session)?->user;
         $now = new \DateTimeImmutable();
@@ -77,6 +77,29 @@ final class ModelConnectionRequests
         }
 
         return OsJsonAnswer::of($resource, 200, ['ok' => true, 'said' => $words->say($said, ['name' => $connection->getName()])] + $this->listed($words));
+    }
+
+    /**
+     * The models of a provider, for a person to choose from. Nothing is changed by the question, so no journal says it.
+     *
+     * @param \Closure(): (list<array{name: string, title: string}>|null) $ask
+     */
+    public function models(ResourceResponse $resource, ?SessionInterface $session, \Closure $ask): ResourceResponse
+    {
+        $words = OsWords::ofConsole();
+        if (!$this->mayBeMadeBy($session)) {
+            return $this->notTheirs($resource, $words);
+        }
+        try {
+            return OsJsonAnswer::of($resource, 200, ['ok' => true, 'models' => $ask()]);
+        } catch (ModelConnectionRefusedException $e) {
+            return $this->refused($resource, $e, $words);
+        }
+    }
+
+    private function notTheirs(ResourceResponse $resource, OsWords $words): ResourceResponse
+    {
+        return OsJsonAnswer::of($resource, 403, ['error' => $words->say('os.providers.refused.not-the-owner')]);
     }
 
     private function refused(ResourceResponse $resource, ModelConnectionRefusedException $e, OsWords $words): ResourceResponse
