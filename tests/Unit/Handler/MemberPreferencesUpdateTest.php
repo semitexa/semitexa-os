@@ -18,6 +18,7 @@ use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Platform\User\Domain\Model\UserAct;
 
 /**
  * Review, os#69: a member's shell reads GET /os/preferences, so a choice the POST refused was put
@@ -133,6 +134,26 @@ final class MemberPreferencesUpdateTest extends TestCase
         self::assertSame('', $prefs->all()['user_name'], 'the name beside it is not saved');
     }
 
+    /** The browser is the owner's then, and so is its zone: the user's calendar and plans would follow it. */
+    #[Test]
+    public function an_owner_acting_as_a_user_leaves_them_their_time_zone(): void
+    {
+        [$handler, $prefs] = self::handler(self::settings());
+        $this->signIn('mira', UserRole::Member);
+        self::assertTrue(self::post($handler, timezone: 'Europe/Kyiv')['ok']);
+
+        $this->signIn('mira', UserRole::Member, new UserAct('a', 'boss', 'mira', 'museum', 'x', new \DateTimeImmutable(), new \DateTimeImmutable('+1 hour')));
+        $refused = ['ok' => false, 'error' => "The time zone is the user's own: leave their account first."];
+        self::assertSame($refused, self::post($handler, theme: 'light', timezone: 'America/New_York'));
+        self::assertSame($refused, self::post($handler, timezone: 'Mars/Olympus'), 'whatever it is');
+        self::assertSame(['Europe/Kyiv', 'auto'], [$prefs->all()['timezone'], $prefs->all()['theme_mode']], 'nothing of either was written');
+        self::assertTrue(self::post($handler, theme: 'light')['ok'], 'the rest is what the owner came for');
+
+        $this->signIn('mira', UserRole::Member);
+        self::assertTrue(self::post($handler, timezone: 'America/New_York')['ok']);
+        self::assertSame('America/New_York', $prefs->all()['timezone'], 'she moved');
+    }
+
     #[Test]
     public function an_admin_still_renames_the_assistant(): void
     {
@@ -175,9 +196,9 @@ final class MemberPreferencesUpdateTest extends TestCase
         return [$handler, $prefs];
     }
 
-    private function signIn(string $id, UserRole $role): void
+    private function signIn(string $id, UserRole $role, ?UserAct $act = null): void
     {
-        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: 'museum', role: $role)));
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: 'museum', role: $role), $act));
     }
 
     private static function settings(): SettingsStoreInterface
