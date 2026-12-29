@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
-use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Api\Application\Service\OAuth\OAuthMetadataResponse;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
@@ -36,7 +35,7 @@ final class AgentAskHandler implements TypedHandlerInterface
 
     public function handle(AgentAskPayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $issuer = OAuthIssuer::for($this->request);
+        $issuer = $this->agents->issuer($this->request);
         if ($issuer === null) {
             return OAuthMetadataResponse::notFound($resource);
         }

@@ -6,7 +6,6 @@ namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
 use Semitexa\Os\Application\Service\OsAgentConnection;
 use Semitexa\Core\Request;
-use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\Config;
@@ -147,7 +146,7 @@ final class OsShellHandler implements TypedHandlerInterface
 
         // An application waiting for this person's word (OsAgentConnection): asked in a dialog.
         $asked = $session !== null && isset($this->agents)
-            ? $this->agents->dialog($session, isset($this->request) ? OAuthIssuer::for($this->request) : null, $principal, new \DateTimeImmutable(), $words)
+            ? $this->agents->dialog($session, isset($this->request) ? $this->agents->issuer($this->request) : null, $principal, new \DateTimeImmutable(), $words)
             : null;
         if ($asked !== null) {
             // Nobody else's page may frame the button that says yes.

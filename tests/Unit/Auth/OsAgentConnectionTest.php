@@ -27,15 +27,25 @@ use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
+use Semitexa\Os\Application\Handler\PayloadHandler\AgentAnswerHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\AgentAskHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\OsShellHandler;
+use Semitexa\Os\Application\Payload\Request\AgentAnswerPayload;
 use Semitexa\Os\Application\Payload\Request\AgentAskPayload;
+use Semitexa\Os\Application\Payload\Request\OsShellPayload;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
+use Semitexa\Os\Application\Resource\Response\OsShellResource;
+use Semitexa\Os\Application\Service\InputLayoutStore;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAgentConnection;
 use Semitexa\Os\Application\Service\OsAgentRedirect;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
+use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Domain\Enum\WindowMode;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
@@ -310,10 +320,7 @@ final class OsAgentConnectionTest extends TestCase
     #[Test]
     public function the_route_reads_the_query_as_it_was_sent(): void
     {
-        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
-        putenv('OAUTH_SERVER=on');
-        putenv('APP_URL=' . self::ISSUER);
-        try {
+        self::onTheSite(function (): void {
             foreach (['response_type=token&' . self::query() => 'twice', self::query() => ''] as $sent => $said) {
                 parse_str($sent, $parsed);
                 $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
@@ -324,11 +331,83 @@ final class OsAgentConnectionTest extends TestCase
                 $refusal = ($this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked'))['refusal'];
                 self::assertSame($said !== '', str_contains($refusal, 'twice'));
             }
+        });
+    }
+
+    /** The route takes the answer for the site of the store the project binds, as it took the request. */
+    #[Test]
+    public function the_route_sends_the_answer_from_the_site_that_was_asked(): void
+    {
+        self::assertSame('/os', $this->asksFor(['state' => 'x1']));
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $this->anna(), new \DateTimeImmutable()) ?? self::fail('nothing is asked');
+        $payload = new AgentAnswerPayload();
+        $payload->setAsked($dialog['id'] ?? self::fail($dialog['refusal']));
+        $payload->setAnswer('deny');
+
+        $url = self::onTheSite(function () use ($payload): ?string {
+            $request = new Request('POST', AgentAnswerPayload::PATH, ['Host' => 'clinic.example'], [], [], [], []);
+            $handler = $this->createWithDependencies(AgentAnswerHandler::class, [
+                'session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy(),
+                'admins' => $this->createWithDependencies(OsAdminSession::class),
+            ]);
+
+            return $this->address($handler->handle($payload, new ResourceResponse()));
+        });
+
+        $given = self::returned($url, self::CLAUDE);
+        self::assertSame(['access_denied', 'x1', self::ISSUER], [$given['error'] ?? null, $given['state'] ?? null, $given['iss'] ?? null]);
+    }
+
+    /** The desktop shows the question of the site the store names, and no other page may frame its button. */
+    #[Test]
+    public function the_desktop_asks_on_the_site_that_was_asked(): void
+    {
+        self::assertSame('/os', $this->asksFor([]));
+        $settings = $this->createStub(SettingsStoreInterface::class);
+        [$own, $site] = [new OsAuthPolicy(), new OsAuthPolicy()];
+        (new \ReflectionProperty($own, 'windowMode'))->setValue($own, WindowMode::Os);
+        $handler = $this->createWithDependencies(OsShellHandler::class, [
+            'session' => $this->session, 'agents' => $this->agents, 'authPolicy' => $own,
+            'request' => new Request('GET', '/os', ['Host' => 'clinic.example'], [], [], [], []),
+            'admins' => $this->createWithDependencies(OsAdminSession::class),
+            'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings]),
+            'inputLayouts' => $this->createWithDependencies(InputLayoutStore::class, ['settings' => $settings]),
+            // Nobody is signed in: no skills, whose manifest would take the whole project.
+            'skillScope' => $this->createWithDependencies(OsSkillScope::class, ['policy' => $site]),
+            'windowMode' => WindowMode::Web, 'bridgeUrl' => '',
+        ]);
+        $before = getenv('SEMITEXA_OS_ASSISTANT');
+        putenv('SEMITEXA_OS_ASSISTANT=off');
+        try {
+            $shell = self::onTheSite(static fn (): OsShellResource => $handler->handle(new OsShellPayload(), new OsShellResource()));
         } finally {
-            foreach ($before as $name => $value) {
-                putenv($value === false ? $name : $name . '=' . $value);
+            putenv($before === false ? 'SEMITEXA_OS_ASSISTANT' : 'SEMITEXA_OS_ASSISTANT=' . $before);
+        }
+
+        $asked = $shell->getRenderContext()['agentRequest'] ?? null;
+        self::assertIsArray($asked, 'nothing is asked');
+        self::assertSame(['', 'Claude', 'claude.ai'], [$asked['refusal'] ?? null, $asked['client'] ?? null, $asked['goesTo'] ?? null]);
+        self::assertSame('DENY', $shell->getHeaders()['X-Frame-Options'] ?? null);
+    }
+
+    /** Whoever asks it reads the site from the store: nothing but this service asks the framework's class. */
+    #[Test]
+    public function the_site_is_asked_of_one_place(): void
+    {
+        $asking = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            assert($file instanceof \SplFileInfo);
+            if ($file->getExtension() !== 'php') {
+                continue;
+            }
+            $source = file_get_contents($file->getPathname());
+            self::assertNotFalse($source, $file->getPathname());
+            if (str_contains($source, 'OAuthIssuer::for(')) {
+                $asking[] = $file->getFilename();
             }
         }
+
+        self::assertSame(['OsAgentConnection.php'], $asking);
     }
 
     /** It took the known one's name: the dialog says it is not known, and where the answer goes. */
@@ -510,16 +589,31 @@ final class OsAgentConnectionTest extends TestCase
      */
     private function asksFor(array $change): ?string
     {
-        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'APP_URL' => getenv('APP_URL')];
-        putenv('OAUTH_SERVER=on');
-        putenv('APP_URL=' . self::ISSUER);
-        try {
+        return self::onTheSite(function () use ($change): ?string {
             $sent = self::query($change);
             parse_str($sent, $parsed);
             $request = new Request('GET', '/oauth/authorize', ['Host' => 'clinic.example'], $parsed, [], ['query_string' => $sent], []);
             $handler = $this->createWithDependencies(AgentAskHandler::class, ['session' => $this->session, 'request' => $request, 'agents' => $this->agents, 'policy' => new OsAuthPolicy()]);
 
             return $this->address($handler->handle(new AgentAskPayload(), new ResourceResponse()));
+        });
+    }
+
+    /**
+     * With the clinic's address as the project states it, and the server on for the clinic alone: to the framework's own
+     * store, which knows no site here, there is no server.
+     *
+     * @template T
+     * @param \Closure(): T $do
+     * @return T
+     */
+    private static function onTheSite(\Closure $do): mixed
+    {
+        $before = ['OAUTH_SERVER' => getenv('OAUTH_SERVER'), 'TENANT_CLINIC_PUBLIC_DOMAIN' => getenv('TENANT_CLINIC_PUBLIC_DOMAIN')];
+        putenv('OAUTH_SERVER=clinic');
+        putenv('TENANT_CLINIC_PUBLIC_DOMAIN=clinic.example');
+        try {
+            return $do();
         } finally {
             foreach ($before as $name => $value) {
                 putenv($value === false ? $name : $name . '=' . $value);
