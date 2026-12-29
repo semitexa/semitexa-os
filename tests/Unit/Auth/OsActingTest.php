@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Api\Application\Db\MySQL\Repository\MachineCredentialRepository;
 use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
+use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\AuthResult;
@@ -395,6 +396,29 @@ final class OsActingTest extends TestCase
         self::assertSame([], $this->acts->acts(), 'neither was followed');
     }
 
+    /** The user's password is reset while the owner's page makes a token for an agent: nobody gets it, and its act is over. */
+    #[Test]
+    public function an_agent_s_token_made_while_the_user_s_password_is_reset_ends_with_its_act(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $issuer = $this->createWithDependencies(MachineCredentialIssuer::class, ['credentials' => $this->tokens]);
+        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'acts' => $this->acts, 'users' => $this->users, 'endpointInstalled' => true]);
+        $principal = $this->admins->currentPrincipal($there) ?? self::fail();
+        $this->users->update($principal->user->withPasswordHash('y'));
+
+        try {
+            $tokens->issue($principal->user, 'the agent', $principal->act ?? self::fail());
+            self::fail('the user has another password now');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('No token was made.', $e->getMessage());
+        }
+
+        $made = $this->tokens->findOwnedBy(self::ANNA);
+        self::assertSame([true], array_map(static fn (MachineCredential $token): bool => $token->isRevoked(), $made));
+        self::assertNull($this->acts->checkId((string) $made[0]->getActId(), new \DateTimeImmutable())->act);
+    }
+
     /** The list reads the latest acts: a live token older than all of them had no button and could not be taken back. */
     #[Test]
     public function a_live_token_is_listed_and_revoked_however_many_came_after_it(): void
@@ -770,6 +794,6 @@ final class ActConsoleUsers implements PlatformUserRepositoryInterface
     public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
     public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return array_values($this->all); }
     public function save(PlatformUser $user): void {}
-    public function update(PlatformUser $user): void {}
+    public function update(PlatformUser $user): void { $this->all[$user->getId()] = $user; }
     public function delete(string $id): void {}
 }

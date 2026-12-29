@@ -224,6 +224,10 @@ final class OsAgentConnection
                 return self::toldOfRefusal($whyNot, $request, $issuer);
             }
             $code = $this->codes->issue($request, $principal->user->getId(), $now);
+            if (!$this->tokens->isStill($principal->user)) {
+                // Nobody has seen the code, and nobody will: whoever said yes was let in with a password that is no more.
+                return self::toldOfRefusal('os.agent.why-not.no-account', $request, $issuer);
+            }
         } catch (OAuthAuthorizeError $e) {
             $this->refuse($session, self::INVALID, $e->getMessage());
 

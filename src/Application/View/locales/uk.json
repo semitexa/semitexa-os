@@ -428,6 +428,7 @@
   "settings.refused.no-such-token": "Такого токена у вас немає.",
   "settings.refused.no-tokens-here": "Тут токени доступу не створюють.",
   "settings.refused.no-tokens-on-site": "На цьому сайті токени доступу недоступні.",
+  "settings.refused.password-changed-meanwhile": "Пароль цього облікового запису щойно змінили або сам запис вимкнули. Токен не створено.",
   "settings.refused.token-days": "Оберіть, скільки днів діятиме токен: {{days}}.",
   "settings.refused.too-many-tokens": "У вас уже {{max}} чинних токенів. Спершу відкличте той, яким більше не користуєтеся.",
   "settings.refused.token-without-name": "Назвіть токен за агентом, який ним користуватиметься.",

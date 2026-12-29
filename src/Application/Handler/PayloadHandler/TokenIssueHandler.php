@@ -14,6 +14,7 @@ use Semitexa\Os\Application\Payload\Request\TokenIssuePayload;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Domain\Exception\TokenRefusedException;
 
 /**
  * Creates a personal access token for the signed-in account and answers it once: only its hash
@@ -48,7 +49,7 @@ final class TokenIssueHandler implements TypedHandlerInterface
 
         try {
             $issued = $this->tokens->issue($user, $payload->getName(), $principal->act, $payload->getDays());
-        } catch (\RuntimeException $e) {
+        } catch (TokenRefusedException $e) {
             return OsJsonAnswer::of($resource, 422, ['errors' => ['name' => [$e->getMessage()]]]);
         }
 

@@ -220,7 +220,8 @@ if(tform){
         box.appendChild(label); box.appendChild(code); box.hidden=false;
         tname.value=''; thint.textContent=say('token-created'); thint.className='hint ok';
       } else {
-        var errs=d.errors||{}, first=(errs.name&&errs.name[0])||d.error||say('token-not-created');
+        // What failed inside the server is said in our words: its own are in English and say nothing.
+        var errs=d.errors||{}, first=(errs.name&&errs.name[0])||(r.status<500&&d.error)||say('token-not-created');
         thint.textContent=first; thint.className='hint err';
       }
     }catch(err){ thint.textContent=say('token-not-created'); thint.className='hint err'; }

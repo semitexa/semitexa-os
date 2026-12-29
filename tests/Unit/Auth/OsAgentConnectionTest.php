@@ -186,6 +186,29 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame(0, $this->issued());
     }
 
+    /** The code of a yes that was on its way when the password was reset, and all codes were ended, is told to nobody. */
+    #[Test]
+    public function a_yes_given_with_a_password_that_is_no_more_gives_no_code_away(): void
+    {
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $user = $this->anna()->user;
+        $users->method('findById')->willReturnOnConsecutiveCalls($user, $user->withPasswordHash('y'), $user->withPasswordHash('y'));
+        (new \ReflectionProperty($tokens, 'users'))->setValue($tokens, $users);
+
+        $this->ask();
+        self::assertArrayHasKey('code', self::returned($this->answer($this->dialog(), true), self::CLAUDE), 'the account is as it was');
+
+        $this->ask();
+        $back = self::returned($this->answer($this->dialog(), true), self::CLAUDE);
+        self::assertSame(['error', 'error_description', 'state', 'iss'], array_keys($back));
+        self::assertSame('access_denied', $back['error']);
+
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        self::assertNull($this->answer($this->dialog(), true), 'an application nobody knows is not told at all');
+    }
+
     /** @return iterable<string, array{UserPrincipal|null, string, bool}> who, what they read, and whether another account would help */
     public static function whoCannot(): iterable
     {
