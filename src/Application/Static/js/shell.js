@@ -1707,12 +1707,13 @@
                 }
                 // Reconcile the wall-clock timezone once per session: the browser
                 // knows where the user actually is; time-aware skills and the
-                // planner's date anchor parse against this preference.
+                // planner's date anchor parse against this preference. An owner who acts
+                // as the user is somewhere else: the user's zone stays.
                 if (d && !S.tzSynced) {
                     S.tzSynced = true;
                     try {
                         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                        if (tz && tz !== d.timezone) post('/os/preferences', { timezone: tz });
+                        if (tz && tz !== d.timezone && !actsAs()) post('/os/preferences', { timezone: tz });
                     } catch (e) {}
                 }
                 if (changed) render();

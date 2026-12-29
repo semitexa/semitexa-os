@@ -136,7 +136,13 @@ final class OsPreferences
         if (trim($themeMode) !== '' && !in_array(strtolower(trim($themeMode)), self::THEME_MODES, true)) {
             return $this->say('theme', ['modes' => implode(', ', self::THEME_MODES)]);
         }
+        // An owner acting as the user leaves, and the user would go on in the owner's language and time zone.
+        $person = AuthContextStore::getUser();
+        $actedAs = $person instanceof UserPrincipal && $person->isActedAs();
         if (trim($timezone) !== '') {
+            if ($actedAs) {
+                return $this->say('timezone-is-theirs');
+            }
             try {
                 new \DateTimeZone(trim($timezone));
             } catch (\Exception) {
@@ -147,9 +153,7 @@ final class OsPreferences
             return $this->say('activity', ['activities' => implode(', ', self::CHILL_ACTIVITIES)]);
         }
         if (trim($locale) !== '') {
-            // An owner acting as the user leaves, and the user would go on in the owner's language.
-            $person = AuthContextStore::getUser();
-            if ($person instanceof UserPrincipal && $person->isActedAs()) {
+            if ($actedAs) {
                 return $this->say('language-is-theirs');
             }
             if (OsLanguages::listed($locale) === null) {
