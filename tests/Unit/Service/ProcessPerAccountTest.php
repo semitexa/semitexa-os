@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Event\EventDispatcherInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Service\ProcessRegistry;
@@ -228,17 +229,15 @@ final class ProcessPerAccountTest extends TestCase
     #[Test]
     public function a_process_that_completed_after_the_cap_read_it_stays_done(): void
     {
-        $registry = $this->registry();
-        $this->signIn('bohdan', UserRole::Member);
-        $bohdan = $registry->ofTheReporter();
-        $bohdan->begin('report', 'app', 'Report');
-        $read = $bohdan->find('report');
-        self::assertNotNull($read);
-        $bohdan->complete('report');
+        $bohdan = $this->twoOverTheCap(meanwhile: static fn (ProcessRegistry $bohdan): mixed => $bohdan->complete('oldest', 'all of it'));
 
-        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
+        $bohdan->begin('new', 'app', 'New');
 
-        self::assertSame('done', $bohdan->find('report')?->getStatus());
+        self::assertNull($this->onWrite, 'it completed between the read and the write');
+        $after = $bohdan->find('oldest');
+        self::assertNotNull($after);
+        self::assertSame('done', $after->getStatus());
+        self::assertSame('all of it', $after->getDetail());
     }
 
     /**
@@ -249,37 +248,61 @@ final class ProcessPerAccountTest extends TestCase
     #[Test]
     public function a_process_begun_again_after_the_cap_read_it_keeps_running(): void
     {
-        $registry = $this->registry();
-        $this->signIn('bohdan', UserRole::Member);
-        $bohdan = $registry->ofTheReporter();
-        $bohdan->begin('report', 'app', 'Report');
-        $this->orm->getAdapter()->execute("UPDATE os_process SET started_at = '2026-01-01 00:00:00', updated_at = '2026-01-01 00:00:00'");
-        $read = $bohdan->find('report');
-        self::assertNotNull($read);
-        $bohdan->begin('report', 'app', 'Report, again');
+        $bohdan = $this->twoOverTheCap(meanwhile: static fn (ProcessRegistry $bohdan): mixed => $bohdan->begin('oldest', 'app', 'Again'));
 
-        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
+        $bohdan->begin('new', 'app', 'New');
 
-        $after = $bohdan->find('report');
+        self::assertNull($this->onWrite, 'it began again between the read and the write');
+        $after = $bohdan->find('oldest');
         self::assertNotNull($after);
         self::assertSame('running', $after->getStatus());
-        self::assertSame('Report, again', $after->getTitle());
+        self::assertSame('Again', $after->getTitle());
     }
 
     /** The run the cap read, still live and never restarted, is the one it fails. */
     #[Test]
     public function the_run_the_cap_read_is_failed(): void
     {
+        $bohdan = $this->twoOverTheCap();
+
+        $bohdan->begin('new', 'app', 'New');
+
+        foreach (['oldest', 'older'] as $id) {
+            $p = $bohdan->find($id);
+            self::assertSame(['failed', 'Too many processes at once'], [$p?->getStatus(), $p?->getDetail()]);
+            self::assertNotNull($p?->getCompletedAt());
+        }
+        self::assertSame('running', $bohdan->find('live 1')?->getStatus());
+    }
+
+    /**
+     * An account that holds as many as it may and two more, as before the cap was there. They are failed one after the
+     * other, 'older' first, and $meanwhile runs once that one is.
+     *
+     * @param (\Closure(ProcessRegistry): mixed)|null $meanwhile
+     */
+    private function twoOverTheCap(?\Closure $meanwhile = null): ProcessRegistry
+    {
         $registry = $this->registry();
         $this->signIn('bohdan', UserRole::Member);
         $bohdan = $registry->ofTheReporter();
-        $bohdan->begin('report', 'app', 'Report');
-        $read = $bohdan->find('report');
-        self::assertNotNull($read);
+        $ids = ['oldest', 'older', ...array_map(static fn (int $n): string => 'live ' . $n, range(1, ProcessRegistry::MAX_LIVE_PER_ACCOUNT - 1))];
+        foreach ($ids as $second => $id) {
+            $at = sprintf('2099-01-01 00:00:%02d', $second);
+            $this->orm->getAdapter()->execute(
+                "INSERT INTO os_process (id, tenant_id, started_by, source, origin, title, status, started_at, updated_at)
+                 VALUES (:id, 'default', 'bohdan', 'app', 'external', :title, 'running', :began, :at)",
+                ['id' => 'default|bohdan|' . $id, 'title' => $id, 'began' => $at, 'at' => $at],
+            );
+        }
+        $this->onWrite = function () use ($bohdan, $meanwhile): void {
+            if ($bohdan->find('older')?->getStatus() === 'failed') {
+                $this->onWrite = null;
+                $meanwhile === null || $meanwhile($bohdan);
+            }
+        };
 
-        (new \ReflectionMethod(ProcessRegistry::class, 'failIfStillLive'))->invoke($bohdan, $read->getId(), $read->getStartedAt());
-
-        self::assertSame('failed', $bohdan->find('report')?->getStatus());
+        return $bohdan;
     }
 
     /**
@@ -343,9 +366,16 @@ final class ProcessPerAccountTest extends TestCase
 
     private OrmManager $orm;
 
+    /** Runs after every write: what another request did meanwhile. */
+    private ?\Closure $onWrite = null;
+
     private function registry(): ProcessRegistry
     {
-        $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
+        $events = $this->createStub(EventDispatcherInterface::class);
+        $events->method('dispatch')->willReturnCallback(function (): void {
+            $this->onWrite === null || ($this->onWrite)();
+        });
+        $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true), events: $events);
         $this->orm->getAdapter()->execute(
             'CREATE TABLE os_process (
                 id TEXT PRIMARY KEY, tenant_id TEXT, source TEXT NOT NULL, origin TEXT NOT NULL, title TEXT NOT NULL,
