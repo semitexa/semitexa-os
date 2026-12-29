@@ -28,7 +28,7 @@
             if (r.status === 401) { window.top.location.reload(); return; }
             var d = await r.json().catch(function () { return {}; });
             if (r.ok && d.url) { window.top.location.href = d.url; return; }
-            show(d.error || say('not-signed-in'));
+            show(whyNot(r.status, d, say('not-signed-in')));
         } catch (err) {
             show(say('no-answer'));
         }

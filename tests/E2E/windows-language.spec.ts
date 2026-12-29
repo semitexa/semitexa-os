@@ -220,6 +220,60 @@ test('Users names its columns, its filters and what became of a change in Ukrain
     expect(without(same, await inLatin(page))).toEqual([]);
 });
 
+/**
+ * tk-os-settings-says-the-servers-own-words: a person read "rate_limit" and "Internal Server Error", what the framework
+ * calls these for a program. What a handler of the console answers is a sentence for the person, and is shown.
+ */
+test('a refusal of the framework is told in the words of the window', async ({ page }) => {
+    const said = 'Сказано самим сайтом.';
+    const refusals = [
+        { status: 429, body: { error: 'rate_limit', message: 'Too many requests.', context: { retry_after: 60 } }, words: 'asked-too-often' },
+        { status: 500, body: { error: 'Internal Server Error', message: 'An unexpected error occurred.' }, words: '' },
+        { status: 403, body: { error: said }, words: null },
+    ];
+    const press = (selector: string) => page.locator(selector).click();
+    // The form of a new token, as whoever may hold one has it: the account of this run may not.
+    await page.route('**/os/app/settings', async (route) => {
+        const [its, script] = [await route.fetch(), '<script type="application/json" id="settings-names"'];
+        const html = await its.text();
+        const form = '<form id="token-form"><input id="token-name"><button id="create-token">+</button><p id="token-hint"></p></form><div id="token-once" hidden></div>';
+        await route.fulfill({ response: its, body: html.includes('id="token-form"') ? html : html.replace(script, form + script) });
+    });
+    const windows: { path: string; url: string; does: () => Promise<void>; hint: string; own: string }[] = [
+        { path: 'terminal', url: 'terminal/run', hint: '#out', own: 'not-run', does: async () => {
+            await page.locator('#cmd').fill((await page.locator('.chip').first().textContent())!);
+            await page.locator('#cmd').press('Enter');
+        } },
+        { path: 'prompts', url: 'prompts/save', hint: '#status', own: 'not-saved', does: async () => {
+            await press('.item >> nth=0');
+            await page.locator('#ta').fill('Новий.');
+            await press('#save');
+        } },
+        { path: 'settings', url: 'preferences', hint: '#hint', own: 'not-saved', does: async () => {
+            await page.locator('#user').fill('Хтось інший');
+            await press('#save');
+        } },
+        { path: 'settings', url: 'product-name', hint: '#product-name-hint', own: 'product-not-saved', does: () => press('#product-name-save') },
+        { path: 'settings', url: 'tokens', hint: '#token-hint', own: 'token-not-created', does: async () => {
+            await page.locator('#token-name').fill('Мій скрипт');
+            await press('#create-token');
+        } },
+    ];
+    for (const { path, url, does, hint, own } of windows) {
+        for (const { status, body, words } of refusals) {
+            await page.route(`**/os/${url}`, (route) => (route.request().method() === 'POST' ? json(route, body, status) : route.continue()));
+            await page.goto(`/os/app/${path}`, { waitUntil: 'load' });
+            const its = await page.locator('#app-words').evaluate((block) => JSON.parse(block.textContent!) as Record<string, string>);
+            const expected = words === null ? said : its[words || own];
+            expect(expected, `${url}: ${words || own}`).toMatch(/[А-Яа-яІіЇїЄє]{4}/);
+            await does();
+            await expect(page.locator(hint), `${url} ${status}`).toContainText(expected);
+            await expect(page.locator(hint), `${url} ${status}`).not.toContainText(/[A-Za-z_]{8,}/);
+            await page.unroute(`**/os/${url}`);
+        }
+    }
+});
+
 /** A site may word these texts itself: markup in one is shown as it is written. */
 test('a word of the site’s own is text, not markup', async ({ page }) => {
     await page.route('**/app-words.js*', async (route) => {

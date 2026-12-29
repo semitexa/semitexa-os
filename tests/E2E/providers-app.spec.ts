@@ -681,7 +681,7 @@ test('a form that is late keeps what was typed and says what there is now', asyn
     // Refused for a reason that is no change of the connection, it says that reason and nothing of a change.
     await page.route('**/os/app/providers/save', (route) => route.fulfill({ status: 429, json: {} }), { times: 1 });
     await save.click();
-    await expect(said).toHaveText('Too many requests in one hour. Try again later.');
+    await expect(said).toHaveText('Too many requests in a short time. Try again later.');
     await expect(title).toHaveText('Edit “E2E Main”');
 
     await ask(page, 'save', { id: main.id, revision: main.revision, name: 'E2E Theirs', provider: 'gemini', address, models: 'e2e-two', apiKey: '', routes: { chat: 'e2e-two' } });

@@ -109,7 +109,7 @@ async function send(text,last){
     // in the box until its own account is back; nor when it is too long as it is.
     var waits=status===401||status===409||status===422;
     stored=null;
-    flash(status===401?say('signed-out'):b.error||say(status?'not-saved':'offline',{status:status}),false,waits);
+    flash(whyNot(status,b,say(status?'not-saved':'offline',{status:status})),false,waits);
     if(!waits) rt=setTimeout(pump,5000);
     mark();
     return;

@@ -213,8 +213,8 @@ final class OsWordsTest extends TestCase
         foreach (['settings', 'notes', 'terminal', 'prompts', 'users', 'providers'] as $window) {
             $scripts = glob(self::SRC . "/Static/js/{$window}-*.js") ?: [];
             self::assertContains(self::SRC . "/Static/js/{$window}-app.js", $scripts);
-            $script = implode("\n", array_map(file_get_contents(...), $scripts));
-            preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
+            $script = implode("\n", array_map(file_get_contents(...), [self::SRC . '/Static/js/app-words.js', ...$scripts])); // whyNot() speaks for each of them
+            preg_match_all('/\bsay\(([^{)]*)/', (string) preg_replace('~^\s*//.*$~m', '', $script), $calls);
             preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $keys);
             foreach ($keys[1] as $key) {
                 $said[] = \array_key_exists("{$window}.script.{$key}", $en) ? "{$window}.script.{$key}" : "window.{$key}"; // its own first, as OsAppHead::words() has it

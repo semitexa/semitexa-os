@@ -99,9 +99,9 @@
     var r = await fetch('/os/prompts/save', {method:'POST',
       headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()}, body: JSON.stringify(body)});
     var d = await r.json();
-    // A session that has ended is refused with a code, a field that was not accepted by its own sentence.
-    if(r.status===401) d.error = say('signed-out');
-    else if(d.errors) d.error = Object.values(d.errors).flat()[0];
+    // A field that was not accepted is refused by its own sentence.
+    if(d.errors) d.error = Object.values(d.errors).flat()[0];
+    else if(!d.ok) d.error = whyNot(r.status, d, ''); // '': the button that was pressed knows its words
     return d;
   }
 
