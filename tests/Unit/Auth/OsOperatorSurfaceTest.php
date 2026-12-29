@@ -256,7 +256,9 @@ final class OsOperatorSurfaceTest extends TestCase
 
         $page = $login->handle(new OsLoginPayload(), new OsLoginResource());
 
-        self::assertSame([null, null], [$page->getRedirectUrl(), $page->getRenderContext()['notice'] ?? null], 'the form, and nothing said of an account');
+        $form = $page->getRenderContext();
+        self::assertSame(['/os/login', '/os', '', true], [$form['action'] ?? null, $form['next'] ?? null, $form['email'] ?? null, isset($form['csrfToken'], $form['words'])], 'the form');
+        self::assertSame([null, null], [$page->getRedirectUrl(), $form['notice'] ?? null], 'and nothing said of an account');
         self::assertSame('/os', $login->handle(new OsLoginPayload(), new OsLoginResource())->getRedirectUrl(), 'and the next look finds them');
     }
 
