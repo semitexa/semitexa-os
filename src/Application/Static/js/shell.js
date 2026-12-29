@@ -2198,12 +2198,13 @@
                     if (dir.includes('e')) w = Math.max(MIN_W, Math.min(w, lw - x));
                     if (dir.includes('s')) hh = Math.max(MIN_H, Math.min(hh, lh - y));
                     node.style.left = x + 'px'; node.style.top = y + 'px';
-                    // Only the axis being dragged changes: a window capped by a small layer keeps its
-                    // saved size on the other one (review, os#71).
-                    const saved = S.pos[id] || {};
+                    // Only the axis being dragged changes: a window that a small layer moved or capped keeps
+                    // its own place and size on the other one (review, os#71 and os#117).
                     if (sideways) node.style.width = w + 'px';
                     if (upright) node.style.height = hh + 'px';
-                    S.pos[id] = { x, y, w: sideways ? w : saved.w, h: upright ? hh : saved.h, ...pastEdge(x, y, w, hh) };
+                    const past = pastEdge(x, y, w, hh);
+                    S.pos[id] = Object.assign({ x, y }, S.pos[id],
+                        sideways && { x, w, pastRight: past.pastRight }, upright && { y, h: hh, pastBottom: past.pastBottom });
                 };
                 const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); ov.remove(); };
                 window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);

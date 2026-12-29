@@ -92,7 +92,8 @@ test('a window comes up whole on a lower screen, and goes back when there is roo
     await closeKeptWindows(page);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openLauncher(page);
-    await page.locator('.os-launcher-default [data-act="open-dialog"]').first().click();
+    // One low enough to have room under it here, whatever the launcher begins with.
+    await page.locator('.os-launcher-default [data-act="open-dialog"][data-skill="Notes"]').first().click();
     const win = page.locator('#wm-layer .os-win').first();
     await expect(win).toBeVisible({ timeout: 10_000 });
     // Read as it is placed: the opening animation scales the box.
@@ -105,9 +106,19 @@ test('a window comes up whole on a lower screen, and goes back when there is roo
         await page.mouse.move(bar.x + 40 + dx, bar.y + bar.height / 2 + dy, { steps: 20 }); // out of the bar by small ones
         await page.mouse.up();
     };
-    const lower = async (): Promise<void> => {
-        await page.setViewportSize({ width: 1000, height: 600 });
-        await expect.poll(async () => (await layer()).right).toBe(1000);
+    const screen = async (width: number, height: number): Promise<void> => {
+        await page.setViewportSize({ width, height });
+        await expect.poll(async () => (await layer()).right).toBe(width);
+        await page.waitForTimeout(100); // the frame that puts the windows in their places
+    };
+    const lower = () => screen(1000, 600);
+    const pull = async (dir: 'w' | 's', dx: number, dy: number): Promise<void> => {
+        const edge = (await win.locator('.os-win__rs[data-dir="' + dir + '"]').boundingBox())!;
+        const [x, y] = dir === 'w' ? [edge.x + edge.width / 2, edge.y + 20] : [edge.x + 20, edge.y + edge.height / 2];
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + dx, y + dy, { steps: 8 });
+        await page.mouse.up();
     };
 
     const placed = await place();
@@ -124,6 +135,17 @@ test('a window comes up whole on a lower screen, and goes back when there is roo
     expect(moved.bottom).toBeLessThanOrEqual((await layer()).bottom);
     await lower();
     await expect.poll(async () => (await place()).bottom).toBeLessThanOrEqual((await layer()).bottom);
+    // Made narrower here, it still goes back down where there is room: its height and its place there are not touched.
+    const risen = await place();
+    await pull('w', 20, 0);
+    expect(await place()).toMatchObject({ x: risen.x + 20, y: risen.y });
+    await screen(1280, 1000);
+    expect((await place()).y).toBe(moved.y);
+    await lower();
+    // Made lower from its bottom, it stays where it was seen: it does not follow its bottom down.
+    await pull('s', 0, -30);
+    await screen(1010, 600);
+    expect(await place()).toMatchObject({ y: risen.y, bottom: risen.bottom - 30 });
     // It moves from where it is seen, not from where it would be on the bigger screen.
     const seen = await place();
     await drag(-20, 0);
@@ -133,19 +155,30 @@ test('a window comes up whole on a lower screen, and goes back when there is roo
     await drag(0, 200);
     const left = await place();
     expect(left.bottom).toBeGreaterThan((await layer()).bottom);
-    await page.setViewportSize({ width: 1010, height: 600 });
-    await expect.poll(async () => (await layer()).right).toBe(1010);
+    await screen(1010, 600);
     expect((await place()).y).toBe(left.y);
-    // Made narrower there, it stays there too.
-    const edge = (await win.locator('.os-win__rs[data-dir="w"]').boundingBox())!;
-    await page.mouse.move(edge.x + edge.width / 2, edge.y + 20);
-    await page.mouse.down();
-    await page.mouse.move(edge.x + edge.width / 2 + 40, edge.y + 20, { steps: 8 });
-    await page.mouse.up();
+    // Made narrower there, it stays there too; also when that was done on a screen where all of it is seen.
+    await pull('w', 40, 0);
     expect((await place()).x).toBe(left.x + 40);
-    await page.setViewportSize({ width: 1000, height: 600 });
-    await expect.poll(async () => (await layer()).right).toBe(1000);
+    await lower();
     expect(await place()).toMatchObject({ x: left.x + 40, y: left.y });
+    await screen(1280, 1000);
+    expect((await place()).bottom).toBeLessThanOrEqual((await layer()).bottom);
+    await pull('w', 20, 0);
+    await lower();
+    expect(await place()).toMatchObject({ x: left.x + 60, y: left.y });
+    // A new height there is a new bottom edge, and that one is seen whole.
+    await screen(1280, 1000);
+    await pull('s', 0, -20);
+    await lower();
+    expect((await place()).bottom).toBeLessThanOrEqual((await layer()).bottom);
+    // So it is across.
+    await drag(1000 - (await place()).right + 100, 0);
+    expect((await place()).right).toBe(1100);
+    await screen(1280, 1000);
+    await pull('w', 20, 0);
+    await lower();
+    expect((await place()).right).toBe(1000);
 });
 
 /**
