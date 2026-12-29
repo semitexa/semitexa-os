@@ -95,7 +95,6 @@ final class OsPrivatePreferencesTest extends TestCase
 
         $this->signIn('olena', UserRole::Admin);
         self::assertSame('light', $prefs->themeMode());
-        self::assertSame('Operator', $prefs->userName());
         $prefs->setThemeMode('dark');
         self::assertSame('dark', $prefs->themeMode());
         $this->signIn('oksana', UserRole::Owner);
@@ -103,9 +102,16 @@ final class OsPrivatePreferencesTest extends TestCase
 
         foreach ([UserRole::Editor, UserRole::Member] as $role) {
             $this->signIn('anna', $role);
-            self::assertSame('', $prefs->userName(), $role->value . ' is not greeted by the operator\'s name');
             self::assertSame('auto', $prefs->themeMode());
         }
+
+        // How one person is called is nobody else's default (tk-os-greets-an-admin-by-the-name-kept-for-the-site).
+        foreach ([UserRole::Owner, UserRole::Admin, UserRole::Editor, UserRole::Member] as $role) {
+            $this->signIn('iryna', $role);
+            self::assertSame('', $prefs->userName(), $role->value . ' is not greeted by the operator\'s name');
+        }
+        AuthContextStore::clear();
+        self::assertSame('Operator', $prefs->userName(), 'on a desktop that asks nobody to sign in it is the name');
     }
 
     #[Test]
