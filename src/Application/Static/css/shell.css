@@ -111,6 +111,7 @@ body {
 .os-layoutitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: none; border-radius: 8px; background: transparent; color: var(--os-text-2); font-family: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .os-layoutitem:hover { background: rgba(var(--os-line-rgb),.12); color: var(--os-text); }
 .os-layoutitem.active { color: var(--os-text); }
+.os-layoutitem[aria-disabled="true"] { opacity: .55; cursor: default; }
 .os-layoutitem.active i { margin-left: auto; color: var(--accent); }
 .os-layoutitem__code { font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--os-text-faint); width: 22px; }
 .os-layoutmenu__hint { padding: 6px 10px 4px; border-top: 1px solid rgba(var(--os-line-rgb),.14); margin-top: 4px; font-family: var(--font-mono); font-size: 11px; color: var(--os-text-faint); }

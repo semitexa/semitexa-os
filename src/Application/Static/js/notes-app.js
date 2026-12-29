@@ -177,8 +177,13 @@ window.addEventListener('pagehide',flush);
 // The desktop signs out once what was typed is stored: after that nobody would take it (shell.js, signOut).
 document.addEventListener('os:leaving',function(e){e.detail.waits.push(settle());});
 async function settle(){
-  clearTimeout(st); wanted=t.value; pump();
-  while(going) await new Promise(function(done){setTimeout(done,50);});
+  do{
+    clearTimeout(st); wanted=t.value; pump();
+    // The desktop does not wait for ever: the browser asks then, as long as this is not stored.
+    if(going) document.documentElement.setAttribute('data-unsaved','');
+    await new Promise(function(done){setTimeout(done,50);});
+  }while(going||(stored!==null&&t.value!==stored));
+  mark();
 }
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='hidden') flush(); else{pump();look();}

@@ -137,6 +137,7 @@
             inputLayouts: normalizeInputLayouts(boot.inputLayouts), // see normalizeInputLayouts
             layoutMenu: false, // the topbar layout dropdown
             accountMenu: false, // that of the account
+            signingOut: false,
             titles: {},           // windows named after the record they show: dialog id => name
             chillApps: {}, // remembered leisure apps: activity => skill (synced from /os/preferences)
             launchQuery: '',      // Focus launcher type-to-filter text
@@ -309,7 +310,7 @@
                 + '<button class="os-accountbtn" data-act="account-menu" aria-expanded="' + S.accountMenu + '" title="' + esc(who.as) + '" aria-label="' + esc(t('account', 'Account') + ': ' + who.as) + '">' + ico('user-round', 16) + '</button>'
                 + (S.accountMenu
                     ? '<div class="os-layoutmenu os-accountmenu"><div class="os-accountmenu__who">' + t('signed_in_as', 'Signed in as') + '<b>' + esc(who.as) + '</b></div>'
-                        + '<button class="os-layoutitem" data-act="sign-out">' + ico('log-out', 15) + t('sign_out', 'Sign out') + '</button></div>'
+                        + '<button class="os-layoutitem" data-act="sign-out" aria-disabled="' + S.signingOut + '">' + ico('log-out', 15) + t('sign_out', 'Sign out') + '</button></div>'
                     : '')
                 + '</div>';
         }
@@ -320,18 +321,17 @@
             // Not on "Sign out": an Enter held down on the button would press that next.
             root.querySelector('.os-accountbtn')?.focus();
         }
-        let signingOut = false;
         // Left by a form, as one leaves a page: the browser asks about what a window has not saved. What a window saves by
         // itself goes first, since nobody takes it once the session has ended; a server that does not answer is not waited for.
         async function signOut() {
-            if (signingOut) return;
-            signingOut = true;
+            if (S.signingOut) return;
+            S.signingOut = true;
+            render();
             const waits = [];
             wmLayer.querySelectorAll('iframe').forEach((f) => {
                 try { f.contentDocument.dispatchEvent(new f.contentWindow.CustomEvent('os:leaving', { detail: { waits } })); } catch (err) { /* another origin (a web app) */ }
             });
             await Promise.race([Promise.allSettled(waits), new Promise((done) => { setTimeout(done, 5000); })]);
-            signingOut = false;
             const form = document.createElement('form');
             const token = document.createElement('input');
             form.method = 'post'; form.action = boot.signedIn.out; form.hidden = true;
@@ -340,6 +340,9 @@
             document.body.append(form);
             form.submit();
             form.remove();
+            // The page is still here when the browser asked and the person stays. Not at once: a second press of a double
+            // one would post again, and be refused, since the first has ended the session.
+            setTimeout(() => { S.signingOut = false; render(); }, 2000);
         }
         function topbarHTML() {
             const modes = ASSISTANT ? ['ambient','focus','chill'] : [];
@@ -2262,7 +2265,8 @@
         }
 
         // The windows and the graph lie beside the desktop, not in it, and a press inside a window's page only takes the focus away.
-        document.addEventListener('pointerdown', (e) => { if (!root.contains(e.target)) closeAccountMenu(); });
+        // On the click, once it has done its own: drawn anew at the press, a window's button would lose it.
+        document.addEventListener('click', (e) => { if (!e.composedPath().includes(root)) closeAccountMenu(); });
         window.addEventListener('blur', closeAccountMenu);
         wmLayer.addEventListener('click', (e) => {
             const t = e.target.closest('[data-act]'); if (!t) return;
