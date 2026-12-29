@@ -62,6 +62,9 @@ final class OsAgentConnection
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
 
+    #[InjectAsReadonly]
+    protected OsAuthPolicy $policy;
+
     /** The site the request is for; absent without tenancy. */
     #[InjectAsReadonly(optional: true)]
     protected TenantContextStoreInterface $tenants;
@@ -168,14 +171,14 @@ final class OsAgentConnection
 
     /**
      * The request, for the account the person signs in with next: a sign-out ends what waits, and this is put in its
-     * place after it. Null when there is nothing to carry over: it is not the request asked about, its time is up, or
-     * another account would change nothing. Its time goes on from when the application asked, and what was open for the
-     * account before answers it no more.
+     * place after it. Null when there is nothing to carry over: it is not the request asked about or its time is up,
+     * which the desktop then says, or another account would change nothing. Its time goes on from when the application
+     * asked, and what was open for the account before answers it no more.
      */
     public function forAnotherAccount(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, string $id, \DateTimeImmutable $now): ?OsAgentRequestSegment
     {
-        $segment = $session->getPayload(OsAgentRequestSegment::class);
-        if ($issuer === null || $id === '' || !hash_equals($segment->getId(), $id)) {
+        $segment = $this->askedAbout($session, $issuer, $id);
+        if ($segment === null || $issuer === null) {
             return null;
         }
         try {
@@ -205,13 +208,8 @@ final class OsAgentConnection
      */
     public function answer(SessionInterface $session, ?string $issuer, ?UserPrincipal $principal, string $id, bool $allowed, \DateTimeImmutable $now): ?string
     {
-        $segment = $session->getPayload(OsAgentRequestSegment::class);
-        if ($issuer === null || $id === '' || !hash_equals($segment->getId(), $id)) {
-            // A request that came since stays, to be asked about; this one is not it.
-            if ($segment->getQuery() === '') {
-                $this->refuse($session, self::GONE);
-            }
-
+        $segment = $this->askedAbout($session, $issuer, $id);
+        if ($segment === null || $issuer === null) {
             return null;
         }
         try {
@@ -314,15 +312,32 @@ final class OsAgentConnection
         };
     }
 
+    /** What waits, when it is the request with this $id. One that came since stays; where none does, the desktop says so. */
+    private function askedAbout(SessionInterface $session, ?string $issuer, string $id): ?OsAgentRequestSegment
+    {
+        $segment = $session->getPayload(OsAgentRequestSegment::class);
+        if ($issuer !== null && $id !== '' && hash_equals($segment->getId(), $id)) {
+            return $segment;
+        }
+        if ($segment->getQuery() === '') {
+            $this->refuse($session, self::GONE);
+        }
+
+        return null;
+    }
+
     /**
      * Whether another account could say yes here: the request waits on then, for the person to sign in with one. The
-     * app's root site has none of its own, only owners sign in there ({@see SiteAccess}).
+     * app's root site has none of its own, only owners sign in there ({@see SiteAccess}). A browser that is not asked to
+     * sign in has no page to do it on.
      */
     private function anotherAccountHelps(?string $whyNot): bool
     {
         $site = isset($this->tenants) ? $this->tenants->tryGet() : null;
 
-        return $whyNot === self::OTHER_SITE && ($site === null || !TenantContextAccess::isDefault($site));
+        return $whyNot === self::OTHER_SITE
+            && ($site === null || !TenantContextAccess::isDefault($site))
+            && (!isset($this->policy) || $this->policy->isRequired());
     }
 
     /** @throws OAuthAuthorizeError it no longer holds: its client is gone, or the site's address changed */

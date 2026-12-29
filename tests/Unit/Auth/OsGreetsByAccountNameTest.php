@@ -6,6 +6,7 @@ namespace Semitexa\Os\Tests\Unit\Auth;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -40,55 +41,55 @@ final class OsGreetsByAccountNameTest extends TestCase
      * The real OsAdminSession::seedUserName over a real OsPreferences, with only
      * the settings store faked — that store is an interface, OsPreferences is
      * final, and a test that re-implemented the seeding would have passed with
-     * the production code deleted.
+     * the production code deleted. Nobody is signed in yet on the request, as when
+     * it runs: a name kept for that request would be the site's.
      *
-     * @return array<string, string> what was written to the store
+     * @param array<string, string> $names what is kept before: by the account's id, '' for the site
+     * @return array<string, string> what is kept then
      */
-    private function seed(PlatformUser $user, string $existing): array
+    private function seed(PlatformUser $user, array $names = []): array
     {
-        $written = [];
-
-        $store = new class ($existing, $written) implements SettingsStoreInterface {
-            /** @param array<string, string> $written */
-            public function __construct(private string $existing, private array &$written) {}
-
-            public function get(string $moduleKey, string $key): mixed
-            {
-                if (array_key_exists($key, $this->written)) {
-                    return $this->written[$key];
-                }
-
-                return $key === 'user_name' && $this->existing !== '' ? $this->existing : null;
-            }
-
-            public function set(string $moduleKey, string $key, mixed $value): void
-            {
-                $this->written[$key] = (string) $value;
-            }
-
-            public function getForUser(string $moduleKey, string $key, string $userId): mixed { return $this->get($moduleKey, $key); }
-            public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void { $this->set($moduleKey, $key, $value); }
-            public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool { return false; }
-            public function getAll(string $moduleKey): array { return $this->written; }
-            public function getAllForUser(string $moduleKey, string $userId): array { return $this->written; }
-            public function remove(string $moduleKey, string $key): void { unset($this->written[$key]); }
-            public function removeForUser(string $moduleKey, string $key, string $userId): void { $this->remove($moduleKey, $key); }
-            public function has(string $moduleKey, string $key): bool { return $this->get($moduleKey, $key) !== null; }
-            public function hasForUser(string $moduleKey, string $key, string $userId): bool { return $this->has($moduleKey, $key); }
-        };
+        $store = $this->createStub(SettingsStoreInterface::class);
+        $store->method('get')->willReturnCallback(static function (string $module, string $key) use (&$names): ?string {
+            return $names[$key === 'user_name' ? '' : $key] ?? null;
+        });
+        $store->method('getForUser')->willReturnCallback(static function (string $module, string $key, string $account) use (&$names): ?string {
+            return $key === 'user_name' ? $names[$account] ?? null : null;
+        });
+        $store->method('set')->willReturnCallback(static function (string $module, string $key, string $value) use (&$names): void {
+            $names[''] = $value;
+        });
+        $store->method('setForUser')->willReturnCallback(static function (string $module, string $key, string $value, string $account) use (&$names): void {
+            self::assertSame('user_name', $key);
+            $names[$account] = $value;
+        });
 
         $prefs = $this->createWithDependencies(OsPreferences::class, ['settings' => $store]);
         $session = $this->createWithDependencies(OsAdminSession::class, ['preferences' => $prefs]);
+        $before = AuthContextStore::getUser();
+        AuthContextStore::clear();
+        try {
+            (new \ReflectionMethod(OsAdminSession::class, 'seedUserName'))->invoke($session, $user);
+        } finally {
+            if ($before !== null) {
+                AuthContextStore::setUser($before);
+            }
+        }
 
-        (new \ReflectionMethod(OsAdminSession::class, 'seedUserName'))->invoke($session, $user);
-
-        return $written;
+        return $names;
     }
 
     #[Test]
     public function a_signed_in_account_lends_the_console_its_display_name(): void
     {
-        $this->assertSame('Тарас', $this->seed($this->user('Тарас', 'taras@example.com'), '')['user_name'] ?? null);
+        $this->assertSame(['u1' => 'Тарас'], $this->seed($this->user('Тарас', 'taras@example.com')));
+    }
+
+    /** The one kept for the site is another person's: it neither stands in for theirs nor is changed. */
+    #[Test]
+    public function the_name_somebody_left_for_the_site_does_not_leave_the_account_without_its_own(): void
+    {
+        $this->assertSame(['' => 'Оператор', 'u1' => 'Тарас'], $this->seed($this->user('Тарас', 'taras@example.com'), ['' => 'Оператор']));
     }
 
     #[Test]
@@ -96,7 +97,7 @@ final class OsGreetsByAccountNameTest extends TestCase
     {
         // getDisplayName() already falls back to the email, so the console has
         // something to say either way.
-        $this->assertSame('editor@example.com', $this->seed($this->user('', 'editor@example.com'), '')['user_name'] ?? null);
+        $this->assertSame(['u1' => 'editor@example.com'], $this->seed($this->user('', 'editor@example.com')));
     }
 
     #[Test]
@@ -105,13 +106,13 @@ final class OsGreetsByAccountNameTest extends TestCase
         // set-user-name is how someone says what to call them. Re-applying the
         // account's name on every sign-in would quietly undo that on the next
         // visit.
-        $this->assertSame([], $this->seed($this->user('Тарас', 'taras@example.com'), 'Тарасику'));
+        $this->assertSame(['u1' => 'Тарасику'], $this->seed($this->user('Тарас', 'taras@example.com'), ['u1' => 'Тарасику']));
     }
 
     #[Test]
     public function signing_in_survives_an_identity_with_no_name_at_all(): void
     {
-        $this->assertSame([], $this->seed($this->user('', ''), ''));
+        $this->assertSame([], $this->seed($this->user('', '')));
     }
 
     #[Test]

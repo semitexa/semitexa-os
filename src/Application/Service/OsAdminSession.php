@@ -275,7 +275,13 @@ final class OsAdminSession
     {
         $principal = $this->currentPrincipal($session);
 
-        return $principal !== null && SiteAccess::allows($principal->user, $this->site()) ? $principal : null;
+        return $principal !== null && $this->isLetInHere($principal->user) ? $principal : null;
+    }
+
+    /** Whether an account may use this site; {@see current()} is signed in here or on another one. */
+    public function isLetInHere(PlatformUser $user): bool
+    {
+        return SiteAccess::allows($user, $this->site());
     }
 
     private function site(): ?TenantContextInterface
@@ -349,19 +355,8 @@ final class OsAdminSession
         // container-managed and this is the only thing here that needs it, so
         // taking it as a property would make every construction of the session
         // service drag it along.
-        $prefs = $this->preferences ?? new OsPreferences();
-
-        if ($prefs->userName() !== '') {
-            return;
-        }
-
-        try {
-            $prefs->setUserName($user->getDisplayName());
-        } catch (\InvalidArgumentException) {
-            // getDisplayName() falls back to the email, so this only fires for
-            // an identity with neither. Signing in must not fail over a
-            // greeting.
-        }
+        // getDisplayName() falls back to the email; an identity with neither is given no name.
+        ($this->preferences ?? new OsPreferences())->introduce($user->getId(), $user->getDisplayName());
     }
 
     /** Signing out while acting as a user ends the act, and only that. */

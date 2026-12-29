@@ -407,6 +407,15 @@ final class OsPreferences
         return $this->all();
     }
 
+    /** Call $account by $name until they say otherwise. Whose it is has to be named: while one signs in the request is nobody's, and a name kept then would be the site's. */
+    public function introduce(string $account, string $name): void
+    {
+        $clean = $this->cleanName($name);
+        if ($clean !== null && $this->settings()->getForUser(self::MODULE, self::KEY_USER_NAME, $account) === null) {
+            $this->settings()->setForUser(self::MODULE, self::KEY_USER_NAME, $clean, $account);
+        }
+    }
+
     private function store(string $key, string $name): void
     {
         $clean = $this->cleanName($name);
@@ -419,8 +428,9 @@ final class OsPreferences
 
     private function rawString(string $key): string
     {
+        // The name kept for the site before each person had their own is one person's: nobody else is called by it.
         $value = in_array($key, self::PERSONAL, true)
-            ? OsPersonalSetting::read($this->settings(), self::MODULE, $key)
+            ? OsPersonalSetting::read($this->settings(), self::MODULE, $key, sharedDefault: $key !== self::KEY_USER_NAME)
             : $this->settings()->get(self::MODULE, $key);
 
         return is_string($value) ? $value : '';

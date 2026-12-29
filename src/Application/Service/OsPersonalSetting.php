@@ -28,7 +28,8 @@ final class OsPersonalSetting
     public const string DESKTOP = 'os/shell';
 
     /**
-     * @param bool $sharedDefault whether the owner and admins fall back to the site's value
+     * @param bool $sharedDefault whether the owner and admins fall back to the site's value; not for what is one person's
+     *   only, as a name is
      */
     public static function read(SettingsStoreInterface $settings, string $module, string $key, bool $sharedDefault = true): mixed
     {

@@ -57,8 +57,10 @@ use Semitexa\Os\Domain\Contract\OsOperatorSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
 use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Os\Pipeline\OsAdminGate;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
+use Semitexa\Platform\User\Domain\Enum\SignInState;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\PlatformUi\Application\Console\Command\Skins\ExplainPromptCommand;
@@ -236,6 +238,28 @@ final class OsOperatorSurfaceTest extends TestCase
             self::assertSame($ours ? null : "You are signed in as {$user->getEmail()}, but that account belongs to another site. Sign in with an account of this site.", $notice);
             self::assertSame($ours ? null : 'no-store', $page->getHeaders()['Cache-Control'] ?? null, 'the page names an account');
         }
+    }
+
+    /** The registry was away for the first look and back for the second: a user of this site read that they belong to another. */
+    #[Test]
+    public function an_account_that_could_not_be_read_for_a_moment_is_of_no_other_site(): void
+    {
+        $user = self::user(UserRole::Admin, 'museum');
+        $registry = $this->createStub(SignInRegistry::class);
+        $registry->method('check')->willReturnOnConsecutiveCalls(SignInState::Unavailable, SignInState::Live, SignInState::Live);
+        $admins = $this->admins($user, self::site('museum'));
+        (new \ReflectionProperty($admins, 'signIns'))->setValue($admins, $registry);
+        $session = self::session();
+        $segment = $session->getPayload(OsAdminSessionSegment::class);
+        $segment->setSignInHandle('handle');
+        $login = $this->createWithDependencies(OsLoginHandler::class, ['session' => $session, 'admins' => $admins, 'policy' => self::policy('1')]);
+
+        $page = $login->handle(new OsLoginPayload(), new OsLoginResource());
+
+        $form = $page->getRenderContext();
+        self::assertSame(['/os/login', '/os', '', true], [$form['action'] ?? null, $form['next'] ?? null, $form['email'] ?? null, isset($form['csrfToken'], $form['words'])], 'the form');
+        self::assertSame([null, null], [$page->getRedirectUrl(), $form['notice'] ?? null], 'and nothing said of an account');
+        self::assertSame('/os', $login->handle(new OsLoginPayload(), new OsLoginResource())->getRedirectUrl(), 'and the next look finds them');
     }
 
     /** The Terminal posted to /os/skill, which knows only web and ui skills: every command was "Unknown skill". */

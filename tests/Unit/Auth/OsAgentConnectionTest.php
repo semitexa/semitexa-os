@@ -204,11 +204,11 @@ final class OsAgentConnectionTest extends TestCase
         $this->ask();
         $back = self::returned($this->answer($this->dialog(), true), self::CLAUDE);
         self::assertSame(['error', 'error_description', 'state', 'iss'], array_keys($back));
-        self::assertSame(['access_denied', 'Your password or your account was changed while you answered. Start the connection again in the application.'], [$back['error'], $back['error_description']]);
+        self::assertSame(['access_denied', 'The password or the account was changed while you answered. Start the connection again in the application.'], [$back['error'], $back['error_description']]);
 
         $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
         self::assertNull($this->answer($this->dialog(), true), 'an application nobody knows is not told at all');
-        self::assertStringStartsWith('Your password or your account was changed', $this->refusal(), 'the person is');
+        self::assertStringStartsWith('The password or the account was changed', $this->refusal(), 'the person is');
     }
 
     /** The request waits no more by then and nobody got its code, so the application hears that it failed here. */
@@ -342,8 +342,8 @@ final class OsAgentConnectionTest extends TestCase
 
             return $pack;
         };
-        $toApplications = array_filter($read('en'), static fn (string $key): bool => str_starts_with($key, 'agent.why-not.'), ARRAY_FILTER_USE_KEY);
-        self::assertCount(7, $toApplications);
+        $toApplications = array_filter($read('en'), static fn (string $key): bool => str_starts_with($key, 'agent.why-not.') || $key === 'agent.refused.failed', ARRAY_FILTER_USE_KEY);
+        self::assertCount(8, $toApplications);
         self::assertSame($toApplications, preg_grep('/^[\x20\x21\x23-\x5B\x5D-\x7E]+$/', $toApplications));
 
         $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
@@ -709,6 +709,75 @@ final class OsAgentConnectionTest extends TestCase
         self::assertNull($admins->current($this->session), 'nobody is signed in: the sign-in page has a form');
         self::assertNotSame('', $this->session->getPayload(OsAgentRequestSegment::class)->getQuery());
         self::assertSame([['ended_reason' => ActingAsUser::ENDED_BY_ACTOR]], array_map(static fn (array $row): array => ['ended_reason' => $row['ended_reason']], $this->orm->getAdapter()->execute('SELECT ended_reason FROM platform_user_act')->rows));
+    }
+
+    /** The switch signed them out, and the sign-in page of a browser that needs none sent them back: signed out, and the request gone. */
+    #[Test]
+    public function no_other_account_is_offered_where_nobody_is_asked_to_sign_in(): void
+    {
+        [$boss, $admins] = $this->consoleOf(new PlatformUser(id: '01900000-0000-7000-8000-000000000001', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $admins->signIn($this->session, $boss);
+        $policy = new OsAuthPolicy();
+        (new \ReflectionProperty($this->agents, 'policy'))->setValue($this->agents, $policy);
+        $this->asksFor([]);
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+        self::assertTrue($this->agents->dialog($this->session, self::ISSUER, $admins->currentPrincipal($this->session), new \DateTimeImmutable())['another'] ?? null);
+
+        (new \ReflectionProperty($policy, 'windowMode'))->setValue($policy, WindowMode::Os);
+        self::assertFalse($policy->isRequired());
+
+        self::assertSame('/os', $this->chooses($admins, $id, AgentAnswerPayload::SWITCH));
+        self::assertSame('boss@cloud.test', $admins->current($this->session)?->getEmail(), 'nobody is signed out');
+        $dialog = $this->agents->dialog($this->session, self::ISSUER, $admins->currentPrincipal($this->session), new \DateTimeImmutable()) ?? [];
+        self::assertSame([false, 'access_denied'], [$dialog['another'] ?? null, self::returned(is_string($dialog['back'] ?? null) ? $dialog['back'] : null, self::CLAUDE)['error']]);
+    }
+
+    /** Allow and Deny said it already; this button brought back an empty desktop, without a word. */
+    #[Test]
+    public function another_account_for_a_request_closed_in_another_tab_is_told_that_it_is_closed(): void
+    {
+        [$boss, $admins] = $this->consoleOf(new PlatformUser(id: '01900000-0000-7000-8000-000000000001', email: 'boss@cloud.test', passwordHash: 'x', displayName: 'Boss', role: UserRole::Owner));
+        $admins->signIn($this->session, $boss);
+        $this->asksFor([]);
+        $id = $this->session->getPayload(OsAgentRequestSegment::class)->getId();
+        $this->chooses($admins, $id, AgentAnswerPayload::CLOSE);
+
+        self::assertSame('/os', $this->chooses($admins, $id, AgentAnswerPayload::SWITCH));
+
+        self::assertSame('boss@cloud.test', $admins->current($this->session)?->getEmail());
+        self::assertStringStartsWith('This request is no longer open.', $this->refusal());
+
+        // One that came since is asked about, and nothing is said of the one before.
+        $this->asksFor([]);
+        self::assertSame('/os', $this->chooses($admins, $id, AgentAnswerPayload::SWITCH));
+        self::assertSame(['', false], [$this->session->getPayload(OsAgentRequestSegment::class)->getRefusal(), $this->session->getPayload(OsAgentRequestSegment::class)->getQuery() === '']);
+    }
+
+    /** Without tenancy there is no root site to be on, and an account of another one is still not of this. */
+    #[Test]
+    public function without_tenancy_another_account_may_be_the_one(): void
+    {
+        $agents = $this->createWithDependencies(OsAgentConnection::class, array_map(
+            fn (string $name): mixed => (new \ReflectionProperty($this->agents, $name))->getValue($this->agents),
+            ['validator' => 'validator', 'codes' => 'codes', 'tokens' => 'tokens'],
+        ));
+        $clients = $this->createWithDependencies(OAuthClientRepository::class, ['orm' => $this->orm]);
+        $clients->save(new OAuthClient(self::ROOTS, 'default', 'Claude', [self::CLAUDE], $this->now));
+        $agents->ask($this->session, self::ISSUER, self::query(['client_id' => self::ROOTS]), $this->now);
+
+        $dialog = $agents->dialog($this->session, self::ISSUER, $this->anna(), $this->now) ?? [];
+
+        self::assertStringContainsString('belongs to this site', is_string($dialog['whyNot'] ?? null) ? $dialog['whyNot'] : '');
+        self::assertTrue($dialog['another'] ?? null);
+    }
+
+    /** A registered application is asked about by the name it gave itself, and hears nothing that it did not ask the person for. */
+    #[Test]
+    public function an_application_nobody_knows_has_no_way_back_offered(): void
+    {
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+
+        self::assertFalse($this->dialog()['told'] ?? null);
     }
 
     /** On the app's root site only owners sign in, and none of them is an account of a site. */
