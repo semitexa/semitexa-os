@@ -142,8 +142,9 @@ final class UserSaveAction implements UiFormSubmitActionInterface, UiFormFieldsI
             if ($email === $user->getEmail()) {
                 $this->users->update($status !== $user->getStatus() ? $changed->withStatus($status) : $changed);
             } else {
-                // Two writes, since a status is never stored with an email: one refused takes the other back.
-                $this->orm->getTransactionManager()->run(function () use ($changed, $email, $visitor, $status, $user): void {
+                // Two writes, since a status is never stored with an email: one refused takes the other back. Ended
+                // by the database (another account stored at once), both are run again: nested, neither can be alone.
+                $this->orm->getTransactionManager()->runWithRetry(function () use ($changed, $email, $visitor, $status, $user): void {
                     $stored = $this->emails->change($changed, $email, $visitor, new \DateTimeImmutable());
                     if ($status !== $user->getStatus()) {
                         $this->users->update($stored->withStatus($status));

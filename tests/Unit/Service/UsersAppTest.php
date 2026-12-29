@@ -29,6 +29,7 @@ use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\Application\Service\Uuid7;
 use Semitexa\Orm\Exception\StaleAggregateException;
+use Semitexa\Orm\Exception\DeadlockException;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Platform\User\Application\Service\AccountEmail;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
@@ -65,6 +66,9 @@ final class UsersAppTest extends TestCase
 
     /** A write of this status finds the row changed. */
     private ?UserStatus $stale = null;
+
+    /** @var list<PlatformUser> each ends one write that switches off, and is the account as it stands then, all taken back */
+    private array $deadlocks = [];
 
     /** @var list<array{object, ?UserStatus}> what the packages that keep something for an account were told, and its status by then */
     private array $told = [];
@@ -325,15 +329,7 @@ final class UsersAppTest extends TestCase
     #[Test]
     public function an_email_is_changed_for_someone_else_and_told_in_their_journal(): void
     {
-        foreach ([
-            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
-            'CREATE TABLE platform_user_password_reset (token_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, used_at DATETIME NULL)',
-        ] as $sql) {
-            $this->orm->getAdapter()->execute($sql);
-        }
-        $id = '01900000-0000-7000-8000-00000000000a';
-        $this->orm->getAdapter()->execute("INSERT INTO platform_user (id, tenant_id) VALUES (:id, 'museum')", ['id' => Uuid7::toBytes($id)]);
-        $this->users[$id] = new PlatformUser(id: $id, email: 'anna@clients.invalid', passwordHash: 'x', displayName: 'Anna', tenantId: 'museum', role: UserRole::Member);
+        $id = $this->anna();
         $this->signIn('a');
         $save = $this->action(new UserSaveAction());
         $values = ['displayName' => 'Anna K.', 'email' => ' Anna@Museum.test', 'role' => 'member', 'status' => 'active'];
@@ -376,6 +372,32 @@ final class UsersAppTest extends TestCase
         self::assertCount(3, $this->updated);
     }
 
+    /** Of two accounts stored at once the database may end one save: it is run again, the email as well as the status. */
+    #[Test]
+    public function an_email_and_a_status_the_database_ended_for_another_save_are_saved_again(): void
+    {
+        $id = $this->anna();
+        $before = $this->users[$id];
+        $this->signIn('a');
+        $save = $this->action(new UserSaveAction());
+        $off = self::context(['displayName' => 'Anna', 'email' => 'anna@museum.test', 'role' => 'member', 'status' => 'disabled'], $id, ['shownEmail' => 'anna@clients.invalid']);
+        $emails = fn (): array => $this->orm->getAdapter()->execute("SELECT detail FROM platform_user_security_event WHERE kind = 'email_changed'")->fetchAll();
+
+        $this->deadlocks = array_fill(0, 3, $before);
+        try {
+            $save->handle($off);
+            self::fail('ended every time it is no save');
+        } catch (DeadlockException) {
+            self::assertSame([[], $before, []], [$this->deadlocks, $this->users[$id], $emails()], 'tried three times, and nothing of it is left');
+        }
+
+        $this->deadlocks = [$before, $before];
+        self::assertTrue($save->handle($off)->accepted);
+        self::assertSame([], $this->deadlocks);
+        self::assertSame(['anna@museum.test', UserStatus::Disabled], [$this->users[$id]->getEmail(), $this->users[$id]->getStatus()]);
+        self::assertSame([['detail' => '{"from":"anna@clients.invalid","to":"anna@museum.test","by":"a"}']], $emails(), 'told once');
+    }
+
     /** Review, os#72: the form knew only active and disabled, so an unconfirmed account could not be renamed. */
     #[Test]
     public function an_unconfirmed_account_is_renamed_and_stays_unconfirmed(): void
@@ -413,6 +435,22 @@ final class UsersAppTest extends TestCase
         $payload->setRef($id);
 
         return $handler->handle($payload, new UsersAppResource());
+    }
+
+    /** An account whose email may be changed: the row its journal and its reset links are kept by. */
+    private function anna(): string
+    {
+        foreach ([
+            'CREATE TABLE platform_user (id BLOB PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL DEFAULT "active")',
+            'CREATE TABLE platform_user_password_reset (token_hash CHAR(64) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, used_at DATETIME NULL)',
+        ] as $sql) {
+            $this->orm->getAdapter()->execute($sql);
+        }
+        $id = '01900000-0000-7000-8000-00000000000a';
+        $this->orm->getAdapter()->execute("INSERT INTO platform_user (id, tenant_id) VALUES (:id, 'museum')", ['id' => Uuid7::toBytes($id)]);
+        $this->users[$id] = new PlatformUser(id: $id, email: 'anna@clients.invalid', passwordHash: 'x', displayName: 'Anna', tenantId: 'museum', role: UserRole::Member);
+
+        return $id;
     }
 
     /**
@@ -501,6 +539,10 @@ final class UsersAppTest extends TestCase
     {
         if ($this->stale !== null && $user->getStatus() === $this->stale) {
             throw new StaleAggregateException('changed meanwhile');
+        }
+        if ($user->getStatus() === UserStatus::Disabled && $this->deadlocks !== []) {
+            $this->users[$user->getId()] = array_shift($this->deadlocks);
+            throw new DeadlockException('Deadlock found when trying to get lock');
         }
         $this->updated[] = $user;
         $this->users[$user->getId()] = $user;
