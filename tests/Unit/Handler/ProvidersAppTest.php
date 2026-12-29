@@ -206,7 +206,9 @@ final class ProvidersAppTest extends TestCase
             new \ReflectionProperty($provider, $property)->setValue($provider, '');
         }
 
-        self::assertSame($expected, array_map(static fn (array $one): array => [$one['name'], $one['inUse'], $one['said'], $one['replace']], $this->page('boss')['settings'] ?? []));
+        $settings = $this->page('boss')['settings'] ?? null;
+        self::assertIsArray($settings);
+        self::assertSame($expected, array_map(static fn (array $one): array => [$one['name'], $one['inUse'], $one['said'], $one['replace']], $settings));
     }
 
     /** A kind that no installed package connects is shown, and there is nothing to press. */
