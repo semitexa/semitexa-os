@@ -136,6 +136,7 @@
             cue: null, busy: false, dialogs: [], dialogsOpen: null, pos: {}, webApps: [],
             inputLayouts: normalizeInputLayouts(boot.inputLayouts), // see normalizeInputLayouts
             layoutMenu: false, // the topbar layout dropdown
+            accountMenu: false, // that of the account
             titles: {},           // windows named after the record they show: dialog id => name
             chillApps: {}, // remembered leisure apps: activity => skill (synced from /os/preferences)
             launchQuery: '',      // Focus launcher type-to-filter text
@@ -300,6 +301,34 @@
                 + opt('auto', 'monitor', t('theme_auto', 'Auto'))
                 + '</div>';
         }
+        // As whom one is signed in, and the way out of it.
+        function accountHTML() {
+            const who = boot.signedIn;
+            if (!who) return '';
+            return '<div class="os-accountswitch">'
+                + '<button class="os-accountbtn" data-act="account-menu" aria-haspopup="true" aria-expanded="' + S.accountMenu + '" title="' + esc(who.as) + '" aria-label="' + esc(t('account', 'Account') + ': ' + who.as) + '">' + ico('user-round', 16) + '</button>'
+                + (S.accountMenu
+                    ? '<div class="os-layoutmenu os-accountmenu"><div class="os-accountmenu__who">' + t('signed_in_as', 'Signed in as') + '<b>' + esc(who.as) + '</b></div>'
+                        + '<button class="os-layoutitem" data-act="sign-out">' + ico('log-out', 15) + t('sign_out', 'Sign out') + '</button></div>'
+                    : '')
+                + '</div>';
+        }
+        function toggleAccountMenu(open) {
+            S.accountMenu = open;
+            render();
+            root.querySelector('.os-accountswitch [data-act="' + (open ? 'sign-out' : 'account-menu') + '"]')?.focus();
+        }
+        // Left by a form, as one leaves a page: the browser asks about what a window has not saved.
+        function signOut() {
+            const form = document.createElement('form');
+            const token = document.createElement('input');
+            form.method = 'post'; form.action = boot.signedIn.out; form.hidden = true;
+            token.type = 'hidden'; token.name = '_csrf'; token.value = csrfToken();
+            form.append(token);
+            document.body.append(form);
+            form.submit();
+            form.remove();
+        }
         function topbarHTML() {
             const modes = ASSISTANT ? ['ambient','focus','chill'] : [];
             const labels = { ambient: t('mode_ambient', 'Chat'), focus: t('mode_focus', 'Focus'), chill: t('mode_chill', 'Chill') };
@@ -313,7 +342,7 @@
                 + (modes.length ? '<div class="os-modeswitch">' + btns + '</div>' : '')
                 + '<div class="os-topbar__right">' + layoutSwitchHTML() + themeSwitchHTML()
                 + (IS_OPERATOR ? '<button class="os-xray-toggle' + (S.xray?' active':'') + '" data-act="xray" aria-pressed="' + (S.xray ? 'true' : 'false') + '" title="' + esc(t('xray_label', ' X-Ray').trim()) + '" aria-label="' + esc(t('xray_label', ' X-Ray').trim()) + '">' + ico('scan-eye',16) + '<span class="os-xray-toggle__label">' + esc(t('xray_label', ' X-Ray').trim()) + '</span></button>' : '')
-                + '</div></header>';
+                + accountHTML() + '</div></header>';
         }
 
         // "Good evening, Olena": the name only where the server gave one.
@@ -1182,6 +1211,7 @@
             // search or the chat: remember where it stands, so it can be put back below.
             // Not into another mode: a window that opens there wants no keyboard over it.
             const at = document.activeElement;
+            const ofAccount = at?.closest('.os-accountswitch') ? at.dataset.act : '';
             const typing = S.mode === drawn && ['launcher-input', 'intent-input'].includes(at?.id) ? { id: at.id, from: at.selectionStart, to: at.selectionEnd } : null;
             // The mode kept for a reload has been read, or the reload was declined and one is elsewhere by now.
             if (S.mode !== drawn) history.replaceState(null, '');
@@ -1202,6 +1232,7 @@
             const form = document.getElementById('we-backdrop');
             if (form && S.nodeEditor.form) form.replaceWith(S.nodeEditor.form); else if (form) S.nodeEditor.form = form;
             if (S.nodeEditor?.form?.contains(at)) at.focus();
+            if (ofAccount) root.querySelector('.os-accountswitch [data-act="' + ofAccount + '"]')?.focus();
             drawIcons();
             const li = document.getElementById('launcher-input');
             if (li && li.value) filterLauncher(S.launchQuery);
@@ -2231,6 +2262,7 @@
         root.addEventListener('click', (e) => {
             // A click anywhere outside the layout switch closes its dropdown.
             if (S.layoutMenu && !e.target.closest('.os-layoutswitch')) { S.layoutMenu = false; render(); }
+            if (S.accountMenu && !e.target.closest('.os-accountswitch')) { S.accountMenu = false; render(); }
             // Click the modal backdrop (not its panel) closes the node editor.
             if (e.target.id === 'we-backdrop') { S.nodeEditor = null; render(); return; }
             // The popover's backdrop lies over the button that adds: a press there is for the popover's node.
@@ -2241,6 +2273,8 @@
             if (act === 'mode') { if (!ASSISTANT) return; S.mode = t.dataset.mode; blip(620); if (S.mode === 'ambient') { S.proactiveUnseen = 0; S._focusInput = TYPES; } if (S.mode === 'focus') S._focusLauncher = TYPES; render(); if (S.mode === 'focus' || S.mode === 'chill') { fetchDialogs().then(render); if (S.mode === 'focus') fetchWebApps().then(render); if (S.mode === 'chill') watchProcesses(); } if (S.mode === 'ambient') refreshHistory(); }
             else if (act === 'xray') { if (!IS_OPERATOR) return; S.xray = !S.xray; blip(700); render(); }
             else if (act === 'theme-mode') { setThemeMode(t.dataset.mode); blip(640); render(); }
+            else if (act === 'account-menu') { blip(620); toggleAccountMenu(!S.accountMenu); }
+            else if (act === 'sign-out') signOut();
             else if (act === 'layout-menu') { S.layoutMenu = !S.layoutMenu; blip(620); render(); }
             else if (act === 'set-layout') { S.layoutMenu = false; setInputLayout(t.dataset.code); blip(700); render(); }
             else if (act === 'ambient-view') {
@@ -2326,6 +2360,7 @@
                 if (e.key === 'Enter') { e.preventDefault(); openFirstLauncherMatch(); }
                 else if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; filterLauncher(''); }
             }
+            else if (S.accountMenu && e.key === 'Escape' && e.target.closest('.os-accountswitch')) { e.preventDefault(); toggleAccountMenu(false); }
             else if (e.target.closest('.os-nodepop, .os-nedit')) {
                 if (e.key === 'Escape') { e.preventDefault(); S.nodePop = S.nodeEditor = null; render(); }
                 else if (e.key === 'Enter' && ['pop-title', 'we-add-title'].includes(e.target.id)) { e.preventDefault(); if (S.nodePop) popAdd(); else weaveAddNode(); }

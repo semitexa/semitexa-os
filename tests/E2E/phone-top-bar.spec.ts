@@ -31,7 +31,7 @@ test('every control of the top bar is within reach on a phone, in both languages
                     controls.forEach((control, i) => {
                         const [box, name] = [boxes[i], control.getAttribute('aria-label') || control.title || control.textContent];
                         const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-                        if (box.left < 0 || box.right > edge) wrong.push(`${name} is past the edge`);
+                        if (box.left < 4 || box.right > edge - 4) wrong.push(`${name} is ${Math.round(box.right - edge)} px past the edge, or at it`);
                         if (box.width < 24 || box.height < 24) wrong.push(`${name} is too small to touch`);
                         if (top === null || !control.contains(top)) wrong.push(`${name} lies under something`);
                         if (control.scrollWidth > control.clientWidth + 1) wrong.push(`${name} does not hold its text`);
