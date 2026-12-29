@@ -429,13 +429,22 @@ test('a key goes by itself only to the provider and the address it was typed for
     await expect(said).toHaveText(other);
     await expect(spoken).toHaveText(other);
     await kind.press('Tab');
+    for (const [what, back] of [['End', KEY], ['x', `${KEY}x`], ['Backspace', KEY], ['Backspace', KEY.slice(0, -1)], ['ControlOrMeta+a', KEY.slice(0, -1)], ['Delete', ''], ['ControlOrMeta+z', KEY.slice(0, -1)]]) {
+        await key.press(what); // mended, taken out and brought back, it is the same key
+        await expect(key).toHaveValue(back);
+    }
+    await key.press('Tab');
+    await expect(said).toHaveText(other);
     await kind.selectOption({ label: 'Google Gemini' }); // back where it was typed: it is asked again
+    await expect(said).toHaveText(/^There is no list of models\. The provider does not accept this key\./);
+    await key.fill(KEY);
+    await key.press('Tab');
     await expect(rows).toHaveCount(2);
     await where.fill(`${address}/v1`);
     await where.press('Tab');
     await expect(said).toHaveText(other);
     await expect(rows).toHaveCount(0);
-    expect(sent.map((one) => [one.provider, one.address])).toEqual([['gemini', address], ['gemini', address]]);
+    expect(sent.map((one) => [one.provider, one.address, one.apiKey])).toEqual([KEY, KEY.slice(0, -1), KEY].map((one) => ['gemini', address, one]));
 
     // Pressed, it is meant: also when the same is asked once more.
     await kind.selectOption({ label: 'OpenAI-compatible' });
@@ -444,7 +453,14 @@ test('a key goes by itself only to the provider and the address it was typed for
     await kind.selectOption({ label: 'Google Gemini' });
     await kind.selectOption({ label: 'OpenAI-compatible' });
     await expect(rows).toHaveCount(2);
-    expect(sent.slice(2).map((one) => [one.provider, one.address, one.apiKey])).toEqual(Array(2).fill(['openai_compatible', `${address}/v1`, KEY]));
+    expect(sent.slice(3).map((one) => [one.provider, one.address, one.apiKey])).toEqual(Array(2).fill(['openai_compatible', `${address}/v1`, KEY]));
+
+    // Another key, typed for the place that stands there now, is asked with at once.
+    await where.fill(address);
+    await key.fill(WRONG_KEY);
+    await key.press('Tab');
+    await expect(said).toHaveText(/^There is no list of models\./);
+    expect(sent.slice(5).map((one) => [one.address, one.apiKey])).toEqual([[address, WRONG_KEY]]);
 
     // A service that may need no key is not asked before it is known whether there is one, and can be.
     await key.fill('');
@@ -479,6 +495,32 @@ test('a list that is asked for a connection that changed meanwhile says so, and 
     await expect(hint('models')).toHaveText(/^Names, one to a line/);
     await save.click();
     await expect(note).toHaveText('“E2E Main” is saved.');
+});
+
+test('a change from elsewhere that comes to light while the form is saved is not saved over without a word', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { card, save, cancel, hint, said } = parts(page);
+    const now = await page.locator('#providers-data').evaluate((data) => JSON.parse(data.textContent!).connections);
+    const theirs = now.map((one: Shown) => ({ ...one, revision: one.revision + 1 }));
+    let tell = () => {};
+    let refuse = () => {};
+    const [changed, refused] = [new Promise<void>((done) => { tell = done; }), new Promise<void>((done) => { refuse = done; })];
+    const revisions: number[] = [];
+    await page.route('**/os/app/providers/models', async (route) => { await changed; await route.fulfill({ status: 409, json: { error: 'It was changed.', connections: theirs, settings: [] } }); });
+    await page.route('**/os/app/providers/save', async (route) => { revisions.push(route.request().postDataJSON().revision); await refused; await route.fulfill({ status: 422, json: { error: 'Too many.', errors: { models: ['Too many.'] } } }); });
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(said).toHaveText('Asking the provider for its models…');
+    await save.click();
+    tell();
+    await expect(said).toHaveText('');
+    refuse();
+    await expect(hint('models')).toHaveText('Too many.');
+    await save.click();
+    await expect.poll(() => revisions).toHaveLength(2);
+    expect(revisions[1]).toBe(revisions[0]); // the site is still told which one was seen, and says that it is not there any more
+    await expect(save).toBeEnabled();
+    await cancel.click();
 });
 
 test('a list that comes late is nobody’s, and a long one is looked through', async ({ page }) => {

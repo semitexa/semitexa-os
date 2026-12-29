@@ -78,7 +78,10 @@ window.OsProviderModels = function (o) {
         o.told(hint, isText ? question : isMeant(question) ? '' : o.say('models-key-of-another'));
         return question;
     }
-    by('apiKey').addEventListener('input', function () { meant = place(); });
+    // A key is another one when it takes the place of all that stood there: one that is mended, brought back by undo or filled in by the browser is not.
+    by('apiKey').addEventListener('beforeinput', function (e) {
+        if (e.inputType.indexOf('insert') === 0 && this.selectionStart === 0 && this.selectionEnd === this.value.length) meant = place();
+    });
     ['provider', 'apiKey', 'address'].forEach(function (id) {
         by(id).addEventListener('input', function () { stale(); isTyped = true; });
         by(id).addEventListener('change', function () { if (!isAsked) ask(); });
@@ -90,5 +93,5 @@ window.OsProviderModels = function (o) {
     find.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); }); // it looks for a model, and saves nothing
     again.addEventListener('click', function () { if (!isAsking) ask(true); });
 
-    return { ask: ask, stale: stale, mark: mark, leave: function () { empty(); offer(false); } };
+    return { ask: ask, stale: stale, mark: mark, leave: function () { empty(); offer(false); meant = ''; } };
 };

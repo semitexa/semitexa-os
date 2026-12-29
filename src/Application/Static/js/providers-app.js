@@ -176,7 +176,8 @@
         a.why = open.id ? say('changed-meanwhile', { now: [open.name, fact(open)].concat(ofTasks(open)).join(' · ') }) : say('gone-meanwhile');
     }
     var models = OsProviderModels({ field: by('models'), names: function () { return modelsOf(by('models').value); }, question: question, send: send, say: say, tell: tell, told: told,
-        meanwhile: function (a) { meanwhile(a); suited(); if (!a.errors.apiKey) tell(by('form-hint'), a.why, 'err'); } });
+        // While it is being saved the answer to that says it: with this one taken over, the next save would go over the change without a word.
+        meanwhile: function (a) { if (form.inert) return; meanwhile(a); suited(); if (!a.errors.apiKey) tell(by('form-hint'), a.why, 'err'); } });
     data.types.forEach(function (t) { var o = el('option', '', t.title); o.value = t.name; by('provider').append(o); });
     by('add').addEventListener('click', function () { edit({}, 'provider'); });
     by('cancel').addEventListener('click', close);
