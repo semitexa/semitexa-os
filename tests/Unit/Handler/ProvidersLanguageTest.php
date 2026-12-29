@@ -90,7 +90,14 @@ final class ProvidersLanguageTest extends TestCase
 
     private static function script(): string
     {
-        return file_get_contents(self::OS . 'Static/js/providers-app.js') . "\n" . file_get_contents(self::OS . 'Static/js/providers-models.js');
+        $scripts = '';
+        foreach (['app', 'models'] as $name) {
+            $script = file_get_contents(self::OS . "Static/js/providers-$name.js");
+            self::assertIsString($script);
+            $scripts .= $script;
+        }
+
+        return $scripts;
     }
 
     #[Test]

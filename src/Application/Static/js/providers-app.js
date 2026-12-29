@@ -12,11 +12,12 @@
     // The double-submit CSRF token, as every window sends it.
     function csrfToken() { var m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/); return m ? decodeURIComponent(m[1]) : ''; }
 
-    async function send(url, body) {
+    // isWanted: nobody may be waiting for the answer any more. The list it brings may be older then than the one that is shown.
+    async function send(url, body, isWanted) {
         try {
             var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrfToken() }, body: JSON.stringify(body) });
             var d = await r.json().catch(function () { return {}; });
-            if (Array.isArray(d.connections)) { data.connections = d.connections; data.settings = d.settings || data.settings; draw(); }
+            if (Array.isArray(d.connections) && (!isWanted || isWanted())) { data.connections = d.connections; data.settings = d.settings || data.settings; draw(); }
             var why = r.status === 401 ? say('signed-out') : r.status === 429 ? say('asked-too-often') : d.error || say('not-done');
             return { ok: r.ok && d.ok === true, said: d.said, models: d.models, errors: d.errors || {}, why: why, listed: Array.isArray(d.connections) };
         } catch (e) { return { ok: false, errors: {}, why: say('no-answer') }; }

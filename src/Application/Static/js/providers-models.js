@@ -56,8 +56,9 @@ window.OsProviderModels = function (o) {
         isAsked = isAsking = true;
         offer(isOffered); // a form that opens with a list on its way does not show the button for a moment
         o.tell(hint, o.say('models-asking'));
-        var a = await o.send('/os/app/providers/models', question);
-        if (mine !== turn) return;
+        var isMine = function () { return mine === turn; };
+        var a = await o.send('/os/app/providers/models', question, isMine);
+        if (!isMine()) return;
         isAsking = false;
         var list = a.ok && a.models || [], wrong = Object.values(a.errors)[0];
         if (a.listed) o.meanwhile(a);

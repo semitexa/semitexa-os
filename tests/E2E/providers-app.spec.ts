@@ -260,9 +260,10 @@ test('of a provider of the settings the site says seven things, and a key is non
 
 /** Its card and its form say that there is a key and since when, and that is all there is of it. */
 async function holdsNoKey(at: Page | FrameLocator): Promise<void> {
-    const { card, key, hint, cancel } = parts(at);
+    const { card, key, hint, rows, cancel } = parts(at);
     await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
     await expect(key).toHaveValue('');
+    await expect(rows).toHaveCount(2); // the list it was asked for with that key has come
     await expect(hint('apiKey')).toHaveText(/^The key was set .+ Leave this empty to keep it\.$/);
     expect(await at.locator('html').evaluate((html, secret) => html.outerHTML.includes(secret), KEY)).toBe(false);
     await cancel.click();
@@ -516,6 +517,25 @@ test('a list that comes late is nobody’s, and a long one is looked through', a
     await expect(models).toHaveValue('e2e-typed\ne2e-10');
     await key.fill('');
     await cancel.click();
+});
+
+test('what comes for a form that was left does not put an older list over the one that is shown', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { card, cards, cancel, title } = parts(page);
+    const there = await cards.count();
+    let answer = () => {};
+    const late = new Promise<void>((done) => { answer = done; });
+    await page.route('**/os/app/providers/models', async (route) => { await late; await route.fulfill({ status: 404, json: { error: 'It is gone.', connections: [], settings: [] } }); });
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(title).toHaveText('Edit “E2E Main”');
+    await cancel.click();
+    const came = page.waitForResponse('**/os/app/providers/models');
+    answer();
+    await (await came).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done))); // and has been read
+    await expect(cards).toHaveCount(there);
+    await expect(card('E2E Main')).toBeVisible();
 });
 
 test('one of two is chosen, and removing one says what is used after it', async ({ page }) => {
