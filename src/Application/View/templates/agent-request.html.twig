@@ -12,13 +12,21 @@
             <p role="alert">{{ asked.whyNot }}</p>
         {% else %}
             <p>{{ w['works-as-you'] }}</p>
-            {% if asked.account %}<p>{{ w.account }} <b>{{ asked.account }}</b></p>{% endif %}
         {% endif %}
+        {% if asked.account %}<p>{{ w.account }} <b>{{ asked.account }}</b></p>{% endif %}
         <p>{{ asked.whyNot ? w['is-at'] : w['answer-goes-to'] }} <b>{{ asked.goesTo }}</b></p>
         {% if not asked.verified %}
             <p class="os-question__warn">{{ w.unknown }}{% if not asked.whyNot %} {{ w['unknown-care'] }}{% endif %}</p>
         {% endif %}
-        {% if asked.whyNot %}
+        {% if asked.another %}
+        <form method="post" action="/os/agent" class="os-question__actions">
+            {{ csrf_field() }}
+            <input type="hidden" name="asked" value="{{ asked.id }}">
+            {% if asked.told %}<button name="answer" value="deny">{{ w.back }}</button>{% endif %}
+            <button name="answer" value="close" data-agent-deny autofocus>{{ w.close }}</button>
+            <button name="answer" value="switch" class="is-primary">{{ w['other-account'] }}</button>
+        </form>
+        {% elseif asked.whyNot %}
         <form method="dialog" class="os-question__actions">
             {% if asked.back %}<a href="{{ asked.back }}" rel="noreferrer">{{ w.back }}</a>{% endif %}
             <button autofocus>{{ w.close }}</button>

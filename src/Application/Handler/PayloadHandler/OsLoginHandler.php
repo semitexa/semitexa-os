@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Os\Application\Service\OsWords;
 
 /**
  * Renders the sign-in form — or gets out of the way when there is nothing to
@@ -59,6 +60,9 @@ final class OsLoginHandler implements TypedHandlerInterface
             return $resource->setRedirect($console);
         }
 
+        // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
+        $elsewhere = $this->admins->current($this->sessionOrNull());
+
         return $resource
             ->withForm(
                 action: $this->policy->loginPath(),
@@ -68,7 +72,7 @@ final class OsLoginHandler implements TypedHandlerInterface
             )
             ->withEmail('')
             ->withError(null)
-            ->withNotice(null)
+            ->withNotice($elsewhere === null ? null : OsWords::ofVisitor()->say('os.login.other-site', ['email' => $elsewhere->getEmail()]))
             ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 
