@@ -185,9 +185,10 @@ class OsPersonalTokens
 
     /**
      * Whether the account is as $user, read when this request was let in, has it: a new password and a switch-off raise
-     * its credential version. Asked once something that acts as the account is stored. A reset, a switch-off and a deletion
-     * change the account first and end all that is stored then, once: what was stored too late for that finds the account
-     * changed here. So it has to be stored for good by then, which is not so within a transaction of the caller's.
+     * its credential version. Asked once something that acts as the account is stored. A reset and a switch-off change the
+     * account first and end all that is stored then, once: what was stored too late for that finds the account changed
+     * here. So it has to be stored for good by then, which is not so within a transaction of the caller's. A deletion may
+     * not be seen here yet; an account that is gone is refused at each use of the token.
      */
     public function isStill(PlatformUser $user): bool
     {

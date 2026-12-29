@@ -41,10 +41,14 @@ final class OsAgentConnection
 
     private const string GONE = 'os.agent.refused.gone';
 
+    private const string FAILED = 'os.agent.refused.failed';
+
     /** The check refused it: what it said goes with it. */
     private const string INVALID = 'os.agent.refused.request';
 
     private const string OTHER_SITE = 'os.agent.why-not.other-site';
+
+    private const string CHANGED = 'os.agent.why-not.changed';
 
     #[InjectAsReadonly]
     protected OAuthAuthorizeRequestValidator $validator;
@@ -234,7 +238,12 @@ final class OsAgentConnection
             }
             if (!$still) {
                 // Nobody has seen the code, and nobody will: whoever said yes was let in with a password that is no more.
-                return self::toldOfRefusal('os.agent.why-not.no-account', $request, $issuer);
+                // With one they have changed themselves they are still here to read it.
+                if (!self::isKnown($request)) {
+                    $this->refuse($session, self::CHANGED);
+                }
+
+                return self::toldOfRefusal(self::CHANGED, $request, $issuer);
             }
         } catch (OAuthAuthorizeError $e) {
             $this->refuse($session, self::INVALID, $e->getMessage());
@@ -269,9 +278,9 @@ final class OsAgentConnection
     {
         FallbackErrorLogger::log('An application was not connected: its code could not be made, or the account not be read after it', ['error' => $why->getMessage(), 'exception' => $why::class]);
         if (self::isKnown($request)) {
-            return OAuthAuthorizeError::toClient('server_error', 'The connection could not be made. Start it again in the application.', $request)->redirectUrl($issuer);
+            return OAuthAuthorizeError::toClient('server_error', OsWords::shippedEnglish(self::FAILED), $request)->redirectUrl($issuer);
         }
-        $this->refuse($session, self::GONE);
+        $this->refuse($session, self::FAILED);
 
         return null;
     }
