@@ -211,7 +211,9 @@ final class OsWordsTest extends TestCase
 
         $said = [];
         foreach (['settings', 'notes', 'terminal', 'prompts', 'users', 'providers'] as $window) {
-            $script = (string) file_get_contents(self::SRC . "/Static/js/{$window}-app.js");
+            $scripts = glob(self::SRC . "/Static/js/{$window}-*.js") ?: [];
+            self::assertContains(self::SRC . "/Static/js/{$window}-app.js", $scripts);
+            $script = implode("\n", array_map(file_get_contents(...), $scripts));
             preg_match_all('/\bsay\(([^{)]*)/', $script, $calls);
             preg_match_all('/\'([a-z-]+)\'/', implode("\n", $calls[1]), $keys);
             foreach ($keys[1] as $key) {

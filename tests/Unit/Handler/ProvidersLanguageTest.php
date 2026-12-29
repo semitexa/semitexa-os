@@ -53,8 +53,9 @@ final class ProvidersLanguageTest extends TestCase
             'Асистент і все інше тут, що звертається до моделей ШІ, працює через підключення, яке використовується. Решта зберігається на потім.',
             'Поки нічого не підключено. Доти працюють моделі з налаштувань сервера, якщо їх там вказано.',
             'Додати підключення',
-            'Провайдер', 'Назва', 'Ключ API', 'Моделі', 'Моделі для окремих задач', 'Адреса',
-            'Перевірити й зберегти', 'Скасувати',
+            'Провайдер', 'Назва', 'Адреса', 'Ключ API', 'Моделі',
+            'Знайти модель', 'Знайти модель', 'Такої моделі в списку немає.', 'Запитати про моделі',
+            'Моделі для окремих задач', 'Перевірити й зберегти', 'Скасувати',
         ], self::texts(self::rendered($this->window('uk'))));
         self::assertSame(
             ['Провайдери ШІ', 'Бачити й змінювати ці підключення може лише власник сервера.'],
@@ -66,7 +67,7 @@ final class ProvidersLanguageTest extends TestCase
     #[Test]
     public function the_script_is_given_every_text_it_says(): void
     {
-        $script = (string) file_get_contents(self::OS . 'Static/js/providers-app.js');
+        $script = self::script();
         self::assertGreaterThan(20, preg_match_all("/\\bsay\\('([a-z-]+)'(?=[,)])/", $script, $asked));
 
         foreach (['en', 'uk'] as $language) {
@@ -81,10 +82,22 @@ final class ProvidersLanguageTest extends TestCase
     public function the_script_finds_every_part_of_the_page_it_asks_for(): void
     {
         $page = self::document(self::rendered($this->window('en')));
-        self::assertGreaterThan(15, preg_match_all("/\\bby\\('([A-Za-z-]+)'\\)/", (string) file_get_contents(self::OS . 'Static/js/providers-app.js'), $asked));
+        self::assertGreaterThan(15, preg_match_all("/\\bby\\('([A-Za-z-]+)'\\)/", self::script(), $asked));
 
         self::assertSame([], array_values(array_filter(array_unique($asked[1]), static fn (string $id): bool => $page->getElementById($id) === null)));
         self::assertSame(['status', null], [$page->getElementById('spoken')?->getAttribute('role'), $page->querySelector('.part #spoken')]);
+    }
+
+    private static function script(): string
+    {
+        $scripts = '';
+        foreach (['app', 'models'] as $name) {
+            $script = file_get_contents(self::OS . "Static/js/providers-$name.js");
+            self::assertIsString($script);
+            $scripts .= $script;
+        }
+
+        return $scripts;
     }
 
     #[Test]

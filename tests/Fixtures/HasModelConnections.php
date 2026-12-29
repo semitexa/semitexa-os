@@ -17,6 +17,7 @@ use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Application\Service\LlmRoutes;
 use Semitexa\Llm\Application\Service\LocalOllamaProvider;
 use Semitexa\Llm\Application\Service\OpenAiCompatibleProvider;
+use Semitexa\Llm\Application\Service\ProviderModels;
 use Semitexa\Llm\Application\Service\RemoteOllamaProvider;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
@@ -97,7 +98,7 @@ trait HasModelConnections
         }
         $this->models = $this->createWithDependencies(LlmProviderResolver::class, ['connections' => $this->source, 'providers' => LlmProviderRegistry::of($providers)]);
 
-        return $this->createWithDependencies(ModelConnectionDesk::class, ['stored' => $this->stored, 'source' => $this->source, 'keys' => $keys, 'providers' => $this->models, 'routes' => $this->routes()]);
+        return $this->createWithDependencies(ModelConnectionDesk::class, ['stored' => $this->stored, 'source' => $this->source, 'keys' => $keys, 'providers' => $this->models, 'models' => $this->createWithDependencies(ProviderModels::class, ['providers' => LlmProviderRegistry::of($providers)]), 'routes' => $this->routes()]);
     }
 
     /** What a model can be chosen for: $tasks, and no more of the workspace the test runs in. */

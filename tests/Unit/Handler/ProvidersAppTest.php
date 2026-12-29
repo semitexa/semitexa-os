@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpResponse;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Request;
@@ -17,9 +18,11 @@ use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\ScriptedProvider;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionActHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProviderConnectionSaveHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\ProviderModelsHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProvidersAppHandler;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionActPayload;
 use Semitexa\Os\Application\Payload\Request\ProviderConnectionSavePayload;
+use Semitexa\Os\Application\Payload\Request\ProviderModelsPayload;
 use Semitexa\Os\Application\Payload\Request\ProvidersAppPayload;
 use Semitexa\Os\Application\Resource\Response\ProvidersAppResource;
 use Semitexa\Os\Application\Service\ModelConnectionDesk;
@@ -42,7 +45,7 @@ use Semitexa\Platform\User\Domain\Model\PlatformUser;
  *
  * @phpstan-import-type Shown from ModelConnectionsView
  * @phpstan-import-type OfSettings from ModelConnectionsView
- * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, settings?: list<OfSettings>, types?: list<array{name: string, keyIsOptional: bool}>, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
+ * @phpstan-type Said array{ok?: bool, said?: string, error?: string, errors?: array<string, list<string>>, connections?: list<Shown>, settings?: list<OfSettings>, types?: list<array{name: string, keyIsOptional: bool}>, models?: list<array{name: string, title: string}>|null, tasks?: list<array{route: string, title: string, setting: string, decided: bool}>}
  */
 final class ProvidersAppTest extends TestCase
 {
@@ -115,6 +118,7 @@ final class ProvidersAppTest extends TestCase
         foreach ([ProviderConnectionActPayload::CHECK, ProviderConnectionActPayload::USE, ProviderConnectionActPayload::REMOVE] as $act) {
             self::assertSame([403, $refusal], $this->act($act, (string) $row[0]['id'], 1, $who));
         }
+        self::assertSame([403, $refusal], $this->ask(['id' => $row[0]['id'], 'revision' => 1, 'provider' => 'gemini'], $who));
         self::assertSame([$row, []], [$this->rows(), $this->http->recorded()]);
     }
 
@@ -286,6 +290,98 @@ final class ProvidersAppTest extends TestCase
         $payload->setRoutes(['one', 'chat' => ['two'], 'seo' => ' two ']);
 
         self::assertSame(['seo' => 'two'], $payload->getRoutes());
+    }
+
+    /** An owner had to know the names by heart, and took the one in grey for all there is. */
+    #[Test]
+    public function the_models_of_a_provider_are_asked_for_with_the_key_that_was_typed(): void
+    {
+        $this->http = $this->http->when('GET', '#/models\?#', HttpResponse::make(200, '{"data":[{"id":"claude-a","display_name":"Claude A"},{"id":"claude-b"}]}'));
+
+        self::assertSame([200, ['ok' => true, 'models' => [['name' => 'claude-a', 'title' => 'Claude A'], ['name' => 'claude-b', 'title' => '']]]], $this->ask(['provider' => 'anthropic', 'apiKey' => self::KEY], 'boss'));
+        self::assertSame([['https://api.anthropic.com/v1/models?limit=1000', self::KEY]], $this->asks('x-api-key'));
+        self::assertSame([[], []], [$this->rows(), $this->journaled()], 'a question changes nothing');
+    }
+
+    #[Test]
+    public function the_stored_key_asks_for_the_models_of_its_own_provider_and_address_alone(): void
+    {
+        $this->providersAgree();
+        [$main] = self::shown($this->save(['name' => 'Main', 'provider' => 'gemini', 'address' => 'https://one.test', 'models' => 'one', 'apiKey' => self::KEY], 'boss')[1]);
+        $this->http->reset();
+        $this->http = $this->http->when('GET', '#/models\?#', HttpResponse::make(200, '{"models":[]}'));
+        $stored = ['id' => $main['id'], 'revision' => $main['revision'], 'provider' => 'gemini', 'address' => 'https://one.test/'];
+
+        self::assertSame([200, ['ok' => true, 'models' => []]], $this->ask($stored, 'boss'));
+        self::assertSame([['https://one.test/models?pageSize=1000', self::KEY]], $this->asks('x-goog-api-key'));
+        $why = 'The stored key was given for another provider or address, and is sent nowhere else. Paste the key for this one.';
+        foreach ([['address' => 'https://two.test'], ['provider' => 'anthropic'], ['address' => '']] as $other) {
+            self::assertSame([422, $why], self::why($this->ask($other + $stored, 'boss')), json_encode($other, JSON_THROW_ON_ERROR));
+        }
+        self::assertSame([409, 'This connection was changed meanwhile, so nothing was done. The list shows what it is now.'], self::why($this->ask(['revision' => 7] + $stored, 'boss')));
+        self::assertCount(1, $this->http->recorded(), 'nobody else is asked');
+    }
+
+    /** @return iterable<string, array{array<string, string>, int, string, int, list<array{name: string, title: string}>|string|null}> */
+    public static function lists(): iterable
+    {
+        $gemini = ['provider' => 'gemini', 'apiKey' => self::KEY];
+        $own = ['provider' => 'openai_compatible', 'address' => 'https://own.test/v1'];
+        yield 'a key that is refused' => [$gemini, 400, '{"error":{"message":"API key not valid: ' . self::KEY . '","details":[{"reason":"API_KEY_INVALID"}]}}', 422, 'The provider does not accept this key.'];
+        yield 'no key where one is asked for' => [$own, 401, '{}', 422, 'Paste the provider’s API key.'];
+        yield 'a server that has no list' => [$own, 404, '{}', 200, null];
+        yield 'a server that needs no key' => [$own, 200, '{"data":[{"id":"one"}]}', 200, [['name' => 'one', 'title' => '']]];
+        yield 'something else at the address' => [$own, 200, '<p>Hello</p>', 422, 'Something answers at this address, but not as this provider does.'];
+        yield 'an Ollama server behind a sign-in' => [['provider' => 'remote_ollama', 'address' => 'https://own.test', 'apiKey' => self::KEY], 401, '{}', 422, 'A key is asked for at this address, and a connection of this kind has none.'];
+        yield 'a provider that gives no list' => [['provider' => 'acme', 'apiKey' => self::KEY], 500, '', 200, null];
+    }
+
+    /**
+     * @param array<string, string> $form
+     * @param list<array{name: string, title: string}>|string|null $said
+     */
+    #[Test]
+    #[DataProvider('lists')]
+    public function what_a_provider_says_of_its_models_is_passed_on(array $form, int $answers, string $body, int $status, array|string|null $said): void
+    {
+        $this->http = $this->http->when('GET', '#.#', HttpResponse::make($answers, $body));
+
+        $log = $this->written(function () use ($form, &$given): void { $given = $this->ask($form, 'boss'); });
+        /** @var array{int, Said} $given */
+        self::assertSame(is_string($said) ? [$status, $said] : [$status, ['ok' => true, 'models' => $said]], is_string($said) ? self::why($given) : $given);
+        $all = $log . json_encode($given, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('{', $all);
+        self::assertStringNotContainsString(self::KEY, $all);
+    }
+
+    /** @return iterable<string, array{array<string, string>, string, string}> */
+    public static function questions(): iterable
+    {
+        yield 'no key' => [['provider' => 'gemini'], 'apiKey', 'Paste the provider’s API key.'];
+        yield 'a key over http' => [['provider' => 'gemini', 'address' => 'http://93.184.216.34', 'apiKey' => self::KEY], 'address', 'A key goes outside your network only over https://. This address is http://.'];
+        yield 'an address no key may go to' => [['provider' => 'gemini', 'address' => 'http://93.184.216.34'], 'address', 'A key goes outside your network only over https://. This address is http://.'];
+        yield 'no address' => [['provider' => 'openai_compatible', 'apiKey' => self::KEY], 'address', 'This provider needs an address: where does it answer?'];
+        yield 'not an address' => [['provider' => 'gemini', 'address' => 'file:///etc/passwd', 'apiKey' => self::KEY], 'address', 'This is not a web address. It looks like https://ai.example.com/v1.'];
+        yield 'nobody we know' => [['provider' => 'nobody', 'apiKey' => self::KEY], 'provider', 'This provider cannot be connected here.'];
+    }
+
+    /** @param array<string, string> $form */
+    #[Test]
+    #[DataProvider('questions')]
+    public function nobody_is_asked_for_models_where_a_connection_could_not_be_made(array $form, string $field, string $why): void
+    {
+        [$status, $said] = $this->ask($form, 'boss');
+
+        self::assertSame([422, [$field => [$why]], []], [$status, $said['errors'] ?? null, $this->http->recorded()]);
+    }
+
+    #[Test]
+    public function what_cannot_be_a_key_asks_nobody_and_is_not_said_back(): void
+    {
+        self::assertSame([[], []], [$this->question(['apiKey' => ' ' . self::KEY . "\n"])->validate(), $this->question([])->validate()]);
+        foreach (["one\ntwo", 'one two', 'ключ', str_repeat('a', 1001)] as $wrong) {
+            self::assertSame(['apiKey' => ['This is not a key: it has spaces or signs that no key has.']], $this->question(['apiKey' => $wrong])->validate());
+        }
     }
 
     /** The one place a key could come back by is an answer; every one of them is looked through, those that refuse too. */
@@ -479,6 +575,43 @@ final class ProvidersAppTest extends TestCase
         $handler = $this->createWithDependencies(ProviderConnectionActHandler::class, $this->asked($who));
 
         return self::answered($handler->handle($payload, new ResourceResponse()));
+    }
+
+    /** @param array<string, mixed> $form */
+    private function question(array $form): ProviderModelsPayload
+    {
+        $payload = new ProviderModelsPayload();
+        foreach ($form as $field => $value) {
+            $payload->{'set' . ucfirst($field)}($value);
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $form
+     * @return array{int, Said}
+     */
+    private function ask(array $form, ?string $who): array
+    {
+        $handler = $this->createWithDependencies(ProviderModelsHandler::class, ['session' => $this->session($who), 'requests' => $this->requests, 'desk' => $this->desk]);
+
+        return self::answered($handler->handle($this->question($form), new ResourceResponse()));
+    }
+
+    /**
+     * @param array{int, Said} $answer
+     * @return array{int, string|null}
+     */
+    private static function why(array $answer): array
+    {
+        return [$answer[0], $answer[1]['error'] ?? null];
+    }
+
+    /** @return list<array{string, string}> the address of each question to a provider, and the key it went with */
+    private function asks(string $header): array
+    {
+        return array_map(static fn (HttpRequest $one): array => [$one->url, (string) $one->header($header)], $this->http->recorded());
     }
 
     /** @return array<string, object> */

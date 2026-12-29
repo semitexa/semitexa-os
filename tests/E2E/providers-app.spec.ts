@@ -17,6 +17,10 @@ let provider: Server;
 let address = '';
 /** What the provider was asked, and with which key. */
 let asked: { path: string; key: string }[] = [];
+/** Who asked it for all its models, and with which key. */
+let listed: { path: string; key: string }[] = [];
+/** The models it lists: names and titles. */
+let has: Record<string, string> = {};
 /** What its answers wait for. */
 let ready: Promise<void> | null = null;
 /** It answers whoever asks, with a key or without. */
@@ -34,13 +38,18 @@ test.beforeAll(async () => {
     provider = createServer(async (request, response) => {
         const path = request.url ?? '';
         const key = String(request.headers['x-goog-api-key'] ?? request.headers.authorization ?? '').replace('Bearer ', '');
-        asked.push({ path, key });
+        const lists = /\/models(\?|$)/.test(path);
+        (lists ? listed : asked).push({ path, key });
         await ready;
         let body = '';
         for await (const part of request) body += part;
-        const chats = path === '/v1/chat/completions'; // as a service compatible with OpenAI does
+        const chat = path.startsWith('/v1/'); // as a service compatible with OpenAI does
+        const chats = path === '/v1/chat/completions';
         const model = chats ? JSON.parse(body).model : /^\/models\/([^/:]+)/.exec(path)?.[1] ?? '';
         const [status, said] = !open && ![KEY, NEW_KEY].includes(key) ? [401, { error: { message: `API key not valid: ${key}` } }]
+            : path.startsWith('/nowhere/') ? [404, { error: { message: 'no such page' } }]
+            : lists && chat ? [200, { data: Object.keys(has).map((id) => ({ id })) }]
+            : lists ? [200, { models: Object.entries(has).map(([id, displayName]) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ['generateContent'] })) }]
             : !['e2e-one', 'e2e-two'].includes(model) ? [404, { error: { message: 'no such model' } }]
             : chats ? [200, { choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] }]
             : path.endsWith(':generateContent') ? [200, { candidates: [{ content: { role: 'model', parts: [{ text: ANSWER }] }, finishReason: 'STOP' }] }]
@@ -59,6 +68,8 @@ test.beforeEach(async ({ page }) => {
     await signIn(page);
     await clear(page);
     asked = [];
+    listed = [];
+    has = { 'e2e-one': 'E2E One', 'e2e-two': 'E2E Two' };
     ready = null;
     open = false;
 });
@@ -112,11 +123,16 @@ const parts = (at: Page | FrameLocator) => ({
     ofSettings: at.locator('#settings article'),
     card: (name: string) => at.locator('#connections article', { has: at.getByRole('heading', { name, exact: true }) }),
     title: at.locator('#form-title'),
-    kind: at.getByLabel('Provider'),
-    name: at.getByLabel('Name'),
-    key: at.getByLabel('API key'),
-    models: at.getByLabel('Models'),
-    address: at.getByLabel('Address'),
+    kind: at.getByLabel('Provider', { exact: true }),
+    name: at.getByLabel('Name', { exact: true }),
+    key: at.getByLabel('API key', { exact: true }),
+    models: at.getByLabel('Models', { exact: true }),
+    said: at.locator('#model-hint'),
+    rows: at.locator('#model-rows li'),
+    row: (model: string) => at.locator('#model-rows li', { has: at.getByText(model, { exact: true }) }),
+    find: at.getByLabel('Find a model'),
+    again: at.getByRole('button', { name: 'Ask for the models' }),
+    address: at.getByLabel('Address', { exact: true }),
     save: at.getByRole('button', { name: 'Check and save' }),
     cancel: at.getByRole('button', { name: 'Cancel' }),
     hint: (field: string) => at.locator(`#${field}-hint`),
@@ -244,9 +260,10 @@ test('of a provider of the settings the site says seven things, and a key is non
 
 /** Its card and its form say that there is a key and since when, and that is all there is of it. */
 async function holdsNoKey(at: Page | FrameLocator): Promise<void> {
-    const { card, key, hint, cancel } = parts(at);
+    const { card, key, hint, rows, cancel } = parts(at);
     await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
     await expect(key).toHaveValue('');
+    await expect(rows).toHaveCount(2); // the list it was asked for with that key has come
     await expect(hint('apiKey')).toHaveText(/^The key was set .+ Leave this empty to keep it\.$/);
     expect(await at.locator('html').evaluate((html, secret) => html.outerHTML.includes(secret), KEY)).toBe(false);
     await cancel.click();
@@ -290,6 +307,279 @@ test('a new key that is refused leaves the old one at work', async ({ page }) =>
     expect(asked).toEqual([]);
 });
 
+/** Its owner had to know the names by heart, and took the one in grey for the only one there is. */
+test('the models of a provider are chosen from its own list, and one that is not there is typed', async ({ page }) => {
+    const answers: Promise<string>[] = [];
+    page.on('response', (response) => { if (response.url().includes('/os/app/providers')) answers.push(response.text()); });
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, card, kind, name, key, models, address: where, save, cancel, hint, said, rows, row, find } = parts(at);
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await expect(said).toHaveText('Once the key is entered, the provider’s models are shown here to choose from.');
+    await expect(hint('models')).toHaveText(/ Empty: gemini-\S+ is used\.$/);
+    await expect(models).not.toHaveAttribute('placeholder', /./); // the grey name is not there to be taken for the list
+    await where.fill(address);
+    await name.fill('E2E Main');
+    expect(listed).toEqual([]);
+    await key.fill(KEY);
+    await key.press('Tab');
+
+    await expect(said).toHaveText('Mark the models to use. The provider has 2.');
+    expect(listed).toEqual([{ path: '/models?pageSize=1000', key: KEY }]);
+    await expect(rows).toHaveText(['E2E Onee2e-oneMain', 'E2E Twoe2e-twoMain']);
+    await expect(find).toBeHidden(); // two are seen at once
+    await expect(rows.getByRole('radio')).toHaveCount(0); // none is marked, so none is the main one
+    await row('E2E Two').getByRole('checkbox').check();
+    await row('E2E One').getByRole('checkbox').check();
+    await expect(models).toHaveValue('e2e-two\ne2e-one');
+    await expect(row('E2E Two').getByRole('radio', { name: 'Main: E2E Two', exact: true })).toBeChecked(); // read out alone, it says of which
+    await row('E2E One').getByRole('radio', { name: 'Main' }).check();
+    await expect(models).toHaveValue('e2e-one\ne2e-two');
+    await expect(row('E2E Two').getByRole('radio', { name: 'Main' })).not.toBeChecked();
+    await expect(at.getByLabel('The chat').locator('option')).toHaveText(['The main one: e2e-one', 'e2e-one', 'e2e-two']);
+
+    // What is typed is what counts: the list follows it.
+    await models.fill('e2e-of-my-own\ne2e-two');
+    await expect(row('E2E One').getByRole('checkbox')).not.toBeChecked();
+    await expect(row('E2E Two').getByRole('checkbox')).toBeChecked();
+    await expect(row('E2E Two').getByRole('radio', { name: 'Main' })).not.toBeChecked();
+    await row('E2E Two').getByRole('checkbox').uncheck();
+    await expect(models).toHaveValue('e2e-of-my-own');
+    await models.fill('');
+    await row('E2E One').getByRole('checkbox').check();
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is connected.');
+    await expect(card('E2E Main')).toContainText(`Google Gemini · e2e-one · ${address}`);
+    await expect(rows).toHaveCount(0); // nothing of it is left behind
+
+    // One that is stored is asked about with the key it has, which nobody has to paste again.
+    listed = [];
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(row('E2E One').getByRole('checkbox')).toBeChecked();
+    await expect(row('E2E Two').getByRole('checkbox')).not.toBeChecked();
+    expect(listed).toEqual([{ path: '/models?pageSize=1000', key: KEY }]);
+    // Not at another address: that one never got it.
+    await where.fill('https://elsewhere.example.com');
+    await expect(rows).toHaveCount(0);
+    await expect(said).toHaveText('Once the key is entered, the provider’s models are shown here to choose from.');
+    await where.press('Tab');
+    expect(listed).toHaveLength(1);
+    await cancel.click();
+    await holdsNoKey(at);
+    const all = await Promise.all(answers);
+    expect(all.filter((body) => body.includes('"models":[{"name":"e2e-one"'))).toHaveLength(3); // the form was opened three times
+    expect(all.filter((body) => body.includes(KEY))).toEqual([]);
+});
+
+test('where no list comes the form says why, and a model is typed', async ({ page }) => {
+    const at = (await openApp(page)).frameLocator('iframe');
+    const { note, add, kind, name, key, models, address: where, save, said, rows, again } = parts(at);
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await name.fill('E2E Main');
+    await where.fill(address);
+    await key.fill(WRONG_KEY);
+    await key.press('Tab');
+    await expect(said).toHaveText('There is no list of models. The provider does not accept this key. Names can be typed below.');
+    await expect(rows).toHaveCount(0);
+    await expect(models).toBeEditable();
+
+    // What was said of one key is not left to stand beside another.
+    await key.fill(KEY);
+    await expect(said).toHaveText('');
+    has = {};
+    await key.press('Tab');
+    await expect(said).toHaveText('The provider names no models. Type their names below.');
+    has = { 'e2e-one': '<b>One</b>' };
+    await again.press('Enter');
+    await expect(rows).toHaveText(['<b>One</b>e2e-oneMain']); // its words are text
+    await expect(again).toBeHidden();
+    await expect(rows.getByRole('checkbox')).toBeFocused(); // whoever pressed the button is not left nowhere when it goes
+
+    // A server that has no such page, as some that are compatible with OpenAI.
+    await kind.selectOption({ label: 'OpenAI-compatible' });
+    await where.fill(`${address}/nowhere`);
+    await again.click();
+    await expect(said).toHaveText('This provider gives no list of its models. Type their names below.');
+    await expect(again).toBeFocused(); // it stays, and so does who pressed it
+    await expect(rows).toHaveCount(0);
+    await where.fill(`${address}/v1`);
+    await models.fill('e2e-one');
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is connected.');
+});
+
+/** Nothing was pressed: the key of one provider is not another's to see, nor that of a server whose address is still being typed. */
+test('a key goes by itself only to the provider and the address it was typed for', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const sent: { provider: string; address: string; apiKey: string }[] = [];
+    page.on('request', (request) => { if (request.url().endsWith('/providers/models')) sent.push(request.postDataJSON()); });
+    const { add, kind, key, models, address: where, cancel, said, rows, again, spoken } = parts(page);
+    const other = 'The key was typed for another provider or address, so it was not sent to this one. If it is for this one too, press “Ask for the models”.';
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await where.fill(address);
+    await key.fill(KEY);
+    await key.press('Tab');
+    await expect(rows).toHaveCount(2);
+    expect(sent).toHaveLength(1);
+
+    await kind.selectOption({ label: 'Anthropic Claude' });
+    await expect(said).toHaveText(other);
+    await expect(spoken).toHaveText(other);
+    await kind.press('Tab');
+    for (const [what, back] of [['End', KEY], ['x', `${KEY}x`], ['Backspace', KEY], ['Backspace', KEY.slice(0, -1)], ['ControlOrMeta+a', KEY.slice(0, -1)], ['Delete', ''], ['ControlOrMeta+z', KEY.slice(0, -1)]]) {
+        await key.press(what); // mended, taken out and brought back, it is the same key
+        await expect(key).toHaveValue(back);
+    }
+    await key.press('Tab');
+    await expect(said).toHaveText(other);
+    await kind.selectOption({ label: 'Google Gemini' }); // back where it was typed: it is asked again
+    await expect(said).toHaveText(/^There is no list of models\. The provider does not accept this key\./);
+    await key.fill(KEY);
+    await key.press('Tab');
+    await expect(rows).toHaveCount(2);
+    await where.fill(`${address}/v1`);
+    await where.press('Tab');
+    await expect(said).toHaveText(other);
+    await expect(rows).toHaveCount(0);
+    expect(sent.map((one) => [one.provider, one.address, one.apiKey])).toEqual([KEY, KEY.slice(0, -1), KEY].map((one) => ['gemini', address, one]));
+
+    // Pressed, it is meant: also when the same is asked once more.
+    await kind.selectOption({ label: 'OpenAI-compatible' });
+    await again.click();
+    await expect(rows).toHaveCount(2);
+    await kind.selectOption({ label: 'Google Gemini' });
+    await kind.selectOption({ label: 'OpenAI-compatible' });
+    await expect(rows).toHaveCount(2);
+    expect(sent.slice(3).map((one) => [one.provider, one.address, one.apiKey])).toEqual(Array(2).fill(['openai_compatible', `${address}/v1`, KEY]));
+
+    // Another key, typed for the place that stands there now, is asked with at once.
+    await where.fill(address);
+    await key.fill(WRONG_KEY);
+    await key.press('Tab');
+    await expect(said).toHaveText(/^There is no list of models\./);
+    expect(sent.slice(5).map((one) => [one.address, one.apiKey])).toEqual([[address, WRONG_KEY]]);
+
+    // A service that may need no key is not asked before it is known whether there is one, and can be.
+    await key.fill('');
+    await expect(said).toHaveText('');
+    await expect(again).toBeVisible();
+    await models.fill('');
+    await cancel.click();
+});
+
+test('a list that is asked for a connection that changed meanwhile says so, and a refused name that is taken out is said no more', async ({ page }) => {
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const [{ id, revision }] = (await connect(page, 'E2E Main')).filter((one) => one.name === 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    await ask(page, 'save', { id, revision, name: 'E2E Renamed', provider: 'gemini', address, models: 'e2e-two', apiKey: '' });
+    const { note, card, models, save, hint, said, rows, row, again, title } = parts(page);
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(page.locator('#form-hint')).toHaveText(`This connection was changed meanwhile. It is now: E2E Renamed · Google Gemini · e2e-two · ${address}. Save again to put what stands here in its place.`);
+    await expect(title).toHaveText('Edit “E2E Renamed”');
+    await expect(said).toHaveText('');
+    await again.click();
+    await expect(rows).toHaveCount(2);
+
+    has = { 'e2e-one': 'E2E One', 'e2e-three': 'E2E Three' };
+    await page.locator('#address').fill(`${address}/`);
+    await page.locator('#address').press('Tab');
+    await row('E2E Three').getByRole('checkbox').check();
+    await save.click();
+    await expect(hint('models')).toHaveText(/^The provider does not find “e2e-three”/);
+    await expect(models).toHaveAttribute('aria-invalid', 'true');
+    await row('E2E Three').getByRole('checkbox').uncheck();
+    await expect(models).not.toHaveAttribute('aria-invalid');
+    await expect(hint('models')).toHaveText(/^Names, one to a line/);
+    await save.click();
+    await expect(note).toHaveText('“E2E Main” is saved.');
+});
+
+test('a change from elsewhere that comes to light while the form is saved is not saved over without a word', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { card, save, cancel, hint, said } = parts(page);
+    const now = await page.locator('#providers-data').evaluate((data) => JSON.parse(data.textContent!).connections);
+    const theirs = now.map((one: Shown) => ({ ...one, revision: one.revision + 1 }));
+    let tell = () => {};
+    let refuse = () => {};
+    const [changed, refused] = [new Promise<void>((done) => { tell = done; }), new Promise<void>((done) => { refuse = done; })];
+    const revisions: number[] = [];
+    await page.route('**/os/app/providers/models', async (route) => { await changed; await route.fulfill({ status: 409, json: { error: 'It was changed.', connections: theirs, settings: [] } }); });
+    await page.route('**/os/app/providers/save', async (route) => { revisions.push(route.request().postDataJSON().revision); await refused; await route.fulfill({ status: 422, json: { error: 'Too many.', errors: { models: ['Too many.'] } } }); });
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(said).toHaveText('Asking the provider for its models…');
+    await save.click();
+    tell();
+    await expect(said).toHaveText('');
+    refuse();
+    await expect(hint('models')).toHaveText('Too many.');
+    await save.click();
+    await expect.poll(() => revisions).toHaveLength(2);
+    expect(revisions[1]).toBe(revisions[0]); // the site is still told which one was seen, and says that it is not there any more
+    await expect(save).toBeEnabled();
+    await cancel.click();
+});
+
+test('a list that comes late is nobody’s, and a long one is looked through', async ({ page }) => {
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { add, kind, key, models, address: where, cancel, title, said, rows, find } = parts(page);
+    await add.click();
+    await kind.selectOption({ label: 'Google Gemini' });
+    await where.fill(address);
+    const late = think();
+    await key.fill(KEY);
+    await key.press('Tab');
+    await expect(said).toHaveText('Asking the provider for its models…');
+    await expect.poll(() => listed).toHaveLength(1);
+    await models.fill('e2e-typed'); // it holds nobody up
+    const came = page.waitForResponse('**/os/app/providers/models');
+    await kind.selectOption({ label: 'Anthropic Claude' });
+    await key.fill('');
+    late();
+    await (await came).finished();
+    await expect(said).toHaveText('Once the key is entered, the provider’s models are shown here to choose from.');
+    await expect(rows).toHaveCount(0);
+
+    has = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`e2e-${i}`, i % 10 ? '' : `Round ${i}`]));
+    await kind.selectOption({ label: 'Google Gemini' });
+    await key.fill(KEY);
+    await key.press('Tab');
+    await expect(said).toHaveText('Mark the models to use. The provider has 30.');
+    await find.fill('ROUND');
+    await expect(rows.filter({ visible: true })).toHaveText(['Round 0e2e-0Main', 'Round 10e2e-10Main', 'Round 20e2e-20Main']);
+    await find.press('Enter'); // it looks for a model, and saves nothing
+    await expect(title).toBeVisible();
+    expect(asked).toEqual([]);
+    await rows.filter({ visible: true }).nth(1).getByRole('checkbox').check();
+    await find.fill('nothing like it');
+    await expect(page.getByText('No model has that in its name.')).toBeVisible();
+    await expect(models).toHaveValue('e2e-typed\ne2e-10');
+    await key.fill('');
+    await cancel.click();
+});
+
+test('what comes for a form that was left does not put an older list over the one that is shown', async ({ page }) => {
+    await connect(page, 'E2E Main');
+    await page.goto('/os/app/providers', { waitUntil: 'load' });
+    const { card, cards, cancel, title } = parts(page);
+    const there = await cards.count();
+    let answer = () => {};
+    const late = new Promise<void>((done) => { answer = done; });
+    await page.route('**/os/app/providers/models', async (route) => { await late; await route.fulfill({ status: 404, json: { error: 'It is gone.', connections: [], settings: [] } }); });
+    await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
+    await expect(title).toHaveText('Edit “E2E Main”');
+    await cancel.click();
+    const came = page.waitForResponse('**/os/app/providers/models');
+    answer();
+    await (await came).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done))); // and has been read
+    await expect(cards).toHaveCount(there);
+    await expect(card('E2E Main')).toBeVisible();
+});
+
 test('one of two is chosen, and removing one says what is used after it', async ({ page }) => {
     await settingsSay(page, [{ name: 'acme', title: 'Acme AI', address: '', models: [], inUse: false, said: 'From the server’s settings. Not used: ACME_API_KEY is empty there.', replace: 'gemini' }]);
     await connect(page, 'E2E Main');
@@ -331,7 +621,7 @@ test('a service that may need no key is connected without one, and with one when
     await expect(key).toBeVisible();
     await expect(hint('apiKey')).toHaveText('It is checked with the provider, stored encrypted and never shown again. Leave this empty if the service asks for none.');
     // It has no model and no address of its own to be left with.
-    await expect(hint('models')).toHaveText('One to a line; the first is the main one.');
+    await expect(hint('models')).toHaveText('Names, one to a line; the first is the main one.');
     await expect(hint('address')).toHaveText('The address this provider answers at.');
     await expect(where).toHaveAttribute('placeholder', 'https://ai.example.com/v1');
     await name.fill('E2E Own');
@@ -369,7 +659,7 @@ test('a service that may need no key is connected without one, and with one when
     await key.fill(NEW_KEY);
     await kind.selectOption({ label: 'Ollama' });
     await expect(key).toBeHidden();
-    await expect(hint('models')).toHaveText('One to a line; the first is the main one. Empty: the one shown here.');
+    await expect(hint('models')).toHaveText(/^Names, one to a line; the first is the main one\. Empty: \S+ is used\.$/);
     await where.fill(address);
     await models.fill('e2e-one');
     const sent = page.waitForRequest(/\/os\/app\/providers\/save$/);
@@ -391,7 +681,7 @@ test('a form that is late keeps what was typed and says what there is now', asyn
     // Refused for a reason that is no change of the connection, it says that reason and nothing of a change.
     await page.route('**/os/app/providers/save', (route) => route.fulfill({ status: 429, json: {} }), { times: 1 });
     await save.click();
-    await expect(said).toHaveText('Too many changes in one hour. Try again later.');
+    await expect(said).toHaveText('Too many requests in one hour. Try again later.');
     await expect(title).toHaveText('Edit “E2E Main”');
 
     await ask(page, 'save', { id: main.id, revision: main.revision, name: 'E2E Theirs', provider: 'gemini', address, models: 'e2e-two', apiKey: '', routes: { chat: 'e2e-two' } });
@@ -436,7 +726,7 @@ test('while the provider is asked nothing else can be pressed, and what it says 
     await connect(page, 'E2E Second');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
     const { note, spoken, card, key } = parts(page);
-    const stopped = (part: string) => page.locator(`${part} button`).evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled));
+    const stopped = (part: string) => page.locator(`${part} button:visible`).evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled));
 
     let answer = think();
     await card('E2E Second').getByRole('button', { name: 'Check' }).click();
@@ -454,7 +744,7 @@ test('while the provider is asked nothing else can be pressed, and what it says 
     await page.keyboard.press('Enter');
     await expect(page.locator('#form-hint')).toHaveText('Asking the provider…');
     await expect(spoken).toHaveText('Asking the provider…');
-    expect(await stopped('#connection-form')).toEqual([true, true]);
+    expect(await stopped('#connection-form')).toEqual(Array(3).fill(true)); // the one that asks for the models too
     await expect(page.locator('#connection-form')).toHaveJSProperty('inert', true);
     answer();
     await expect(note).toHaveText('“E2E Second” works with the new key.');
@@ -649,7 +939,8 @@ test('nothing hangs over the edge of a phone', async ({ page }) => {
     await settingsSay(page, [{ name: 'acme', title: 'An OpenAI-compatible service', address: 'https://a-long-name-of-a-server.example.test/openai/v1', models: ['a-model-with-a-long-name-'.repeat(4)], inUse: true, said: 'From the server’s settings.', replace: 'openai_compatible' }]);
     await connect(page, 'E2E Main');
     await page.goto('/os/app/providers', { waitUntil: 'load' });
-    const { card, name, models, save } = parts(page);
+    has = { 'e2e-one': 'E2E One', ['a-model-with-a-long-name-'.repeat(4)]: '' };
+    const { card, name, models, save, rows } = parts(page);
     const over = () => page.evaluate(() => [...document.querySelectorAll('.os-window *')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 80)));
     await expect(card('E2E Main').getByRole('button', { name: 'Remove' })).toBeVisible();
     expect(await over()).toEqual([]);
@@ -658,6 +949,9 @@ test('nothing hangs over the edge of a phone', async ({ page }) => {
     await card('E2E Main').getByRole('button', { name: 'Keep' }).click();
     await card('E2E Main').getByRole('button', { name: 'Edit' }).click();
     await expect(name).toBeVisible();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1).getByText('a-model-with-a-long-name-', { exact: false })).toBeVisible();
+    expect(await over()).toEqual([]);
     await models.fill(`e2e-one\n${'a-model-with-a-long-name-'.repeat(4)}`);
     await page.getByLabel('The chat').selectOption({ index: 2 });
     await expect(save).toBeInViewport();
