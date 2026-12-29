@@ -158,11 +158,6 @@ final class ProcessRegistry
     /** Progress update; null keeps the process indeterminate. Bumps the heartbeat. */
     public function progress(string $id, ?int $progress, ?string $detail = null): ?Process
     {
-        $p = $this->find($id);
-        if ($p === null || $p->statusEnum()->isFinal()) {
-            return $p;
-        }
-
         $changes = [
             'status' => ProcessStatus::Running->value, // a stalled process that reports again is alive
             'progress' => $this->clampRunning($progress),
@@ -172,21 +167,33 @@ final class ProcessRegistry
             $changes['detail'] = $this->detail($detail);
         }
 
-        return $this->save($this->copy($p, $changes));
+        return $this->stillGoing($id, $changes);
     }
 
     /** "Still alive" without new numbers — keeps the stall reaper away. */
     public function heartbeat(string $id): ?Process
     {
-        $p = $this->find($id);
-        if ($p === null || $p->statusEnum()->isFinal()) {
-            return $p;
-        }
-
-        return $this->save($this->copy($p, [
+        return $this->stillGoing($id, [
             'status' => ProcessStatus::Running->value,
             'updated_at' => new \DateTimeImmutable(),
-        ]));
+        ]);
+    }
+
+    /**
+     * A report of the reporter's own process that has not ended. One that has keeps its end: an app sends its last
+     * progress and its end apart, and they may come in any order.
+     *
+     * @param array<string, mixed> $changes
+     */
+    private function stillGoing(string $id, array $changes): ?Process
+    {
+        $p = $this->changeWhile(
+            fn (Process $now): bool => $this->owns($now) && !$now->statusEnum()->isFinal(),
+            $this->storageKey($id),
+            $changes,
+        );
+
+        return $p !== null && $this->owns($p) ? $p : null;
     }
 
     public function complete(string $id, ?string $detail = null): ?Process
@@ -278,13 +285,19 @@ final class ProcessRegistry
         $rows = [...$live, ...array_slice($finished, 0, max(0, self::MAX_LISTED - count($live)))];
 
         $deadline = (new \DateTimeImmutable())->getTimestamp() - self::STALL_TTL_SECONDS;
-        foreach ($rows as $i => $p) {
-            if ($p->isRunning() && ($p->getUpdatedAt()?->getTimestamp() ?? 0) < $deadline) {
-                $rows[$i] = $this->save($this->copy($p, ['status' => ProcessStatus::Stalled->value]));
+        $isSilent = static fn (Process $p): bool => $p->isRunning() && ($p->getUpdatedAt()?->getTimestamp() ?? 0) < $deadline;
+        $listed = [];
+        foreach ($rows as $p) {
+            if ($isSilent($p)) {
+                // It may have reported or ended since it was read: then it is listed as it is now.
+                $p = $this->changeWhile($isSilent, $p->getId(), ['status' => ProcessStatus::Stalled->value]);
+            }
+            if ($p !== null) {
+                $listed[] = $p;
             }
         }
 
-        return $rows;
+        return $listed;
     }
 
     /**
@@ -351,41 +364,18 @@ final class ProcessRegistry
             ->fetchAllAs(Process::class, $this->mapperRegistry());
         $others = array_values(array_filter($live, static fn (Process $p): bool => $p->getId() !== $justBegun));
         foreach (array_slice($others, self::MAX_LIVE_PER_ACCOUNT - 1) as $old) {
-            $this->failIfStillLive($old->getId(), $old->getStartedAt());
+            // Only the run read above: one that ended since keeps its end, and one begun again is a new run (CodeRabbit, os#46).
+            $this->changeWhile(
+                static fn (Process $now): bool => !$now->statusEnum()->isFinal() && $now->getStartedAt() == $old->getStartedAt(),
+                $old->getId(),
+                [
+                    'status' => ProcessStatus::Failed->value,
+                    'detail' => 'Too many processes at once',
+                    'updated_at' => new \DateTimeImmutable(),
+                    'completed_at' => new \DateTimeImmutable(),
+                ],
+            );
         }
-    }
-
-    /**
-     * Fails a process the cap pushed out, only while it is still live: one
-     * that completed after the cap read it keeps its own end (CodeRabbit,
-     * os#46). One statement, so nothing lands between the check and the write.
-     * Only the run the cap read: a re-begin resets started_at, so a process
-     * restarted in between is a new run and keeps running.
-     * Every placeholder is named once: only the recorded MySQL path expands a
-     * repeated one, and inside a transaction PDO refuses it (HY093).
-     */
-    private function failIfStillLive(string $storageKey, ?\DateTimeImmutable $startedAt): void
-    {
-        if ($startedAt === null) {
-            return; // every begin() stamps it: a row without one is not a run the cap can name
-        }
-        $utc = new \DateTimeZone('UTC');
-        $now = (new \DateTimeImmutable('now', $utc))->format('Y-m-d H:i:s');
-        $this->orm()->getQueryAdapter()->execute(
-            'UPDATE `os_process` SET status = :failed, detail = :detail, updated_at = :updated_at, completed_at = :completed_at
-              WHERE tenant_id = :tenant_id AND id = :id AND started_at = :started_at AND status IN (:running, :stalled)',
-            [
-                'failed' => ProcessStatus::Failed->value,
-                'detail' => 'Too many processes at once',
-                'updated_at' => $now,
-                'completed_at' => $now,
-                'tenant_id' => $this->currentTenantId(),
-                'id' => $storageKey,
-                'started_at' => $startedAt->setTimezone($utc)->format('Y-m-d H:i:s'),
-                'running' => ProcessStatus::Running->value,
-                'stalled' => ProcessStatus::Stalled->value,
-            ],
-        );
     }
 
     /**
@@ -503,6 +493,28 @@ final class ProcessRegistry
         return $detail === '' ? null : mb_substr($detail, 0, 255);
     }
 
+    /**
+     * Changes a process while $holds is true of it as it is in the table now, not as somebody read it before: it is
+     * read again under a lock, in the transaction of the write. Returns what the table then has, null for no such row.
+     *
+     * @param \Closure(Process): bool $holds
+     * @param array<string, mixed> $changes
+     */
+    private function changeWhile(\Closure $holds, string $storageKey, array $changes): ?Process
+    {
+        return $this->orm()->getTransactionManager()->runWithRetry(function () use ($holds, $storageKey, $changes): ?Process {
+            $now = $this->scoped()->query()
+                ->where(ProcessResource::column('id'), Operator::Equals, $storageKey)
+                ->forUpdate()
+                ->fetchOneAs(Process::class, $this->mapperRegistry());
+            if (!$now instanceof Process) {
+                return null;
+            }
+
+            return $holds($now) ? $this->save($this->copy($now, $changes)) : $now;
+        });
+    }
+
     private function save(Process $p): Process
     {
         $this->scoped()->update($p);
@@ -531,7 +543,7 @@ final class ProcessRegistry
     /** Repository bound to the ambient tenant — the ORM gate filters every query. */
     private function scoped(): DomainRepository
     {
-        return $this->repository()->forTenant($this->currentTenantId());
+        return $this->domainRepository(ProcessResource::class, Process::class)->forTenant($this->currentTenantId());
     }
 
     private function currentTenantId(): string
@@ -539,10 +551,5 @@ final class ProcessRegistry
         $context = isset($this->tenantContextStore) ? $this->tenantContextStore->tryGet() : null;
 
         return TenantContextAccess::tenantIdOrDefault($context);
-    }
-
-    private function repository(): DomainRepository
-    {
-        return $this->domainRepository(ProcessResource::class, Process::class);
     }
 }
