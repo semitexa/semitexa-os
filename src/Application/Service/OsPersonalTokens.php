@@ -12,7 +12,9 @@ use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Environment;
+use Semitexa\Os\Domain\Exception\TokenRefusedException;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Exception\ActRefusedException;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Platform\User\Domain\Model\UserAct;
@@ -53,6 +55,10 @@ class OsPersonalTokens
     /** The acts an owner's agents have; absent where the service is built by hand. */
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
+
+    /** Unset where the service is built by hand (tests): nothing is asked again then. */
+    #[InjectAsReadonly]
+    protected PlatformUserRepositoryInterface $users;
 
     /** Set by a test: whether the MCP endpoint counts as installed. */
     protected ?bool $endpointInstalled = null;
@@ -132,32 +138,65 @@ class OsPersonalTokens
     }
 
     /**
+     * Not within a transaction of the caller's: the token has to be stored for good before the account is asked about
+     * again, or a reset that ends all of the account's tokens meanwhile does not find it.
+     *
+     * @param PlatformUser $user as read when this request was let in: one read anew has the password's new version, and the token stands
      * @param int|null $days how long it works, one of ActingAsUser::AGENT_DAYS; null: the account's own has no end, an owner's agent the first of them
-     * @throws \RuntimeException with the words the person reads, when it cannot be issued
+     * @throws TokenRefusedException with the words the person reads, when it cannot be issued
      */
     public function issue(PlatformUser $user, string $name, ?UserAct $act = null, ?int $days = null): IssuedMachineCredential
     {
         if (!$this->offered($user)) {
-            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.no-tokens-on-site'));
+            throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.no-tokens-on-site'));
         }
         if ($days !== null && !in_array($days, ActingAsUser::AGENT_DAYS, true)) {
-            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.token-days', ['days' => implode(', ', ActingAsUser::AGENT_DAYS)]));
+            throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.token-days', ['days' => implode(', ', ActingAsUser::AGENT_DAYS)]));
         }
         $live = count(array_filter($this->of($user, $act), static fn (MachineCredential $c): bool => $c->isActive()));
         if ($live >= self::LIVE_MAX) {
-            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.refused.too-many-tokens', ['max' => self::LIVE_MAX]));
+            throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.too-many-tokens', ['max' => self::LIVE_MAX]));
         }
         try {
-            if ($act !== null) {
-                return $this->issueForAgent($user, $name, $act, $days ?? ActingAsUser::AGENT_DAYS[0]);
-            }
-
-            return $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name, $days === null ? null : new \DateTimeImmutable('+' . $days . ' days'));
+            $issued = $act !== null
+                ? $this->issueForAgent($user, $name, $act, $days ?? ActingAsUser::AGENT_DAYS[0])
+                : $this->issuer->issueForAccount($user->getId(), $user->getTenantId(), $name, $days === null ? null : new \DateTimeImmutable('+' . $days . ' days'));
         } catch (ActRefusedException $e) {
-            throw new \RuntimeException(OsWords::ofConsole()->why($e->why, $e->params), 0, $e);
+            throw new TokenRefusedException(OsWords::ofConsole()->why($e->why, $e->params), 0, $e);
         } catch (\InvalidArgumentException $e) {
-            throw new \RuntimeException($e->getMessage(), 0, $e);
+            throw new TokenRefusedException($e->getMessage(), 0, $e);
         }
+        $still = false;
+        try {
+            $still = $this->isStill($user);
+        } finally {
+            // Also when that could not be read: the token is shown to nobody then, and would stand among the live ones.
+            if (!$still) {
+                $id = $issued->credential->getId();
+                $act !== null ? $this->revokeAgent($user, $id) : $this->issuer->revokeForAccount($id, $user->getId());
+            }
+        }
+        if (!$still) {
+            throw new TokenRefusedException(OsWords::ofConsole()->say('os.settings.refused.password-changed-meanwhile'));
+        }
+
+        return $issued;
+    }
+
+    /**
+     * Whether the account is as $user, read when this request was let in, has it: a new password and a switch-off raise
+     * its credential version. Asked once something that acts as the account is stored. A reset and a switch-off change the
+     * account first and end all that is stored then, once: what was stored too late for that finds the account changed
+     * here. So it has to be stored for good by then, which is not so within a transaction of the caller's. A deletion may
+     * not be seen here yet; an account that is gone is refused at each use of the token.
+     */
+    public function isStill(PlatformUser $user): bool
+    {
+        if (!isset($this->users)) {
+            return true;
+        }
+
+        return $this->users->findById($user->getId())?->getCredentialVersion() === $user->getCredentialVersion();
     }
 
     /** The agent's act is its own: the owner leaves the user's account and the agent goes on. */

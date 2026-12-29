@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Api\Application\Db\MySQL\Repository\MachineCredentialRepository;
 use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
+use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Auth\AuthResult;
@@ -64,6 +65,7 @@ use Semitexa\Os\Application\Service\OsPersonalTokens;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSiteAddress;
 use Semitexa\Os\Application\Service\OsSkillScope;
+use Semitexa\Os\Domain\Exception\TokenRefusedException;
 use Semitexa\Os\Pipeline\OsActRecord;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -72,6 +74,7 @@ use Semitexa\Platform\User\Application\Service\SecurityJournal;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Exception\ActRefusedException;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
@@ -393,6 +396,50 @@ final class OsActingTest extends TestCase
         self::assertStringContainsString('Set APP_URL.', self::said($refused)['error'] ?? '');
         self::assertSame(201, $started->getStatusCode());
         self::assertSame([], $this->acts->acts(), 'neither was followed');
+    }
+
+    /** The user's password is reset while the owner's page makes a token for an agent: nobody gets it, and its act is over. */
+    #[Test]
+    public function an_agent_s_token_made_while_the_user_s_password_is_reset_ends_with_its_act(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $issuer = $this->createWithDependencies(MachineCredentialIssuer::class, ['credentials' => $this->tokens]);
+        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'acts' => $this->acts, 'users' => $this->users, 'endpointInstalled' => true]);
+        $principal = $this->admins->currentPrincipal($there) ?? self::fail();
+        $this->users->update($principal->user->withPasswordHash('y'));
+
+        try {
+            $tokens->issue($principal->user, 'the agent', $principal->act ?? self::fail());
+            self::fail('the user has another password now');
+        } catch (TokenRefusedException $e) {
+            self::assertStringContainsString('No token was made.', $e->getMessage());
+        }
+
+        $made = $this->tokens->findOwnedBy(self::ANNA);
+        self::assertSame([true], array_map(static fn (MachineCredential $token): bool => $token->isRevoked(), $made));
+        self::assertNull($this->acts->checkId((string) $made[0]->getActId(), new \DateTimeImmutable())->act);
+    }
+
+    /** Settings was open while the act ended: why is said in words, not as a failure of the server. */
+    #[Test]
+    public function an_agent_is_not_connected_by_an_act_that_is_over(): void
+    {
+        $there = new ActSession();
+        $this->follow($there, $this->link($this->owner()));
+        $issuer = $this->createWithDependencies(MachineCredentialIssuer::class, ['credentials' => $this->tokens]);
+        $tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->tokens, 'acts' => $this->acts, 'users' => $this->users, 'endpointInstalled' => true]);
+        $principal = $this->admins->currentPrincipal($there) ?? self::fail();
+        $act = $principal->act ?? self::fail();
+        $this->acts->end($act->id, ActingAsUser::ENDED_REVOKED, new \DateTimeImmutable());
+
+        try {
+            $tokens->issue($principal->user, 'the agent', $act);
+            self::fail('the act is over');
+        } catch (TokenRefusedException $e) {
+            self::assertInstanceOf(ActRefusedException::class, $e->getPrevious());
+        }
+        self::assertSame([], $this->tokens->findOwnedBy(self::ANNA));
     }
 
     /** The list reads the latest acts: a live token older than all of them had no button and could not be taken back. */
@@ -770,6 +817,6 @@ final class ActConsoleUsers implements PlatformUserRepositoryInterface
     public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
     public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return array_values($this->all); }
     public function save(PlatformUser $user): void {}
-    public function update(PlatformUser $user): void {}
+    public function update(PlatformUser $user): void { $this->all[$user->getId()] = $user; }
     public function delete(string $id): void {}
 }

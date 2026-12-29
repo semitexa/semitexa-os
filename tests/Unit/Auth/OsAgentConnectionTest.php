@@ -13,6 +13,7 @@ use Semitexa\Api\Application\Db\MySQL\Repository\OAuthClientRepository;
 use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizationCodes;
 use Semitexa\Api\Application\Service\OAuth\OAuthAuthorizeRequestValidator;
+use Semitexa\Api\Domain\Contract\OAuthClientRepositoryInterface;
 use Semitexa\Api\Domain\Model\OAuthClient;
 use Semitexa\Core\Discovery\DiscoveredRoute;
 use Semitexa\Core\Http\Response\ResourceResponse;
@@ -186,6 +187,75 @@ final class OsAgentConnectionTest extends TestCase
         self::assertSame(0, $this->issued());
     }
 
+    /** The code of a yes that was on its way when the password was reset, and all codes were ended, is told to nobody. */
+    #[Test]
+    public function a_yes_given_with_a_password_that_is_no_more_gives_no_code_away(): void
+    {
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $user = $this->anna()->user;
+        $users->method('findById')->willReturnOnConsecutiveCalls($user, $user->withPasswordHash('y'), $user->withPasswordHash('y'));
+        (new \ReflectionProperty($tokens, 'users'))->setValue($tokens, $users);
+
+        $this->ask();
+        self::assertArrayHasKey('code', self::returned($this->answer($this->dialog(), true), self::CLAUDE), 'the account is as it was');
+
+        $this->ask();
+        $back = self::returned($this->answer($this->dialog(), true), self::CLAUDE);
+        self::assertSame(['error', 'error_description', 'state', 'iss'], array_keys($back));
+        self::assertSame(['access_denied', 'Your password or your account was changed while you answered. Start the connection again in the application.'], [$back['error'], $back['error_description']]);
+
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        self::assertNull($this->answer($this->dialog(), true), 'an application nobody knows is not told at all');
+        self::assertStringStartsWith('Your password or your account was changed', $this->refusal(), 'the person is');
+    }
+
+    /** The request waits no more by then and nobody got its code, so the application hears that it failed here. */
+    #[Test]
+    public function a_yes_that_cannot_be_carried_out_is_told_as_a_failure(): void
+    {
+        $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
+        self::assertInstanceOf(OsPersonalTokens::class, $tokens);
+        $users = $this->createStub(PlatformUserRepositoryInterface::class);
+        $users->method('findById')->willThrowException(new \PDOException('the server has gone away'));
+        (new \ReflectionProperty($tokens, 'users'))->setValue($tokens, $users);
+
+        $this->ask();
+        $back = self::returned($this->answer($this->dialog(), true), self::CLAUDE);
+        self::assertSame(['error', 'error_description', 'state', 'iss'], array_keys($back));
+        self::assertSame('server_error', $back['error']);
+
+        $this->ask(['client_id' => self::UNKNOWN, 'redirect_uri' => 'https://elsewhere.example/cb?from=x']);
+        self::assertNull($this->answer($this->dialog(), true));
+        self::assertStringStartsWith('The connection could not be made', $this->refusal(), 'an application nobody knows is not told, the person is');
+    }
+
+    #[Test]
+    public function a_code_that_cannot_be_stored_is_told_as_a_failure_too(): void
+    {
+        $this->ask();
+        $dialog = $this->dialog();
+        $this->orm->getAdapter()->execute('DROP TABLE api_oauth_codes');
+
+        self::assertSame('server_error', self::returned($this->answer($dialog, true), self::CLAUDE)['error']);
+    }
+
+    /** Between the check of the request and its code: the address of an application the site no longer has is no place to send anyone. */
+    #[Test]
+    public function an_application_removed_meanwhile_is_not_answered(): void
+    {
+        $this->ask();
+        $dialog = $this->dialog();
+        $clients = $this->createStub(OAuthClientRepositoryInterface::class);
+        $clients->method('atomically')->willReturnCallback(static fn (callable $work): mixed => $work());
+        (new \ReflectionProperty($this->codes, 'clients'))->setValue($this->codes, $clients);
+
+        self::assertNull($this->answer($dialog, true));
+        self::assertStringContainsString('not registered', $this->refusal());
+        self::assertSame(0, $this->issued());
+    }
+
     /** @return iterable<string, array{UserPrincipal|null, string, bool}> who, what they read, and whether another account would help */
     public static function whoCannot(): iterable
     {
@@ -273,7 +343,7 @@ final class OsAgentConnectionTest extends TestCase
             return $pack;
         };
         $toApplications = array_filter($read('en'), static fn (string $key): bool => str_starts_with($key, 'agent.why-not.'), ARRAY_FILTER_USE_KEY);
-        self::assertCount(6, $toApplications);
+        self::assertCount(7, $toApplications);
         self::assertSame($toApplications, preg_grep('/^[\x20\x21\x23-\x5B\x5D-\x7E]+$/', $toApplications));
 
         $tokens = (new \ReflectionProperty($this->agents, 'tokens'))->getValue($this->agents);
@@ -842,6 +912,15 @@ final class OsAgentConnectionTest extends TestCase
         $location = $response->getHeaders()['Location'] ?? null;
 
         return is_string($location) ? $location : null;
+    }
+
+    /** What the desktop says when nothing waits any more. */
+    private function refusal(): string
+    {
+        $refusal = $this->dialog()['refusal'] ?? null;
+        self::assertIsString($refusal);
+
+        return $refusal;
     }
 
     private function anna(): UserPrincipal

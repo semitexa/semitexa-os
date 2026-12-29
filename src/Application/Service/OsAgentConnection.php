@@ -12,6 +12,7 @@ use Semitexa\Api\Application\Service\OAuth\OAuthClientMetadata;
 use Semitexa\Api\Application\Service\OAuth\OAuthIssuer;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextAccess;
@@ -40,10 +41,14 @@ final class OsAgentConnection
 
     private const string GONE = 'os.agent.refused.gone';
 
+    private const string FAILED = 'os.agent.refused.failed';
+
     /** The check refused it: what it said goes with it. */
     private const string INVALID = 'os.agent.refused.request';
 
     private const string OTHER_SITE = 'os.agent.why-not.other-site';
+
+    private const string CHANGED = 'os.agent.why-not.changed';
 
     #[InjectAsReadonly]
     protected OAuthAuthorizeRequestValidator $validator;
@@ -223,7 +228,23 @@ final class OsAgentConnection
             if (!$allowed || $whyNot !== null || $principal === null) {
                 return self::toldOfRefusal($whyNot, $request, $issuer);
             }
-            $code = $this->codes->issue($request, $principal->user->getId(), $now);
+            try {
+                $code = $this->codes->issue($request, $principal->user->getId(), $now);
+                $still = $this->tokens->isStill($principal->user);
+            } catch (OAuthAuthorizeError $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                return $this->toldOfFailure($session, $request, $issuer, $e);
+            }
+            if (!$still) {
+                // Nobody has seen the code, and nobody will: whoever said yes was let in with a password that is no more.
+                // With one they have changed themselves they are still here to read it.
+                if (!self::isKnown($request)) {
+                    $this->refuse($session, self::CHANGED);
+                }
+
+                return self::toldOfRefusal(self::CHANGED, $request, $issuer);
+            }
         } catch (OAuthAuthorizeError $e) {
             $this->refuse($session, self::INVALID, $e->getMessage());
 
@@ -250,6 +271,18 @@ final class OsAgentConnection
     private static function toldOfRefusal(?string $why, OAuthAuthorizeRequest $request, string $issuer): ?string
     {
         return self::isKnown($request) ? self::denied($why, $request)->redirectUrl($issuer) : null;
+    }
+
+    /** The request waits no more, so its answer is that it failed here; one that is told nothing leaves that to the desktop. */
+    private function toldOfFailure(SessionInterface $session, OAuthAuthorizeRequest $request, string $issuer, \Throwable $why): ?string
+    {
+        FallbackErrorLogger::log('An application was not connected: its code could not be made, or the account not be read after it', ['error' => $why->getMessage(), 'exception' => $why::class]);
+        if (self::isKnown($request)) {
+            return OAuthAuthorizeError::toClient('server_error', OsWords::shippedEnglish(self::FAILED), $request)->redirectUrl($issuer);
+        }
+        $this->refuse($session, self::FAILED);
+
+        return null;
     }
 
     /** A connector whose address is known, or a program on the person's own computer. Anyone else may register here. */

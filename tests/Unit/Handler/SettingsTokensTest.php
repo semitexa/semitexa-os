@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Tests\Unit\Handler;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Api\Application\Db\MySQL\Repository\MachineCredentialRepository;
 use Semitexa\Api\Application\Service\Credential\MachineCredentialIssuer;
+use Semitexa\Api\Domain\Contract\MachineCredentialRepositoryInterface;
+use Semitexa\Api\Domain\Model\MachineCredential;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
@@ -27,6 +30,7 @@ use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
+use Semitexa\Platform\User\Domain\Enum\UserStatus;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
 use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
@@ -43,6 +47,8 @@ final class SettingsTokensTest extends TestCase
     private OsPersonalTokens $tokens;
     private OsPreferences $prefs;
     private OsAdminSession $admins;
+    private TokenAccounts $accounts;
+    private TokensStoredLate $storing;
 
     protected function setUp(): void
     {
@@ -59,31 +65,14 @@ final class SettingsTokensTest extends TestCase
         $this->store = new MachineCredentialRepository();
         (new \ReflectionProperty($this->store, 'orm'))->setValue($this->store, $this->orm);
         $issuer = new MachineCredentialIssuer();
-        (new \ReflectionProperty($issuer, 'credentials'))->setValue($issuer, $this->store);
-        $this->tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->store]);
+        $this->storing = new TokensStoredLate($this->store);
+        (new \ReflectionProperty($issuer, 'credentials'))->setValue($issuer, $this->storing);
+        $this->accounts = new TokenAccounts([self::account('alice'), self::account('bob'), self::account('carol', issued: true), self::owner()]);
+        $this->tokens = $this->createWithDependencies(OsPersonalTokens::class, ['issuer' => $issuer, 'store' => $this->store, 'users' => $this->accounts]);
         (new \ReflectionProperty($this->tokens, 'endpointInstalled'))->setValue($this->tokens, true);
 
-        $users = new class ([self::account('alice'), self::account('bob'), self::account('carol', issued: true), self::owner()]) implements PlatformUserRepositoryInterface {
-            /** @param list<PlatformUser> $all */
-            public function __construct(private array $all) {}
-            public function update(PlatformUser $user): void {}
-            public function save(PlatformUser $user): void {}
-            public function findById(string $id): ?PlatformUser
-            {
-                foreach ($this->all as $user) {
-                    if ($user->getId() === $id) {
-                        return $user;
-                    }
-                }
-
-                return null;
-            }
-            public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
-            public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return $this->all; }
-            public function delete(string $id): void {}
-        };
         $this->prefs = $this->createWithDependencies(OsPreferences::class, ['settings' => self::settingsStore()]);
-        $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $users, 'preferences' => $this->prefs]);
+        $this->admins = $this->createWithDependencies(OsAdminSession::class, ['users' => $this->accounts, 'preferences' => $this->prefs]);
     }
 
     protected function tearDown(): void
@@ -157,6 +146,64 @@ final class SettingsTokensTest extends TestCase
         }
         self::assertSame(422, $this->issue($alice, 'one too many')->getStatusCode());
         self::assertCount(OsPersonalTokens::LIVE_MAX, $this->store->findOwnedBy('alice'));
+    }
+
+    /** @return iterable<string, array{\Closure(TokenAccounts, PlatformUser): void}> */
+    public static function whatEndsTheTokensOfAnAccount(): iterable
+    {
+        yield 'a new password' => [static fn (TokenAccounts $all, PlatformUser $user) => $all->update($user->withPasswordHash('y'))];
+        yield 'switched off' => [static fn (TokenAccounts $all, PlatformUser $user) => $all->update($user->withStatus(UserStatus::Disabled))];
+        yield 'deleted' => [static fn (TokenAccounts $all, PlatformUser $user) => $all->delete($user->getId())];
+    }
+
+    /**
+     * The request was let in, and the moment before it stores its token the account changes and all its tokens are ended.
+     * The token stored after that stood, and opened /mcp to whoever had the old password.
+     *
+     * @param \Closure(TokenAccounts, PlatformUser): void $change
+     */
+    #[Test]
+    #[DataProvider('whatEndsTheTokensOfAnAccount')]
+    public function a_token_stored_after_the_account_s_tokens_were_ended_is_shown_to_nobody_and_ends(\Closure $change): void
+    {
+        $alice = $this->signIn('alice');
+        $this->issue($alice, 'before');
+        $this->storing->first = function () use ($change): void {
+            $change($this->accounts, self::account('alice'));
+            self::assertSame(1, $this->store->revokeAllOwnedBy('alice', new \DateTimeImmutable()));
+        };
+
+        $answer = $this->issue($alice, 'meanwhile');
+
+        self::assertSame(422, $answer->getStatusCode());
+        self::assertSame(['errors' => ['name' => ["This account's password has just been changed, or the account was switched off or deleted. No token was made."]]], json_decode((string) $answer->getContent(), true));
+        $kept = array_map(static fn (MachineCredential $token): array => [$token->getClientName(), $token->isRevoked()], $this->store->findOwnedBy('alice'));
+        self::assertEqualsCanonicalizing([['before', true], ['meanwhile', true]], $kept);
+        self::assertSame(201, $this->issue($this->signIn('bob'), 'another account')->getStatusCode());
+    }
+
+    /**
+     * The token is stored, and whether the account is still the same cannot be read. The person was shown the database's
+     * own words, and the token nobody had seen stood among the live ones.
+     */
+    #[Test]
+    public function a_token_whose_account_cannot_be_read_again_ends_and_the_database_s_words_are_not_the_answer(): void
+    {
+        $alice = $this->signIn('alice');
+        $this->storing->first = function (): void {
+            $this->accounts->down = new \PDOException('SQLSTATE[HY000] [2002] on db.internal');
+        };
+
+        $shown = null;
+        try {
+            $shown = (string) $this->issue($alice, 'unseen')->getContent();
+        } catch (\PDOException $e) {
+            // Nobody's answer: the framework records it and says that something failed.
+        }
+
+        self::assertNull($shown);
+        $this->accounts->down = null;
+        self::assertSame([true], array_map(static fn (MachineCredential $token): bool => $token->isRevoked(), $this->store->findOwnedBy('alice')));
     }
 
     #[Test]
@@ -365,4 +412,49 @@ final class SettingsTokensTest extends TestCase
             public function hasForUser(string $moduleKey, string $key, string $userId): bool { return $this->has($moduleKey, $key); }
         };
     }
+}
+
+final class TokenAccounts implements PlatformUserRepositoryInterface
+{
+    /** @var array<string, PlatformUser> */
+    private array $all = [];
+
+    /** Thrown by the next reads. */
+    public ?\Throwable $down = null;
+
+    /** @param list<PlatformUser> $all */
+    public function __construct(array $all)
+    {
+        array_walk($all, $this->update(...));
+    }
+
+    public function findById(string $id): ?PlatformUser { return $this->down === null ? $this->all[$id] ?? null : throw $this->down; }
+    public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser { return null; }
+    public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return array_values($this->all); }
+    public function update(PlatformUser $user): void { $this->all[$user->getId()] = $user; }
+    public function save(PlatformUser $user): void { $this->update($user); }
+    public function delete(string $id): void { unset($this->all[$id]); }
+}
+
+/** The store of the issuer: what happens elsewhere the moment before a new token is in it. */
+final class TokensStoredLate implements MachineCredentialRepositoryInterface
+{
+    /** @var (\Closure(): void)|null done once */
+    public ?\Closure $first = null;
+
+    public function __construct(private readonly MachineCredentialRepositoryInterface $store) {}
+
+    public function save(MachineCredential $credential): void
+    {
+        [$first, $this->first] = [$this->first, null];
+        if ($first !== null) {
+            $first();
+        }
+        $this->store->save($credential);
+    }
+
+    public function findById(string $id): ?MachineCredential { return $this->store->findById($id); }
+    public function findByClientName(string $clientName): ?MachineCredential { return $this->store->findByClientName($clientName); }
+    public function update(MachineCredential $credential): void { $this->store->update($credential); }
+    public function findAllActive(?string $tenantId = null): array { return $this->store->findAllActive($tenantId); }
 }
