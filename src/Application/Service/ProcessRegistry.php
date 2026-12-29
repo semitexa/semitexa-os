@@ -278,26 +278,19 @@ final class ProcessRegistry
         foreach ($read as $p) {
             $once[$p->getId()] = $p;
         }
-        $isFinished = static fn (Process $p): bool => in_array($p->statusEnum(), [ProcessStatus::Done, ProcessStatus::Failed], true);
-        $live = array_values(array_filter($once, static fn (Process $p): bool => !$isFinished($p)));
-        $finished = array_values(array_filter($once, $isFinished));
-        usort($finished, static fn (Process $a, Process $b): int => ($b->getUpdatedAt()?->getTimestamp() ?? 0) <=> ($a->getUpdatedAt()?->getTimestamp() ?? 0));
-        $rows = [...$live, ...array_slice($finished, 0, max(0, self::MAX_LISTED - count($live)))];
-
+        $reportedAt = static fn (Process $p): int => $p->getUpdatedAt()?->getTimestamp() ?? 0;
         $deadline = (new \DateTimeImmutable())->getTimestamp() - self::STALL_TTL_SECONDS;
-        $isSilent = static fn (Process $p): bool => $p->isRunning() && ($p->getUpdatedAt()?->getTimestamp() ?? 0) < $deadline;
-        $listed = [];
-        foreach ($rows as $p) {
+        $isSilent = static fn (Process $p): bool => $p->isRunning() && $reportedAt($p) < $deadline;
+        foreach ($once as $key => $p) {
             if ($isSilent($p)) {
-                // It may have reported or ended since it was read: then it is listed as it is now.
-                $p = $this->changeWhile($isSilent, $p->getId(), ['status' => ProcessStatus::Stalled->value]);
-            }
-            if ($p !== null) {
-                $listed[] = $p;
+                // It may have reported or ended since it was read: then it is listed as it is now, and where that belongs.
+                $once[$key] = $this->changeWhile($isSilent, $p->getId(), ['status' => ProcessStatus::Stalled->value]);
             }
         }
+        $rows = array_values(array_filter($once)); // without one that was deleted since
+        usort($rows, static fn (Process $a, Process $b): int => [$a->statusEnum()->isFinal(), $reportedAt($b)] <=> [$b->statusEnum()->isFinal(), $reportedAt($a)]);
 
-        return $listed;
+        return array_slice($rows, 0, self::MAX_LISTED);
     }
 
     /**

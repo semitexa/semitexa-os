@@ -87,11 +87,12 @@ final class AProcessKeepsItsEndTest extends TestCase
 
         $rows = $this->registry->all();
 
-        self::assertSame(['Import', 'Export'], array_map(static fn (Process $p): string => $p->getTitle(), $rows));
-        self::assertSame('stalled', $rows[0]->getStatus());
-        self::assertSame($listed, self::told($rows[1] ?? null));
+        $exportComes = $listed[0] === 'running' ? 0 : 1; // the one that reported last is the first of the live ones
+        self::assertSame($exportComes === 0 ? ['Export', 'Import'] : ['Import', 'Export'], self::titles($rows));
+        self::assertSame('stalled', $rows[1 - $exportComes]->getStatus());
+        self::assertSame($listed, self::told($rows[$exportComes]));
         self::assertSame($listed, self::told($this->registry->find('export')), 'and so it stays in the table');
-        self::assertSame(in_array($listed[0], ['done', 'failed'], true), $rows[1]->getCompletedAt() !== null);
+        self::assertSame(in_array($listed[0], ['done', 'failed'], true), $rows[$exportComes]->getCompletedAt() !== null);
     }
 
     #[Test]
@@ -100,7 +101,19 @@ final class AProcessKeepsItsEndTest extends TestCase
         $this->twoSilentOnes();
         $this->meanwhile = fn (): mixed => $this->orm->getAdapter()->execute("DELETE FROM os_process WHERE title = 'Export'");
 
-        self::assertSame(['Import'], array_map(static fn (Process $p): string => $p->getTitle(), $this->registry->all()));
+        self::assertSame(['Import'], self::titles($this->registry->all()));
+    }
+
+    /** Its place among the rows was that of a running one. */
+    #[Test]
+    public function one_that_ended_after_the_list_was_read_comes_after_every_live_one(): void
+    {
+        $this->twoSilentOnes();
+        $this->registry->begin('backup', 'files', 'Backup');
+        $this->orm->getAdapter()->execute("UPDATE os_process SET updated_at = '2026-01-01 00:00:00' WHERE title = 'Backup'");
+        $this->meanwhile = fn (): mixed => $this->registry->complete('export');
+
+        self::assertSame(['Import', 'Backup', 'Export'], self::titles($this->registry->all()));
     }
 
     /** @return iterable<string, array{\Closure(ProcessRegistry, string): ?Process}> */
@@ -133,6 +146,15 @@ final class AProcessKeepsItsEndTest extends TestCase
 
         self::assertSame('running', $late($this->registry, 'export')?->getStatus());
         self::assertSame('running', $this->registry->find('export')?->getStatus());
+    }
+
+    /**
+     * @param list<Process> $rows
+     * @return list<string>
+     */
+    private static function titles(array $rows): array
+    {
+        return array_map(static fn (Process $p): string => $p->getTitle(), $rows);
     }
 
     private function twoSilentOnes(): void

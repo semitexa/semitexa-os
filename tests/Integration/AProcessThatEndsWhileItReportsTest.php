@@ -17,8 +17,8 @@ use Swoole\Runtime;
 
 /**
  * An app sends its last report and its end apart, and the server may run them side by side: the end is written and not
- * committed yet when the report comes. It waits for it, and then finds the process ended. On two connections: read
- * without a lock the process was still running, and the report brought it back.
+ * committed yet when the report comes. It waits for it, and then finds the process ended. On two connections, each of a
+ * pool of its own: read without a lock the process was still running, and the report brought it back.
  */
 #[RequiresPhpExtension('swoole')]
 final class AProcessThatEndsWhileItReportsTest extends TestCase
@@ -40,23 +40,25 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
         Runtime::enableCoroutine(SWOOLE_HOOK_ALL);
         try {
             Coroutine\run(static function () use ($late, &$told, &$failure): void {
-                $orm = new OrmManager();
+                // A pool of one would hold the report up by itself: it would wait for the connection, not for the row.
+                [$orm, $other] = [new OrmManager(), new OrmManager(connectionName: 'reports')];
                 $id = 'ends-' . bin2hex(random_bytes(6));
                 try {
-                    $registry = new ProcessRegistry();
-                    (new \ReflectionProperty(ProcessRegistry::class, 'orm'))->setValue($registry, $orm);
+                    [$registry, $reports] = array_map(self::registry(...), [$orm, $other]);
                     $registry->begin($id, 'files', 'Export');
+                    self::assertSame('running', $reports->find($id)?->getStatus(), 'its connection is open');
                     $reported = new Channel(1);
-                    $orm->getTransactionManager()->run(static function () use ($registry, $id, $late, $reported): void {
+                    $orm->getTransactionManager()->run(static function () use ($registry, $reports, $id, $late, $reported): void {
                         $registry->complete($id, '12 files');
-                        Coroutine::create(static function () use ($registry, $id, $late, $reported): void {
+                        Coroutine::create(static function () use ($reports, $id, $late, $reported): void {
                             try {
-                                $reported->push([self::told($late($registry, $id))]);
+                                $reported->push([self::told($late($reports, $id))]);
                             } catch (\Throwable $e) {
                                 $reported->push($e);
                             }
                         });
                         Coroutine::sleep(0.2);
+                        self::assertTrue($reported->isEmpty(), 'the report waits for the end');
                     });
                     $answer = $reported->pop(10);
                     $told = $answer instanceof \Throwable ? throw $answer : [$answer, self::told($registry->find($id))];
@@ -65,6 +67,7 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
                 } finally {
                     $orm->getQueryAdapter()->execute('DELETE FROM `os_process` WHERE id LIKE :id', ['id' => '%|' . $id]);
                     $orm->shutdown();
+                    $other->shutdown();
                 }
             });
         } finally {
@@ -75,6 +78,14 @@ final class AProcessThatEndsWhileItReportsTest extends TestCase
 
         $failure === null || throw $failure;
         self::assertSame([[['done', 100, '12 files']], ['done', 100, '12 files']], $told);
+    }
+
+    private static function registry(OrmManager $orm): ProcessRegistry
+    {
+        $registry = new ProcessRegistry();
+        (new \ReflectionProperty(ProcessRegistry::class, 'orm'))->setValue($registry, $orm);
+
+        return $registry;
     }
 
     /** @return array{string, ?int, ?string}|null */
