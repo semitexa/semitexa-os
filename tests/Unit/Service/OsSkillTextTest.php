@@ -130,7 +130,9 @@ final class OsSkillTextTest extends TestCase
                 foreach (['title', 'summary'] as $text) {
                     $named = $key->invoke(null, $app->name, $text);
                     self::assertIsString($named);
-                    self::assertArrayHasKey(substr($named, strlen('os.')), $pack, "{$app->name} in {$language}");
+                    $said = $pack[substr($named, strlen('os.'))] ?? null;
+                    self::assertIsString($said, "{$app->name} in {$language}: no {$text}");
+                    self::assertNotSame('', trim($said), "{$app->name} in {$language}: an empty {$text}");
                 }
             }
             self::assertSame($app->summary, $packs['en'][substr((string) $key->invoke(null, $app->name, 'summary'), strlen('os.'))], "{$app->name}: the English of the pack is the one declared");
