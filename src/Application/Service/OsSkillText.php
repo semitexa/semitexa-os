@@ -40,7 +40,13 @@ final class OsSkillText
 
     public static function summary(SkillEntry $skill): string
     {
-        return OsReplies::resolve(self::key($skill->name, 'summary'), [], $skill->summary);
+        return self::summaryOf($skill->name, $skill->summary);
+    }
+
+    /** The same where only the name is at hand: a list of apps that is no list of skills. */
+    public static function summaryOf(string $name, string $declared): string
+    {
+        return OsReplies::resolve(self::key($name, 'summary'), [], $declared);
     }
 
     public static function useWhen(SkillEntry $skill): string
