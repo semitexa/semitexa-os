@@ -1,0 +1,30 @@
+# Changelog
+
+Changes to `semitexa/os` that a consuming application can notice. Sections are
+`## <version> — <date>` (newest first); `## Unreleased` collects changes until the
+next release tag. This file is machine-read by `update:changelog` and the OS
+"What's new" surface — keep entries short and operator-facing.
+
+It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
+
+## 2026.12.30.0435 — 2026-12-30
+
+### Security
+- After one person signed out and another signed in, the browser's Back showed the desktop or a window of the first, and what was pressed on that desktop was done as the second. Such a page is now shown only when the server says that the same account is signed in, and is loaded anew otherwise. Where the console asks for a sign-in, its pages and answers are sent with `Cache-Control: no-store`, unless a handler says otherwise.
+- A desktop left open in another tab went on after somebody else signed in in the same browser: what was pressed there, or still waited in its chat, was done as the new person. Its requests are refused now, and it loads itself again.
+- An access token or an application's connection made at the very moment of a password reset or a switch-off could outlive it, and worked for whoever had the old password. It is ended now, and the person reads why.
+- When the end of an account's tokens could not be passed on after a password reset or a switch-off, its old tokens and connected applications went on working. They are refused now by the time they were made. Settings and the user's card do not list them as working, and they do not count towards the limit of 20 tokens. This needs the new column of `platform_user`: see the changelog of `semitexa/platform-user`.
+- When something failed inside while a token was made or registration was switched, the person could read the database's own error text. They read plain words now.
+
+### Added
+- The top bar has an account button: it says as whom you are signed in, and has "Sign out". What a window saves by itself is stored first, and the browser asks about other unsaved text. The button is not there where the console asks for no sign-in, or while an owner acts as a user.
+- In "AI providers" the models of a connection are chosen from the provider's own list: mark one or several, and say which is the main one. Names can still be typed, and where no list comes the window says why. A key typed for one provider or address is sent to another only when you press "Ask for the models".
+- "Connect …?" names the account that is signed in. If it belongs to another site, "Sign in with another account" keeps the application's request for whoever signs in next, who is asked anew. The sign-in page also says when you are signed in with an account of another site.
+
+### Fixed
+- A window placed on a tall screen had its bottom buttons behind the taskbar on a lower one. The whole window stays in sight now, and goes back to its place when there is room. One that you put past the edge yourself stays there.
+- Settings, Users, Prompts, Notes and the Terminal showed codes such as `rate_limit` or "Internal Server Error" when a request was refused. They say it in words now, in the person's language. If you changed the text `os.providers.script.asked-too-often`, change `os.window.asked-too-often` instead: it now serves all windows.
+- Settings said that a password was not changed, or that a revoked token still works, when the server had failed halfway and it may have been done. It now says that the site did not tell, and which password to try.
+- The Terminal wrote "(no output)" and "exit ?" for a command that the server refused to run. It shows the reason in one line.
+- A new administrator could be greeted by the name another person had once given the console. Everybody is called by the name of their own account now, until they choose another. A name an administrator gave the console before names were personal is not used any more: they can set it again in Settings. Where nobody signs in, nothing changes.
+- When a connection you allowed failed on the site, the application heard nothing. A known application is told `server_error` now, and for any other the desktop says it.
