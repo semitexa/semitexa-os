@@ -274,7 +274,10 @@ test('a refusal of the framework is told in the words of the window', async ({ p
             await does();
             await expect(page.locator(hint), `${url} ${status}`).toContainText(expected);
             await expect(page.locator(hint), `${url} ${status}`).not.toContainText(/[A-Za-z_]{8,}/);
-            if (path === 'terminal') await expect(page.locator(hint), 'nothing ran').not.toContainText(its['no-output']);
+            if (path === 'terminal') { // nothing ran: no output of it, and no exit code
+                await expect(page.locator(hint)).not.toContainText(its['no-output']);
+                await expect(page.locator(hint)).not.toContainText(its.exit.split('{{')[0]);
+            }
             await page.unroute(`**/os/${url}`);
         }
     }
