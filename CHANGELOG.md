@@ -12,8 +12,12 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 ### Added
 - The name and description of the Apps window (`semitexa/os-apps`) in English and Ukrainian.
 
+### Changed
+- The Users window takes its look from a stylesheet of its own, `css/users-app.css`, and no longer from attributes inside the page. It looks as it did.
+
 ### Fixed
 - In a Ukrainian console Users, AI providers and Queues described themselves in English.
+- The Prompts window asked the site for the theme every four seconds, and with the automatic theme it could change between light and dark by itself at night. It follows the theme as every other window does now.
 
 ## 2026.12.30.0435 — 2026-12-30
 
