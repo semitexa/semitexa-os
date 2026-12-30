@@ -35,6 +35,7 @@ use Semitexa\Os\Application\Service\WeaveAttachSkill;
 use Semitexa\Os\Application\Service\WeaveShowSkill;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Os\Domain\Contract\OsSurfacePayloadInterface;
+use Semitexa\Os\Domain\Contract\OsSurfaceSkillInterface;
 use Semitexa\Os\Pipeline\OsAdminGate;
 use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -250,7 +251,7 @@ final class OsEditorRoleSurfaceTest extends TestCase
         foreach (['recall', 'remember', 'create-task'] as $skill) {
             self::assertContains($skill, $left, $skill);
         }
-        self::assertSame(array_values(array_diff($offered, ['show-in-world', 'attach-folder'])), $left, 'nothing else goes');
+        self::assertSame(array_values(array_diff($offered, self::endingInTheAdministration($manifest))), $left, 'nothing else goes');
     }
 
     #[Test]
@@ -311,10 +312,31 @@ final class OsEditorRoleSurfaceTest extends TestCase
         self::assertSame(count($own->skills()), self::registered($status->invoke([])));
 
         $this->signIn(UserRole::Editor);
-        self::assertSame(count($own->skills()) - 2, self::registered($status->invoke([])), 'less the two skills an editor is refused');
+        $refused = self::endingInTheAdministration($own);
+        self::assertNotSame([], $refused);
+        self::assertSame(count($own->skills()) - count($refused), self::registered($status->invoke([])), 'less the skills an editor is refused');
 
         AuthContextStore::clear();
         self::assertSame(0, self::registered($status->invoke([])), 'nobody signed in');
+    }
+
+    /**
+     * The skills that end in a window an editor has no part in, whichever package brings them: two
+     * of the console's own, and those of semitexa/os-apps where it is installed.
+     *
+     * @return list<string>
+     */
+    private static function endingInTheAdministration(ScopedSkillManifest $manifest): array
+    {
+        $ending = [];
+        foreach ($manifest->skills() as $skill) {
+            $class = $skill->skillClass;
+            if (is_string($class) && is_a($class, OsSurfaceSkillInterface::class, true) && !is_a($class::surface(), OsContentSurfaceInterface::class, true)) {
+                $ending[] = $skill->name;
+            }
+        }
+
+        return $ending;
     }
 
     private static function registered(string $report): int
