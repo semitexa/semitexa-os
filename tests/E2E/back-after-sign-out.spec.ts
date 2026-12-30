@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { assistantIsOff, EMAIL, signIn } from './support/shell';
 
 /**
@@ -241,6 +241,77 @@ test('a window opened as a page that was kept alive is shown again to whoever it
         await expect.poll(seen).toBe('visible');
         expect(await same(), other ? 'loaded anew' : 'the same page, with all that was typed in it').toBe(other ? undefined : true);
     }
+});
+
+test('a window that could not ask at first whose it is was drawn with the answer', async ({ page }) => {
+    await signIn(page);
+    // Both kinds of page: one made of templates, one a handler writes.
+    for (const address of ['/os/app/users', '/os/app/settings']) {
+        const asked: string[] = [];
+        await page.route('**/os/preferences', (route) => { asked.push('failed'); return route.abort(); }, { times: 1 });
+        await page.goto(address, { waitUntil: 'load' });
+        await expect.poll(() => asked.length).toBe(1);
+        // Somebody else signed in with another tab, and the page asks for its mode again.
+        const others = async (route: Route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), account: 'f'.repeat(32) } });
+        await page.route('**/os/preferences', others);
+        const answered = page.waitForResponse('**/os/preferences');
+        await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+        await answered;
+
+        const loaded = page.waitForEvent('load');
+        await goesAway(page);
+        await isShown(page);
+        await loaded;
+        await page.unroute('**/os/preferences', others);
+    }
+});
+
+test('a slow load of a window opened as a page is not broken off by the next one', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    let loads = 0;
+    await page.route((url) => url.pathname === '/os/app/users', async (route) => {
+        loads++;
+        await new Promise((go) => { setTimeout(go, 7000); }); // the page asks again every 5 s
+        await route.continue();
+    });
+    await page.route('**/os/preferences', (route) => route.fulfill({ status: 401, json: { error: 'Unauthorized' } }), { times: 2 });
+    const loaded = page.waitForEvent('domcontentloaded', { timeout: 20_000 });
+    await goesAway(page);
+    await isShown(page);
+    await loaded;
+    expect(loads).toBe(1);
+    await expect(page.getByText(EMAIL).first()).toBeVisible();
+});
+
+test('a window opened as a page is not shown by the answer to an earlier question', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await expect(page.getByText(EMAIL).first()).toBeVisible();
+    // Somebody stays for a text that is not saved.
+    page.on('dialog', (dialog) => { void dialog.dismiss(); });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.evaluate(() => { window.addEventListener('beforeunload', (ev) => ev.preventDefault()); });
+    let answerNow = () => {};
+    const late = new Promise<void>((done) => { answerNow = done; });
+    let questions = 0;
+    await page.route('**/os/preferences', async (route) => {
+        const own = await (await route.fetch()).json();
+        const isFirst = ++questions === 1;
+        if (isFirst) await late;
+        await route.fulfill({ json: isFirst ? own : { ...own, account: 'f'.repeat(32) } });
+    });
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => questions).toBe(1);
+    const other = page.waitForResponse('**/os/preferences');
+    await goesAway(page);
+    await isShown(page);
+    await other;
+
+    answerNow();
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
 });
 
 /**

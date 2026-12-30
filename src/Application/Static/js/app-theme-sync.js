@@ -5,6 +5,7 @@
 // dark 19:00-07:00), and the colours are the OS's own.
 (function(){
   var root=document.documentElement;
+  var owner=(document.currentScript&&document.currentScript.getAttribute('data-account'))||null; // whose page this is
   function applyMode(eff){
     if(root.getAttribute('data-skin-mode')===eff) return;
     root.setAttribute('data-skin-mode',eff); root.setAttribute('data-mode',eff); root.style.colorScheme=eff;
@@ -36,18 +37,34 @@
   function preferences(){
     return fetch('/os/preferences',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();});
   }
-  var owner=null; // whose page this is
   function syncMode(){
-    preferences().then(function(d){ if(owner===null) owner=(d&&d.account)||null; applyMode(resolve((d&&d.theme_mode)||'auto')); })
-      .catch(function(){});
+    preferences().then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); }).catch(function(){});
   }
   syncMode(); window.addEventListener('focus', syncMode); setInterval(syncMode, 15000);
   // Some browsers keep the whole page alive behind another one, whatever it says of its cache, and somebody else may be
   // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
+  var asked=0; // the answer to an earlier question says nothing once there is a later one
+  var loading=false;
   function whoseIsIt(){
-    preferences().then(function(d){ if(owner===null||d.account!==owner) throw new Error('not theirs'); root.style.visibility=''; })
-      .catch(function(){ location.reload(); setTimeout(whoseIsIt,5000); }); // still here when somebody stays for text not saved
+    var question=++asked;
+    preferences().then(function(d){ return owner!==null&&d.account===owner; },function(){ return false; }).then(function(theirs){
+      if(question!==asked) return;
+      if(theirs){ root.style.visibility=''; return; }
+      loadAgain();
+      // Still here: the load takes its time, or somebody stays for text not saved.
+      setTimeout(function(){ if(question===asked) whoseIsIt(); },5000);
+    });
+  }
+  // As the shell does: another load would break off the one that is on its way.
+  function loadAgain(){
+    if(loading) return;
+    loading=true; setTimeout(function(){ loading=false; },60000);
+    location.reload();
   }
   window.addEventListener('pagehide',function(e){ if(e.persisted) root.style.visibility='hidden'; });
-  window.addEventListener('pageshow',function(e){ if(e.persisted) whoseIsIt(); });
+  window.addEventListener('pageshow',function(e){
+    if(!e.persisted) return;
+    loading=false; // a load it had begun ended when the page was left
+    whoseIsIt();
+  });
 })();

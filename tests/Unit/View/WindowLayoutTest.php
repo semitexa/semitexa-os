@@ -14,6 +14,7 @@ use Semitexa\Core\Tool\AppWindow;
 use Semitexa\Core\Tool\AsApp;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Service\OsAppHead;
+use Semitexa\Os\Application\Service\OsPersonalSetting;
 use Semitexa\Os\Application\Service\OsWindowTwigExtension;
 use Semitexa\Platform\User\Application\Service\CurrentAppAccess;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
@@ -69,7 +70,8 @@ final class WindowLayoutTest extends TestCase
         self::assertStringContainsString('<title>Reading list</title>', $html);
         self::assertStringContainsString('<meta name="x-extra" content="1">', $html);
         self::assertStringContainsString('<p id="body">Books</p>', $html);
-        foreach (['[semantic_head]', '[asset_head]', '[asset_body]', 'href="/skin.css"', 'src="/os/js/app-theme-sync.js"'] as $piece) {
+        $whose = OsPersonalSetting::mark(OsPersonalSetting::DESKTOP);
+        foreach (['[semantic_head]', '[asset_head]', '[asset_body]', 'href="/skin.css"', 'src="/os/js/app-theme-sync.js" data-account="' . $whose . '"'] as $piece) {
             self::assertStringContainsString($piece, $html, $piece);
         }
         // The same head a page written by a handler gets, over the site's skin.
