@@ -1294,11 +1294,10 @@
         // browser ask first (settings-app.js). Somebody who stays to copy it is not asked again by the
         // next poll, but a minute later: a session that has ended still brings the sign-in page, and a
         // language picked meanwhile is still the desktop's.
-        let asked = false;
+        let asked = 0;
         function loadAgain() {
             if (asked) return;
-            asked = true;
-            setTimeout(() => { asked = false; refreshPrefs(); }, 60000);
+            asked = setTimeout(() => { asked = 0; refreshPrefs(); }, 60000);
             window.location.reload();
         }
         // What was written in the chat and got no answer is there again when this tab loads the desktop anew,
@@ -2501,7 +2500,7 @@
         window.addEventListener('pagehide', (e) => { keepUnsent(); if (e.persisted) shut(true); });
         window.addEventListener('pageshow', (e) => {
             if (!e.persisted) return;
-            asked = false; // a load it had begun ended when the page was left
+            clearTimeout(asked); asked = 0; // a load it had begun ended when the page was left
             cameBack(); whoseIsIt();
         });
         render();

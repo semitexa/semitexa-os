@@ -35,7 +35,10 @@
     var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
   function preferences(){
-    return fetch('/os/preferences',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();});
+    return fetch('/os/preferences',{headers:{'Accept':'application/json'}}).then(function(r){
+      if(r.status>=500) throw new Error(r.status); // a server that is down says nothing of anybody
+      return r.json();
+    });
   }
   function syncMode(){
     preferences().then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); }).catch(function(){});
@@ -44,27 +47,27 @@
   // Some browsers keep the whole page alive behind another one, whatever it says of its cache, and somebody else may be
   // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
   var asked=0; // the answer to an earlier question says nothing once there is a later one
-  var loading=false;
+  var again=0, loading=0;
   function whoseIsIt(){
     var question=++asked;
-    preferences().then(function(d){ return owner!==null&&d.account===owner; },function(){ return false; }).then(function(theirs){
+    // Still hidden then: there was no answer, the load takes its time, or somebody stays for text not saved.
+    clearTimeout(again); again=setTimeout(whoseIsIt,8000);
+    preferences().then(function(d){
       if(question!==asked) return;
-      if(theirs){ root.style.visibility=''; return; }
+      if(owner!==null&&d&&d.account===owner){ clearTimeout(again); root.style.visibility=''; return; }
       loadAgain();
-      // Still here: the load takes its time, or somebody stays for text not saved.
-      setTimeout(function(){ if(question===asked) whoseIsIt(); },5000);
-    });
+    },function(){}); // asked again, not loaded: what a form was sent for would be sent once more
   }
   // As the shell does: another load would break off the one that is on its way.
   function loadAgain(){
     if(loading) return;
-    loading=true; setTimeout(function(){ loading=false; },60000);
+    loading=setTimeout(function(){ loading=0; },60000);
     location.reload();
   }
   window.addEventListener('pagehide',function(e){ if(e.persisted) root.style.visibility='hidden'; });
   window.addEventListener('pageshow',function(e){
     if(!e.persisted) return;
-    loading=false; // a load it had begun ended when the page was left
+    clearTimeout(loading); loading=0; // a load it had begun ended when the page was left
     whoseIsIt();
   });
 })();

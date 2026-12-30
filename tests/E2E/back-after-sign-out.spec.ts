@@ -173,10 +173,10 @@ test('a slow load is not broken off by the next one', async ({ page }) => {
 });
 
 /** tk-os-asked-reload-outlives-the-page-it-was-asked-on: a load is not asked for again within a minute, and that minute went with the page. */
-test('a desktop that was left while it loaded anew loads as soon as it is come back to', async ({ page }) => {
+for (const [what, address] of [['desktop', '/os'], ['window opened as a page', '/os/app/users']]) test(`a ${what} that was left while it loaded anew loads as soon as it is come back to`, async ({ page }) => {
     await signIn(page);
-    await page.goto('/os', { waitUntil: 'load' });
-    await expect(theDesktop(page)).toBeVisible();
+    await page.goto(address, { waitUntil: 'load' });
+    await expect(address === '/os' ? theDesktop(page) : page.getByText(EMAIL).first()).toBeVisible();
     // Somebody stays each time for a text that one of the windows has not saved.
     let loads = 0;
     page.on('dialog', (dialog) => { loads++; void dialog.dismiss(); });
@@ -272,7 +272,7 @@ test('a slow load of a window opened as a page is not broken off by the next one
     let loads = 0;
     await page.route((url) => url.pathname === '/os/app/users', async (route) => {
         loads++;
-        await new Promise((go) => { setTimeout(go, 7000); }); // the page asks again every 5 s
+        await new Promise((go) => { setTimeout(go, 10_000); }); // the page asks again every 8 s
         await route.continue();
     });
     await page.route('**/os/preferences', (route) => route.fulfill({ status: 401, json: { error: 'Unauthorized' } }), { times: 2 });
@@ -283,6 +283,28 @@ test('a slow load of a window opened as a page is not broken off by the next one
     expect(loads).toBe(1);
     await expect(page.getByText(EMAIL).first()).toBeVisible();
 });
+
+/** A question that is not answered says nothing: the page waits for one that is, and is not loaded, with a form's answer that would send the form again. */
+for (const [how, fails] of Object.entries({
+    'not answered': () => new Promise<void>(() => {}),
+    'answered by a gateway': (route: Route) => route.fulfill({ status: 502, json: { error: 'Bad gateway' } }),
+    'answered with nothing': (route: Route) => route.abort(),
+})) {
+    test(`a window opened as a page whose question is ${how} is shown by the next answer`, async ({ page }) => {
+        await signIn(page);
+        const first = page.waitForResponse('**/os/preferences');
+        await page.goto('/os/app/users', { waitUntil: 'load' });
+        await first;
+        await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
+        await page.route('**/os/preferences', fails, { times: 1 });
+        await goesAway(page);
+        await isShown(page);
+        await page.waitForTimeout(1000);
+        expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
+        await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).visibility), { timeout: 12_000 }).toBe('visible');
+        expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same), 'the same page').toBe(true);
+    });
+}
 
 test('a window opened as a page is not shown by the answer to an earlier question', async ({ page }) => {
     await signIn(page);
