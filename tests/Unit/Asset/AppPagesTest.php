@@ -63,7 +63,9 @@ final class AppPagesTest extends TestCase
     {
         $setting = [];
         foreach (glob(self::SRC . 'Static/js/*.js') ?: [] as $file) {
-            if (preg_match('/setAttribute\(\s*.data-(?:skin-)?mode/', (string) file_get_contents($file)) === 1) {
+            $script = file_get_contents($file);
+            self::assertNotFalse($script, basename($file) . ' cannot be read');
+            if (preg_match('/setAttribute\(\s*.data-(?:skin-)?mode/', $script) === 1) {
                 $setting[] = basename($file);
             }
         }
