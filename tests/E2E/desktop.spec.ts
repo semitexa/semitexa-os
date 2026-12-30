@@ -222,4 +222,18 @@ test('a page inside a window wears the mode and the theme of the shell, and chan
 
     await win.locator('[data-act="dlg-close"]').click();
     await expect(win).toHaveCount(0);
+
+    // tk-os-prompts-asks-for-the-theme-twice: this one asked the server for the mode as well, every four seconds.
+    const asked: string[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/os/preferences') && request.method() === 'GET' && request.frame() !== page.mainFrame()) asked.push(request.frame().url());
+    });
+    await page.locator('.os-launcher-default [data-skill="Prompts"]').first().click();
+    await expect(inside).toHaveCSS('background-color', 'rgb(16, 32, 48)');
+    await page.locator('[data-act="theme-mode"][data-mode="light"]').click();
+    await expect(inside).toHaveCSS('background-color', 'rgb(255, 240, 224)');
+    await page.waitForTimeout(4500);
+    expect(asked).toEqual([]);
+    await win.locator('[data-act="dlg-close"]').click();
+    await expect(win).toHaveCount(0);
 });

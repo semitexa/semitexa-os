@@ -1,0 +1,27 @@
+/* The Users window (users-app.html.twig), a page of layouts/window.html.twig: what it adds to the
+   look of platform-ui. The kit's rules are in cascade layers, so one class here is enough over them. */
+.users-title { margin: 0; font-size: 1.5rem; }
+.users-flush { margin: 0; }
+.users-below { margin: var(--ui-space-2) 0 0; }
+.users-wrap { overflow-wrap: anywhere; }
+.users-opens { cursor: pointer; }
+
+/* The list: no such user. */
+.users-missing {
+  margin: 0; padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-surface-sunken);
+  border-left: 4px solid var(--ui-state-warning); border-radius: var(--ui-radius-md);
+}
+
+/* A card: the facts, then its parts, each under a line. */
+.users-facts {
+  display: grid; grid-template-columns: minmax(7rem, max-content) 1fr;
+  gap: var(--ui-space-2) var(--ui-space-4); margin: 0;
+}
+.users-facts > dd { margin: 0; }
+.users-part, .users-agent { border-top: 1px solid var(--ui-border-subtle); }
+.users-part { padding-top: var(--ui-space-3); }
+.users-agent { padding-top: var(--ui-space-2); }
+.users-error { color: var(--ui-state-danger); }
+.users-steps { margin: var(--ui-space-2) 0 0; padding-left: var(--ui-space-5); }
+.users-confirm { margin-top: var(--ui-space-2); }

@@ -125,19 +125,4 @@
 
   searchEl.oninput = renderList;
   renderList();
-
-  // Follow the OS theme (auto: prefers-color-scheme, else dark 19:00-07:00).
-  function applyMode(mode){
-    var eff, m = window.matchMedia;
-    if(mode==='light'||mode==='dark') eff = mode;
-    else if(m && m('(prefers-color-scheme: dark)').matches) eff='dark';
-    else if(m && m('(prefers-color-scheme: light)').matches) eff='light';
-    else { var h=new Date().getHours(); eff=(h>=19||h<7)?'dark':'light'; }
-    document.documentElement.setAttribute('data-mode', eff);
-  }
-  async function syncTheme(){
-    try{ var r=await fetch('/os/preferences',{headers:{'Accept':'application/json'}}); var d=await r.json(); applyMode(d.theme_mode||'auto'); }
-    catch(e){ applyMode('auto'); }
-  }
-  syncTheme(); setInterval(syncTheme, 4000);
 })();

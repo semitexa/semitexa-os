@@ -125,6 +125,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
         'Semitexa\\Tasks\\Application\\Payload\\Request\\TasksListPayload' => [self::SHARED, 'as the task list'],
         'Semitexa\\Tasks\\Application\\Payload\\Request\\TasksMutatePayload' => [self::SHARED, 'as the task list'],
         'Semitexa\\Files\\Application\\Payload\\Request\\FilesAppPayload' => [self::SHARED, 'the install\'s files, for its staff'],
+        'Semitexa\\OsApps\\Application\\Payload\\Request\\AppsPayload' => [self::SHARED, 'which apps the site has and who may use them, set by its owner or admin'],
         'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppsListPayload' => [self::SHARED, 'the site\'s web apps, added by its admins'],
         'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppOpenPayload' => [self::SHARED, 'as the web apps'],
         'Semitexa\\WebApps\\Application\\Payload\\Request\\WebAppRemovePayload' => [self::SHARED, 'as the web apps'],

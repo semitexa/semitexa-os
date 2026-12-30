@@ -9,29 +9,30 @@
  #}
 {% extends '@project-layouts-Os/layouts/window.html.twig' %}
 
+{% block head_extra %}<link rel="stylesheet" href="{{ asset('css/users-app.css', 'os') }}">{% endblock %}
+
 {% block main %}
     {{ ui_page_sse_session_meta() }}
     {% if card %}
         <header sx-layout="stack" sx-gap="1" data-users-card="{{ card.id }}">
-            <h1 ui-text="title" style="font-size:1.5rem;margin:0;overflow-wrap:anywhere;">{{ title }}</h1>
-            <p ui-text="muted" style="margin:0;overflow-wrap:anywhere;">{{ card.email }}</p>
+            <h1 ui-text="title" class="users-title users-wrap">{{ title }}</h1>
+            <p ui-text="muted" class="users-flush users-wrap">{{ card.email }}</p>
         </header>
 
-        <dl data-users-facts style="display:grid;grid-template-columns:minmax(7rem,max-content) 1fr;gap:var(--ui-space-2) var(--ui-space-4);margin:0;">
-            <dt ui-text="muted">{{ words.role }}</dt><dd style="margin:0;">{{ words['roles.' ~ card.role] }}</dd>
-            <dt ui-text="muted">{{ words.status }}</dt><dd style="margin:0;">{{ words['statuses.' ~ card.status] }}</dd>
-            <dt ui-text="muted">{{ words.site }}</dt><dd style="margin:0;">{{ card.site ?: words['every-site'] }}</dd>
-            <dt ui-text="muted">{{ words.created }}</dt><dd style="margin:0;">{{ card.createdAt }}</dd>
-            <dt ui-text="muted">{{ words['last-sign-in'] }}</dt><dd style="margin:0;">{{ card.lastLoginAt ?: words.never }}</dd>
-            <dt ui-text="muted">ID</dt><dd style="margin:0;"><code>{{ card.id }}</code></dd>
+        <dl class="users-facts" data-users-facts>
+            <dt ui-text="muted">{{ words.role }}</dt><dd>{{ words['roles.' ~ card.role] }}</dd>
+            <dt ui-text="muted">{{ words.status }}</dt><dd>{{ words['statuses.' ~ card.status] }}</dd>
+            <dt ui-text="muted">{{ words.site }}</dt><dd>{{ card.site ?: words['every-site'] }}</dd>
+            <dt ui-text="muted">{{ words.created }}</dt><dd>{{ card.createdAt }}</dd>
+            <dt ui-text="muted">{{ words['last-sign-in'] }}</dt><dd>{{ card.lastLoginAt ?: words.never }}</dd>
+            <dt ui-text="muted">ID</dt><dd><code>{{ card.id }}</code></dd>
         </dl>
 
         {% for section in sections %}
-            <section sx-layout="stack" sx-gap="2" data-users-section="{{ section.title }}"
-                     style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
-                <h2 ui-text="label" style="margin:0;">{{ section.title }}</h2>
+            <section class="users-part" sx-layout="stack" sx-gap="2" data-users-section="{{ section.title }}">
+                <h2 ui-text="label" class="users-flush">{{ section.title }}</h2>
                 {% if section.failed %}
-                    <p ui-text="muted" style="margin:0;" data-users-section-failed>{{ words.unavailable }}</p>
+                    <p ui-text="muted" class="users-flush" data-users-section-failed>{{ words.unavailable }}</p>
                 {% else %}
                     {{ section.html|raw }}
                 {% endif %}
@@ -61,7 +62,7 @@
             }, {content: _fields}) }}
 
             <section sx-layout="stack" sx-gap="2" data-users-actions>
-                <h2 ui-text="label" style="margin:0;">{{ words.actions }}</h2>
+                <h2 ui-text="label" class="users-flush">{{ words.actions }}</h2>
                 {{ component('platform.form', {
                     showStatus: true,
                     showSubmit: true,
@@ -76,32 +77,32 @@
         {% endif %}
 
         {% if acts|default(null) %}
-            <section sx-layout="stack" sx-gap="2" data-users-act style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-3);">
-                <h2 ui-text="label" style="margin:0;">{{ words.act }}</h2>
+            <section class="users-part" sx-layout="stack" sx-gap="2" data-users-act>
+                <h2 ui-text="label" class="users-flush">{{ words.act }}</h2>
                 {% if acts.failed %}
-                    <p ui-text="muted" style="margin:0;">{{ words.unavailable }}</p>
+                    <p ui-text="muted" class="users-flush">{{ words.unavailable }}</p>
                 {% elseif acts.refusal %}
-                    <p ui-text="muted" style="margin:0;">{{ acts.refusal }}</p>
+                    <p ui-text="muted" class="users-flush">{{ acts.refusal }}</p>
                 {% else %}
-                    <p ui-text="muted" style="margin:0;">{{ words['act-lead'] }}</p>
+                    <p ui-text="muted" class="users-flush">{{ words['act-lead'] }}</p>
                     <form data-act-form data-user="{{ card.id }}" sx-layout="stack" sx-gap="2">
                         {{ component('platform.field', {name: 'reason', label: words.reason, required: true, placeholder: words['reason-example'], inputProps: {maxlength: 500, autocomplete: 'off'}}) }}
                         {{ component('platform.field', {name: 'minutes', label: words['for'], control: 'segmented', value: '60', options: [
                             {value: '15', label: words['minutes.15']}, {value: '60', label: words['minutes.60']}, {value: '240', label: words['minutes.240']}, {value: '480', label: words['minutes.480']},
                         ]}) }}
-                        <p data-act-error role="alert" hidden style="margin:0;color:var(--ui-state-danger);"></p>
+                        <p data-act-error role="alert" hidden class="users-flush users-error"></p>
                         <div sx-layout="cluster" sx-justify="end"><button ui="button" type="submit" ui-variant="solid" ui-tone="neutral">{{ words.act }}</button></div>
                     </form>
                     {{ scriptWords|raw }}
                     <script src="{{ asset('js/users-app.js', 'os') }}" defer></script>
                 {% endif %}
                 {% if acts.agents %}
-                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">{{ words.agents }}</h3>
+                    <h3 ui-text="label" class="users-below">{{ words.agents }}</h3>
                 {% endif %}
                 {% for agent in acts.agents %}
-                    <div data-users-agent sx-layout="stack" sx-gap="1" style="border-top:1px solid var(--ui-border-subtle);padding-top:var(--ui-space-2);">
+                    <div class="users-agent" data-users-agent sx-layout="stack" sx-gap="1">
                         <div sx-layout="cluster" sx-justify="between" sx-gap="2">
-                            <span style="overflow-wrap:anywhere;"><strong>{{ agent.name }}</strong><br><span ui-text="muted">{{ agent.line }}</span></span>
+                            <span class="users-wrap"><strong>{{ agent.name }}</strong><br><span ui-text="muted">{{ agent.line }}</span></span>
                             {% if agent.live %}
                                 {{ component('platform.form', {
                                     showStatus: true,
@@ -118,26 +119,26 @@
                         </div>
                         {% if agent.done %}
                             <details>
-                                <summary style="cursor:pointer;">{{ words['asked-for'] }}</summary>
-                                <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
-                                    {% for step in agent.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
+                                <summary class="users-opens">{{ words['asked-for'] }}</summary>
+                                <ul class="users-steps">
+                                    {% for step in agent.done %}<li class="users-wrap"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                                 </ul>
                             </details>
                         {% endif %}
                     </div>
                 {% endfor %}
                 {% if acts.past %}
-                    <h3 ui-text="label" style="margin:var(--ui-space-2) 0 0;">{{ words.acts }}</h3>
+                    <h3 ui-text="label" class="users-below">{{ words.acts }}</h3>
                 {% endif %}
                 {% for act in acts.past %}
                     <details data-users-act-past>
-                        <summary style="cursor:pointer;overflow-wrap:anywhere;">{{ act.line }}</summary>
+                        <summary class="users-opens users-wrap">{{ act.line }}</summary>
                         {% if act.done %}
-                            <ul style="margin:var(--ui-space-2) 0 0;padding-left:var(--ui-space-5);">
-                                {% for step in act.done %}<li style="overflow-wrap:anywhere;"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
+                            <ul class="users-steps">
+                                {% for step in act.done %}<li class="users-wrap"><code>{{ step.at }}</code> {{ step.action }}</li>{% endfor %}
                             </ul>
                         {% else %}
-                            <p ui-text="muted" style="margin:var(--ui-space-2) 0 0;">{{ words['nothing-asked'] }}</p>
+                            <p ui-text="muted" class="users-below">{{ words['nothing-asked'] }}</p>
                         {% endif %}
                     </details>
                 {% endfor %}
@@ -146,7 +147,7 @@
 
         {% if actions %}
             <section sx-layout="stack" sx-gap="2" data-users-module-actions>
-                {% if not canEdit %}<h2 ui-text="label" style="margin:0;">{{ words.actions }}</h2>{% endif %}
+                {% if not canEdit %}<h2 ui-text="label" class="users-flush">{{ words.actions }}</h2>{% endif %}
                 {% for action in actions %}
                     {% set _action_form %}
                         {{ component('platform.form', {
@@ -164,9 +165,9 @@
                     {% if action.confirm %}
                         {# Two deliberate steps: open the disclosure, then press the button. #}
                         <details data-users-action="{{ action.name }}">
-                            <summary ui-text="label" style="cursor:pointer;">{{ action.label }}…</summary>
-                            <div sx-layout="stack" sx-gap="2" style="margin-top:var(--ui-space-2);">
-                                <p ui-text="muted" style="margin:0;">{{ action.confirm }}</p>
+                            <summary ui-text="label" class="users-opens">{{ action.label }}…</summary>
+                            <div sx-layout="stack" sx-gap="2" class="users-confirm">
+                                <p ui-text="muted" class="users-flush">{{ action.confirm }}</p>
                                 {{ _action_form }}
                             </div>
                         </details>
@@ -178,11 +179,11 @@
         {% endif %}
     {% else %}
         <header sx-layout="cluster" sx-gap="3" sx-justify="between" sx-align="center">
-            <h1 ui-text="title" style="font-size:1.5rem;margin:0;">{{ title }}</h1>
-            <p ui-text="muted" style="margin:0;">{{ words.lead }}</p>
+            <h1 ui-text="title" class="users-title">{{ title }}</h1>
+            <p ui-text="muted" class="users-flush">{{ words.lead }}</p>
         </header>
         {% if missing is defined and missing %}
-            <p role="alert" data-users-missing style="margin:0;padding:var(--ui-space-3) var(--ui-space-4);border-left:4px solid var(--ui-state-warning);background:var(--ui-surface-sunken);border-radius:var(--ui-radius-md);">
+            <p class="users-missing" role="alert" data-users-missing>
                 {{ missing|raw }}
             </p>
         {% endif %}
@@ -195,7 +196,7 @@
                 emptyMessage: words.empty,
             }) }}
         {% else %}
-            <p ui-text="muted" style="margin:0;">{{ signInIsOff|raw }}</p>
+            <p ui-text="muted" class="users-flush">{{ signInIsOff|raw }}</p>
         {% endif %}
     {% endif %}
 {% endblock %}
