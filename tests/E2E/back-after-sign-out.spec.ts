@@ -284,7 +284,7 @@ test('a slow load of a window opened as a page is not broken off by the next one
     await expect(page.getByText(EMAIL).first()).toBeVisible();
 });
 
-/** A question that is not answered says nothing: the page waits for one that is, and is not loaded, with a form's answer that would send the form again. */
+/** A question that is not answered says nothing: the page waits for one that is, with all that was typed in it. */
 for (const [how, fails] of Object.entries({
     'not answered': () => new Promise<void>(() => {}),
     'answered by a gateway': (route: Route) => route.fulfill({ status: 502, json: { error: 'Bad gateway' } }),
@@ -303,6 +303,80 @@ for (const [how, fails] of Object.entries({
         expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
         await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).visibility), { timeout: 12_000 }).toBe('visible');
         expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same), 'the same page').toBe(true);
+    });
+}
+
+test('a window opened as a page is shown by a server that takes longer to answer than the page waits to ask again', async ({ page }) => {
+    await signIn(page);
+    const first = page.waitForResponse('**/os/preferences');
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await first;
+    await page.route('**/os/preferences', async (route) => {
+        const own = await route.fetch();
+        await new Promise((go) => { setTimeout(go, 9000); });
+        await route.fulfill({ response: own });
+    });
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).visibility), { timeout: 14_000 }).toBe('visible');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+/** Or the next one it is shown to would see it for as long as their question is on its way. */
+test('a window opened as a page is not shown by an answer that comes while it goes away', async ({ page }) => {
+    await signIn(page);
+    const first = page.waitForResponse('**/os/preferences');
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await first;
+    let answerNow = () => {};
+    const late = new Promise<void>((done) => { answerNow = done; });
+    let questions = 0;
+    await page.route('**/os/preferences', async (route) => {
+        if (++questions > 1) return; // nobody answers the next one
+        const own = await route.fetch();
+        await late;
+        await route.fulfill({ response: own });
+    });
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => questions).toBe(1);
+    await goesAway(page);
+    const answered = page.waitForResponse('**/os/preferences');
+    answerNow();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+    await isShown(page);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
+});
+
+/** The page is asked for by its address: loaded again as it came, the form would go once more, as the one signed in now. */
+for (const [who, answer] of Object.entries({
+    'is of somebody else': (route: Route) => route.fulfill({ json: { account: 'f'.repeat(32) } }),
+    'is asked for by a proxy that wants a sign-in': (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Sign in</title>' }),
+})) {
+    test(`a window that was the answer to a form and ${who} is loaded anew without the form`, async ({ page }) => {
+        await signIn(page);
+        await page.goto('/os/app/users', { waitUntil: 'load' });
+        const came: string[] = [];
+        await page.route((url) => url.pathname === '/os/app/users', async (route) => {
+            came.push(route.request().method());
+            await route.fulfill({ response: await route.fetch({ method: 'GET', postData: '' }) });
+        });
+        const first = page.waitForResponse('**/os/preferences');
+        await page.evaluate(() => {
+            const form = Object.assign(document.createElement('form'), { method: 'post', action: '/os/app/users' });
+            document.body.append(form);
+            form.submit();
+        });
+        await first;
+        await expect(page.getByText(EMAIL).first()).toBeVisible();
+        expect(came).toEqual(['POST']);
+
+        await page.route('**/os/preferences', answer, { times: 1 });
+        await goesAway(page);
+        await isShown(page);
+        await expect.poll(() => came).toEqual(['POST', 'GET']);
+        await expect(page.getByText(EMAIL).first()).toBeVisible();
     });
 }
 
@@ -334,6 +408,22 @@ test('a window opened as a page is not shown by the answer to an earlier questio
     answerNow();
     await page.waitForTimeout(1000);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
+});
+
+test('a language that waited for its load when the desktop was left is taken when it is shown again', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'load' });
+    await expect(theDesktop(page)).toBeVisible();
+    // Somebody stays for a text that is not saved, and the desktop keeps the language it has.
+    let loads = 0;
+    page.on('dialog', (dialog) => { loads++; void dialog.dismiss(); });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.evaluate(() => { window.addEventListener('beforeunload', (ev) => ev.preventDefault()); });
+    const own = await (await page.request.get('/os/preferences')).json();
+    await page.route('**/os/preferences', (route) => route.fulfill({ json: { ...own, locale: own.locale === 'uk' ? 'en' : 'uk' } }));
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(() => loads, { timeout: 4000 }).toBe(1);
 });
 
 /**

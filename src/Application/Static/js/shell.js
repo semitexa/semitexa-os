@@ -1339,7 +1339,12 @@
             let account = null;
             try { account = (await (await read('/os/preferences', { signal: AbortSignal.timeout(8000) })).json()).account; } catch (e) {}
             if (question !== whoseAsked) return;
-            if (account === boot.account) { shut(false); processQueue(); return; }
+            if (account === boot.account) {
+                shut(false);
+                refreshPrefs(); // a language picked before it went may still wait for its load
+                processQueue();
+                return;
+            }
             loadAgain();
             // Still here: the load takes its time, and another one would only break it off, or somebody stays for text
             // that one of the windows has not saved.

@@ -34,37 +34,44 @@
     try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
     var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
+  // Null when somebody else answers for the site: a proxy with a page to sign in.
   function preferences(){
-    return fetch('/os/preferences',{headers:{'Accept':'application/json'}}).then(function(r){
+    return fetch('/os/preferences',{headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(30000)}).then(function(r){
       if(r.status>=500) throw new Error(r.status); // a server that is down says nothing of anybody
-      return r.json();
+      return r.json().catch(function(e){ if(e instanceof SyntaxError) return null; throw e; });
     });
   }
   function syncMode(){
-    preferences().then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); }).catch(function(){});
+    preferences().then(function(d){ if(d) applyMode(resolve(d.theme_mode||'auto')); }).catch(function(){});
   }
   syncMode(); window.addEventListener('focus', syncMode); setInterval(syncMode, 15000);
   // Some browsers keep the whole page alive behind another one, whatever it says of its cache, and somebody else may be
   // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
-  var asked=0; // the answer to an earlier question says nothing once there is a later one
+  var asked=0, known=0; // the question asked last, and the last one that needs no answer any more
   var again=0, loading=0;
   function whoseIsIt(){
     var question=++asked;
-    // Still hidden then: there was no answer, the load takes its time, or somebody stays for text not saved.
+    // Still hidden then: there was no answer yet, the load takes its time, or somebody stays for text not saved.
     clearTimeout(again); again=setTimeout(whoseIsIt,8000);
     preferences().then(function(d){
-      if(question!==asked) return;
+      if(question<=known) return;
+      known=question; // and not only the last one asked: a slow server would never have answered that
       if(owner!==null&&d&&d.account===owner){ clearTimeout(again); root.style.visibility=''; return; }
       loadAgain();
-    },function(){}); // asked again, not loaded: what a form was sent for would be sent once more
+    },function(){}); // asked again: a server that is down has no page to show either
   }
-  // As the shell does: another load would break off the one that is on its way.
+  // As the shell does: another load would break off the one that is on its way. Asked for by its address, not reloaded:
+  // a page that was the answer to a form would send that form once more, as the one who is signed in now.
   function loadAgain(){
     if(loading) return;
     loading=setTimeout(function(){ loading=0; },60000);
-    location.reload();
+    location.replace(location.pathname+location.search);
   }
-  window.addEventListener('pagehide',function(e){ if(e.persisted) root.style.visibility='hidden'; });
+  window.addEventListener('pagehide',function(e){
+    if(!e.persisted) return;
+    root.style.visibility='hidden';
+    known=asked; clearTimeout(again); // an answer that comes while it goes would show it to whoever comes next
+  });
   window.addEventListener('pageshow',function(e){
     if(!e.persisted) return;
     clearTimeout(loading); loading=0; // a load it had begun ended when the page was left
