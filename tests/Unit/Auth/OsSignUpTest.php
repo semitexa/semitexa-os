@@ -347,6 +347,17 @@ final class OsSignUpTest extends TestCase
         self::assertSame('0', $this->settings->get('os', 'registration.open'));
     }
 
+    /** Review, os#123: what the database says is no refusal; caught as one, it stood under the switch in English. */
+    #[Test]
+    public function what_fails_inside_is_not_shown_as_the_reason_of_a_refusal(): void
+    {
+        $this->settings = $this->createStub(SettingsStoreInterface::class);
+        $this->settings->method('set')->willThrowException(new \RuntimeException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded'));
+
+        $this->expectExceptionMessage('Lock wait timeout exceeded');
+        $this->toggle(true);
+    }
+
     /**
      * Opened, then the mailer went away: Settings must still show it opened and
      * let it be closed, or it reopens by itself when the mailer is back (review, os#58).

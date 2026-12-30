@@ -220,6 +220,92 @@ test('Users names its columns, its filters and what became of a change in Ukrain
     expect(without(same, await inLatin(page))).toEqual([]);
 });
 
+/**
+ * tk-os-settings-says-the-servers-own-words: a person read "rate_limit" and "Internal Server Error", what the framework
+ * calls these for a program. What a handler of the console answers is a sentence for the person, and is shown.
+ */
+test('a refusal of the framework is told in the words of the window', async ({ page }) => {
+    const said = 'Сказано самим сайтом.';
+    const refusals = [
+        { status: 429, body: { error: 'rate_limit', message: 'Too many requests.', context: { retry_after: 60 } }, words: 'asked-too-often' },
+        { status: 500, body: { error: 'Internal Server Error', message: 'An unexpected error occurred.' }, words: '' },
+        { status: 403, body: { error: said }, words: null },
+        { status: 404, body: { error: said, exit_code: null }, words: null }, // Terminal, of a skill that is gone
+    ];
+    const press = (selector: string) => page.locator(selector).click();
+    // The form of a new token, as whoever may hold one has it: the account of this run may not.
+    await page.route('**/os/app/settings', async (route) => {
+        const [its, script] = [await route.fetch(), '<script type="application/json" id="settings-names"'];
+        const html = await its.text();
+        const form = '<form id="token-form"><input id="token-name"><button id="create-token">+</button><p id="token-hint"></p></form><div id="token-once" hidden></div>';
+        await route.fulfill({ response: its, body: html.includes('id="token-form"') ? html : html.replace(script, form + script) });
+    });
+    const windows: { path: string; url: string; does: () => Promise<void>; hint: string; own: string; failed?: string }[] = [
+        { path: 'terminal', url: 'terminal/run', hint: '#out', own: 'not-run', does: async () => {
+            await page.locator('#cmd').fill((await page.locator('.chip').first().textContent())!);
+            await page.locator('#cmd').press('Enter');
+        } },
+        { path: 'prompts', url: 'prompts/save', hint: '#status', own: 'not-saved', does: async () => {
+            await press('.item >> nth=0');
+            await page.locator('#ta').fill('Новий.');
+            await press('#save');
+        } },
+        { path: 'settings', url: 'preferences', hint: '#hint', own: 'not-saved', does: async () => {
+            await page.locator('#user').fill('Хтось інший');
+            await press('#save');
+        } },
+        { path: 'settings', url: 'preferences', hint: '#language-hint', own: 'language-not-saved', does: () => page.locator('#language').dispatchEvent('change') },
+        { path: 'settings', url: 'product-name', hint: '#product-name-hint', own: 'product-not-saved', does: () => press('#product-name-save') },
+        { path: 'settings', url: 'home-app', hint: '#home-app-hint', own: 'home-not-saved', does: () => page.locator('#home-app').dispatchEvent('change') },
+        { path: 'settings', url: 'site-skin', hint: '#site-skin-hint', own: 'look-not-saved', does: () => press('#site-skin-share') },
+        { path: 'settings', url: 'registration', hint: '#registration-hint', own: 'registration-not-changed', failed: 'registration-unknown', does: () => page.locator('#registration-open').dispatchEvent('change') },
+        { path: 'settings', url: 'tokens', hint: '#token-hint', own: 'token-not-created', does: async () => {
+            await page.locator('#token-name').fill('Мій скрипт');
+            await press('#create-token');
+        } },
+    ];
+    for (const { path, url, does, hint, own, failed = own } of windows) {
+        for (const { status, body, words } of refusals) {
+            await page.route(`**/os/${url}`, (route) => (route.request().method() === 'POST' ? json(route, body, status) : route.continue()));
+            await page.goto(`/os/app/${path}`, { waitUntil: 'load' });
+            const its = await page.locator('#app-words').evaluate((block) => JSON.parse(block.textContent!) as Record<string, string>);
+            const expected = words === null ? said : its[words || failed];
+            expect(expected, `${url}: ${words || failed}`).toMatch(/[А-Яа-яІіЇїЄє]{4}/);
+            await does();
+            await expect(page.locator(hint), `${url} ${status}`).toContainText(expected);
+            await expect(page.locator(hint), `${url} ${status}`).not.toContainText(/[A-Za-z_]{8,}/);
+            if (path === 'terminal') { // nothing ran: no output of it, and no exit code
+                await expect(page.locator(hint)).not.toContainText(its['no-output']);
+                await expect(page.locator(hint)).not.toContainText(its.exit.split('{{')[0]);
+            }
+            await page.unroute(`**/os/${url}`);
+        }
+    }
+});
+
+/** Review, os#123: the new password was kept, then the site failed. "Could not change the password" sent the person back to the old one. */
+test('a password that may have been changed is not called unchanged', async ({ page }) => {
+    const said = 'Сказано самим сайтом.';
+    let answer: (route: Route) => Promise<void> = (route) => route.abort();
+    await page.route('**/os/password', (route) => answer(route));
+    await page.goto('/os/app/settings', { waitUntil: 'load' });
+    const its = await page.locator('#app-words').evaluate((block) => JSON.parse(block.textContent!) as Record<string, string>);
+    for (const [answers, expected] of [
+        [(route: Route) => route.abort(), its['password-unknown']],
+        [(route: Route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":' }), its['password-unknown']],
+        [(route: Route) => json(route, { error: 'service_unavailable', message: 'Your session could not be stored.' }, 503), its['password-unknown']],
+        [(route: Route) => json(route, { error: 'access_denied', message: 'Access denied.' }, 403), its['password-not-changed']],
+        [(route: Route) => json(route, { error: said }, 422), said],
+    ] as const) {
+        answer = answers;
+        for (const field of ['#current-password', '#new-password', '#repeat-password']) await page.locator(field).fill('a password of nobody');
+        await page.locator('#change-password').click();
+        await expect(page.locator('#password-hint')).toHaveText(expected);
+        await expect(page.locator('#change-password')).toBeEnabled();
+    }
+    expect(its['password-unknown']).toContain('Увійдіть із новим');
+});
+
 /** A site may word these texts itself: markup in one is shown as it is written. */
 test('a word of the site’s own is text, not markup', async ({ page }) => {
     await page.route('**/app-words.js*', async (route) => {

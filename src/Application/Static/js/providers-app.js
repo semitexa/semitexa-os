@@ -18,7 +18,7 @@
             var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrfToken() }, body: JSON.stringify(body) });
             var d = await r.json().catch(function () { return {}; });
             if (Array.isArray(d.connections) && (!isWanted || isWanted())) { data.connections = d.connections; data.settings = d.settings || data.settings; draw(); }
-            var why = r.status === 401 ? say('signed-out') : r.status === 429 ? say('asked-too-often') : d.error || say('not-done');
+            var why = whyNot(r.status, d, say('not-done'));
             return { ok: r.ok && d.ok === true, said: d.said, models: d.models, errors: d.errors || {}, why: why, listed: Array.isArray(d.connections) };
         } catch (e) { return { ok: false, errors: {}, why: say('no-answer') }; }
     }

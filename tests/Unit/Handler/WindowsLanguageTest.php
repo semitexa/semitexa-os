@@ -199,6 +199,7 @@ final class WindowsLanguageTest extends TestCase
             'offline' => 'не збережено: немає зв’язку',
             'signed-out' => 'Не збережено: ваш сеанс завершено. Скопіюйте текст, перезавантажте сторінку та увійдіть.',
             'no-answer' => 'Сайт не відповів. Спробуйте ще раз.',
+            'asked-too-often' => 'Забагато запитів за короткий час. Спробуйте пізніше.',
         ], self::block($this->page('notes'), '#app-words'));
     }
 
