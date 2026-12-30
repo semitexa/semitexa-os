@@ -5,6 +5,7 @@
 // dark 19:00-07:00), and the colours are the OS's own.
 (function(){
   var root=document.documentElement;
+  var owner=(document.currentScript&&document.currentScript.getAttribute('data-account'))||null; // whose page this is
   function applyMode(eff){
     if(root.getAttribute('data-skin-mode')===eff) return;
     root.setAttribute('data-skin-mode',eff); root.setAttribute('data-mode',eff); root.style.colorScheme=eff;
@@ -33,10 +34,51 @@
     try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
     var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
+  // Null when somebody else answers for the site: a proxy with a page to sign in, here or at an address of its own.
+  // By the name of the error: WebKit throws a DOMException there.
+  function preferences(){
+    var patience=AbortSignal.timeout?AbortSignal.timeout(30000):undefined; // not every browser has it, and all below hangs on this
+    return fetch('/os/preferences',{headers:{'Accept':'application/json'},cache:'no-store',redirect:'manual',signal:patience}).then(function(r){
+      if(r.status>=500) throw new Error(r.status); // a server that is down says nothing of anybody
+      return r.json().catch(function(e){ if(e.name==='SyntaxError') return null; throw e; });
+    });
+  }
   function syncMode(){
-    fetch('/os/preferences',{headers:{'Accept':'application/json'}})
-      .then(function(r){return r.json();}).then(function(d){ applyMode(resolve((d&&d.theme_mode)||'auto')); })
-      .catch(function(){});
+    preferences().then(function(d){ if(d) applyMode(resolve(d.theme_mode||'auto')); }).catch(function(){});
   }
   syncMode(); window.addEventListener('focus', syncMode); setInterval(syncMode, 15000);
+  // Some browsers keep the whole page alive behind another one, whatever it says of its cache, and somebody else may be
+  // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
+  var asked=0, known=0; // the question asked last, and the last one that needs no answer any more
+  var again=0, loading=0;
+  // Still hidden then: there was no answer yet, the load takes its time, or somebody stays for text not saved.
+  function askAgain(){ clearTimeout(again); again=setTimeout(whoseIsIt,8000); }
+  function whoseIsIt(){
+    var question=++asked;
+    askAgain();
+    preferences().then(function(d){
+      if(question<=known) return;
+      known=question; // and not only the last one asked: a slow server would never have answered that
+      if(owner!==null&&d&&d.account===owner){ clearTimeout(again); root.style.visibility=''; return; }
+      root.style.visibility='hidden'; askAgain(); // an earlier answer may have shown it
+      loadAgain();
+    },function(){}); // asked again: a server that is down has no page to show either
+  }
+  // As the shell does: another load would break off the one that is on its way. Asked for by its address, not reloaded:
+  // a page that was the answer to a form would send that form once more, as the one who is signed in now.
+  function loadAgain(){
+    if(loading) return;
+    loading=setTimeout(function(){ loading=0; },60000);
+    location.replace(location.pathname+location.search);
+  }
+  window.addEventListener('pagehide',function(e){
+    if(!e.persisted) return;
+    root.style.visibility='hidden';
+    known=asked; clearTimeout(again); // an answer that comes while it goes would show it to whoever comes next
+  });
+  window.addEventListener('pageshow',function(e){
+    if(!e.persisted) return;
+    clearTimeout(loading); loading=0; // a load it had begun ended when the page was left
+    whoseIsIt();
+  });
 })();

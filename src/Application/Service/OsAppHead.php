@@ -9,8 +9,8 @@ use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 /**
  * What the head of a window's page starts with when a handler writes the page itself: the OS's
  * typefaces, its colours, the look of `<body class="os-app">` (css/app.css) and the script that
- * follows the shell's theme and mode. The page's own `<style>` comes after it. A page made of
- * templates extends layouts/window.html.twig instead.
+ * follows the shell's theme and mode, which is told whose page it is. The page's own `<style>`
+ * comes after it. A page made of templates extends layouts/window.html.twig instead.
  */
 final class OsAppHead
 {
@@ -19,7 +19,13 @@ final class OsAppHead
         $css = static fn (string $file): string => '<link rel="stylesheet" href="' . AssetManager::getUrl('css/' . $file, 'os') . '">';
 
         return $css('fonts.css') . $css('tokens.css') . $css('app.css')
-            . '<script src="' . AssetManager::getUrl('js/app-theme-sync.js', 'os') . '"></script>';
+            . '<script src="' . AssetManager::getUrl('js/app-theme-sync.js', 'os') . '" data-account="' . self::account() . '"></script>';
+    }
+
+    /** Whose page it is: a mark that /os/preferences answers with too, and that does not say who it is. */
+    public static function account(): string
+    {
+        return OsPersonalSetting::mark(OsPersonalSetting::DESKTOP);
     }
 
     /**

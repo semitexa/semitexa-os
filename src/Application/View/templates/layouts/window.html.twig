@@ -33,7 +33,7 @@
     <link rel="stylesheet" href="{{ asset('css/fonts.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/tokens.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/app.css', 'os') }}">
-    <script src="{{ asset('js/app-theme-sync.js', 'os') }}"></script>
+    <script src="{{ asset('js/app-theme-sync.js', 'os') }}" data-account="{{ _window.account }}"></script>
     <script src="{{ asset('js/app-window-links.js', 'os') }}" defer></script>
     <script src="{{ asset('js/app-window-unsaved.js', 'os') }}" defer></script>
     {{ inject_scripts('head') }}

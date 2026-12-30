@@ -422,8 +422,8 @@ HTML;
         try {
             $held = $this->tokens->of($user, $act);
             // Switched off, the section is gone; a token that still works stays in sight, to revoke.
-            $held = $made ? $held : array_values(array_filter($held, static fn (MachineCredential $c): bool => $c->isActive()));
-            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($c, $words), $held);
+            $held = $made ? $held : array_values(array_filter($held, static fn (MachineCredential $c): bool => OsPersonalTokens::works($user, $c)));
+            $rows = array_map(fn (MachineCredential $c): string => $this->tokenRow($user, $c, $words), $held);
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('Settings could not list the account\'s access tokens', ['error' => $e->getMessage()]);
 
@@ -450,7 +450,7 @@ HTML;
         return '<div class="field"><label for="token-days">' . $words->html('os.settings.tokens.works-for') . '</label><select id="token-days">' . implode('', $options) . '</select></div>';
     }
 
-    private function tokenRow(MachineCredential $token, OsWords $words): string
+    private function tokenRow(PlatformUser $user, MachineCredential $token, OsWords $words): string
     {
         $used = $token->getLastUsedAt();
         $when = $words->say('os.settings.tokens.created', ['at' => $words->when($token->getCreatedAt())])
@@ -459,8 +459,8 @@ HTML;
         if ($ends !== null) {
             $when .= ' · ' . $words->say('os.settings.tokens.until', ['at' => $words->when($ends)]);
         }
-        $action = $token->isRevoked() || $token->isExpired(new \DateTimeImmutable())
-            ? '<span class="tag off">' . $words->html($token->isRevoked() ? 'os.settings.script.revoked' : 'os.settings.tokens.expired') . '</span>'
+        $action = !OsPersonalTokens::works($user, $token)
+            ? '<span class="tag off">' . $words->html($token->isExpired() && !$token->isRevoked() ? 'os.settings.tokens.expired' : 'os.settings.script.revoked') . '</span>'
             : '<button class="quiet revoke-token" type="button" data-token="' . OsWords::escaped($token->getId()) . '">' . $words->html('os.settings.tokens.revoke') . '</button>';
 
         return self::row($token->getClientName(), $when, $action);

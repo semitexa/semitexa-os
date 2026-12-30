@@ -6,6 +6,7 @@ namespace Semitexa\Os\Pipeline;
 
 use Semitexa\Core\Attribute\AsPipelineListener;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Pipeline\AuthCheck;
 use Semitexa\Core\Pipeline\Exception\AccessDeniedException;
 use Semitexa\Core\Pipeline\Exception\AuthenticationRequiredException;
@@ -44,6 +45,9 @@ use Semitexa\Platform\User\Domain\Service\SiteAccess;
  * which is what makes the role usable at all without making it a second Admin.
  * A Member, who is not staff, opens only the surfaces marked
  * {@see OsMemberSurfaceInterface}.
+ *
+ * What it lets through is not kept by the browser: after a sign-out its Back
+ * showed the window of whoever was signed in before.
  */
 #[AsPipelineListener(phase: AuthCheck::class, priority: 5)]
 final class OsAdminGate implements PipelineListenerInterface
@@ -63,6 +67,12 @@ final class OsAdminGate implements PipelineListenerInterface
 
         if (!isset($this->policy) || !$this->policy->isRequired()) {
             return;
+        }
+
+        // Before the handler, which may say otherwise of its own answer.
+        $answer = $context->resourceDto ?? null;
+        if ($answer instanceof ResourceResponse) {
+            $answer->setHeader('Cache-Control', 'no-store');
         }
 
         $principal = $context->authResult?->user;

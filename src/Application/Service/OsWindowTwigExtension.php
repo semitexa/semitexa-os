@@ -30,8 +30,8 @@ final class OsWindowTwigExtension
     }
 
     /**
-     * @return array{asksUnsaved: bool, saves: bool, reset: string, cancel: string} `reset` and
-     *     `cancel`: what the button says, in the page's language; '' in a window without it
+     * @return array{asksUnsaved: bool, saves: bool, reset: string, cancel: string, account: string} `reset` and
+     *     `cancel`: what the button says, in the page's language; '' in a window without it. `account`: {@see OsAppHead::account()}
      */
     public function window(): array
     {
@@ -44,6 +44,7 @@ final class OsWindowTwigExtension
             'saves' => in_array('save', $window->buttons, true),
             'reset' => $text('reset', 'os.buttons.reset'),
             'cancel' => $text('cancel', 'os.buttons.cancel'),
+            'account' => OsAppHead::account(),
         ];
     }
 
