@@ -29,7 +29,7 @@ final class RegistrationUpdateHandler implements TypedHandlerInterface
             $status = 200;
             // What the site chose, and why it does not work here when it does not.
             $body = ['ok' => true, 'open' => $this->registration->openedBySite(), 'why' => $this->registration->whyClosed()];
-        } catch (\RuntimeException $e) {
+        } catch (\DomainException $e) { // the refusal, and nothing the database says
             $status = 422;
             $body = ['ok' => false, 'open' => $this->registration->openedBySite(), 'error' => $e->getMessage()];
         }

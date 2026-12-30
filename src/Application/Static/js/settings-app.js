@@ -96,9 +96,10 @@ if(pform){
       } else {
         var errs=d.errors||{}, first=null;
         for(var k in errs){ if(errs[k] && errs[k].length){ first=errs[k][0]; break; } }
-        setPHint(first||whyNot(r.status, d, say('password-not-changed')), 'err');
+        // Failed inside, or half an answer: it may have been changed before that.
+        setPHint(first||whyNot(r.status, d, say(r.ok||r.status>=500?'password-unknown':'password-not-changed')), 'err');
       }
-    }catch(err){ setPHint(say('password-not-changed'), 'err'); }
+    }catch(err){ setPHint(say('password-unknown'), 'err'); }
     pbtn.disabled=false;
   });
 }
@@ -165,10 +166,10 @@ if(reg){
       var d=await r.json().catch(function(){return {};});
       // An answer with no saved state (a proxy's 503) keeps the box as it was, so the click can be retried.
       reg.checked=typeof d.open==='boolean'?d.open:!want;
-      if(!r.ok||!d.ok){ rhint.textContent=whyNot(r.status, d, say('registration-not-changed')); rhint.className='hint err'; }
+      if(!r.ok||!d.ok){ rhint.textContent=whyNot(r.status, d, say(r.ok||r.status>=500?'registration-unknown':'registration-not-changed')); rhint.className='hint err'; }
       else if(d.open&&d.why){ rhint.textContent=say('registration-opened-in-vain', {why:d.why}); rhint.className='hint err'; }
       else { rhint.textContent=say(d.open?'registration-open':'registration-closed'); rhint.className='hint ok'; }
-    }catch(err){ reg.checked=!want; rhint.textContent=say('registration-not-changed'); rhint.className='hint err'; }
+    }catch(err){ reg.checked=!want; rhint.textContent=say('registration-unknown'); rhint.className='hint err'; }
     reg.disabled=false;
   });
 }
@@ -245,7 +246,7 @@ function takesBack(list, button, attribute, url, words){
           btn.replaceWith(tag); return;
         }
         var d=await r.json().catch(function(){return {};});
-        said=r.status===401?say('signed-out-with-a-token'):whyNot(r.status, d, words.failed);
+        said=r.status===401?say('signed-out-with-a-token'):whyNot(r.status, d, r.status>=500?words.unknown:words.failed);
       }catch(_){}
       var row=btn.closest('li'), hint=row&&row.querySelector('.revoke-hint');
       if(row&&!hint){ hint=document.createElement('span'); hint.className='hint err revoke-hint'; row.querySelector('.what').appendChild(hint); }

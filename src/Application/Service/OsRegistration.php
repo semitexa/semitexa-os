@@ -164,12 +164,12 @@ class OsRegistration
      * Open or close it for this site. Opening is refused while it could not
      * work; closing always works.
      *
-     * @throws \RuntimeException when opening is refused, with the reason
+     * @throws \DomainException when opening is refused, with the reason in words for the person
      */
     public function setOpen(bool $open): void
     {
         if ($open && ($why = $this->whyClosed()) !== null) {
-            throw new \RuntimeException(OsWords::ofConsole()->say('os.settings.registration.refused', ['why' => $why]));
+            throw new \DomainException(OsWords::ofConsole()->say('os.settings.registration.refused', ['why' => $why]));
         }
         $this->settings->set(self::MODULE, self::KEY, $open ? '1' : '0');
     }
