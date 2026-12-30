@@ -34,9 +34,10 @@
     try{ if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'; }catch(e){}
     var h=new Date().getHours(); return (h>=19||h<7)?'dark':'light';
   }
-  // Null when somebody else answers for the site: a proxy with a page to sign in.
+  // Null when somebody else answers for the site: a proxy with a page to sign in, here or at an address of its own.
   function preferences(){
-    return fetch('/os/preferences',{headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(30000)}).then(function(r){
+    var patience=AbortSignal.timeout?AbortSignal.timeout(30000):undefined; // not every browser has it, and all below hangs on this
+    return fetch('/os/preferences',{headers:{'Accept':'application/json'},cache:'no-store',redirect:'manual',signal:patience}).then(function(r){
       if(r.status>=500) throw new Error(r.status); // a server that is down says nothing of anybody
       return r.json().catch(function(e){ if(e instanceof SyntaxError) return null; throw e; });
     });

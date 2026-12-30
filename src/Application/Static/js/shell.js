@@ -2502,7 +2502,12 @@
             }).catch(() => {});
 
         takeUnsent();
-        window.addEventListener('pagehide', (e) => { keepUnsent(); if (e.persisted) shut(true); });
+        window.addEventListener('pagehide', (e) => {
+            keepUnsent();
+            if (!e.persisted) return;
+            whoseAsked++; // an answer that comes while it goes would open it to whoever comes next
+            shut(true);
+        });
         window.addEventListener('pageshow', (e) => {
             if (!e.persisted) return;
             clearTimeout(asked); asked = 0; // a load it had begun ended when the page was left

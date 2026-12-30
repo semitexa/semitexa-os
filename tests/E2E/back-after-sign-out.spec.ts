@@ -245,15 +245,24 @@ test('a window opened as a page that was kept alive is shown again to whoever it
 
 test('a window that could not ask at first whose it is was drawn with the answer', async ({ page }) => {
     await signIn(page);
+    // One interception for the whole case: taken off while a page loads, it can leave a request with no answer for good.
+    // A page asks as it loads and may ask again when it gets the focus, before its load is over: none of these is answered.
+    let asked = 0;
+    let answers = false;
+    await page.route('**/os/preferences', async (route) => {
+        asked++;
+        if (!answers) return route.abort();
+        // Somebody else signed in with another tab.
+        await route.fulfill({ json: { ...(await (await route.fetch()).json()), account: 'f'.repeat(32) } });
+    });
     // Both kinds of page: one made of templates, one a handler writes.
     for (const address of ['/os/app/users', '/os/app/settings']) {
-        const asked: string[] = [];
-        await page.route('**/os/preferences', (route) => { asked.push('failed'); return route.abort(); }, { times: 1 });
+        answers = false;
+        asked = 0;
         await page.goto(address, { waitUntil: 'load' });
-        await expect.poll(() => asked.length).toBe(1);
-        // Somebody else signed in with another tab, and the page asks for its mode again.
-        const others = async (route: Route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), account: 'f'.repeat(32) } });
-        await page.route('**/os/preferences', others);
+        await expect.poll(() => asked).toBeGreaterThan(0);
+        // The page asks for its mode again.
+        answers = true;
         const answered = page.waitForResponse('**/os/preferences');
         await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
         await answered;
@@ -262,8 +271,8 @@ test('a window that could not ask at first whose it is was drawn with the answer
         await goesAway(page);
         await isShown(page);
         await loaded;
-        await page.unroute('**/os/preferences', others);
     }
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a slow load of a window opened as a page is not broken off by the next one', async ({ page }) => {
@@ -323,10 +332,10 @@ test('a window opened as a page is shown by a server that takes longer to answer
 });
 
 /** Or the next one it is shown to would see it for as long as their question is on its way. */
-test('a window opened as a page is not shown by an answer that comes while it goes away', async ({ page }) => {
+for (const [what, address] of [['desktop', '/os'], ['window opened as a page', '/os/app/users']]) test(`a ${what} is not shown by an answer that comes while it goes away`, async ({ page }) => {
     await signIn(page);
     const first = page.waitForResponse('**/os/preferences');
-    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await page.goto(address, { waitUntil: 'load' });
     await first;
     let answerNow = () => {};
     const late = new Promise<void>((done) => { answerNow = done; });
@@ -345,14 +354,31 @@ test('a window opened as a page is not shown by an answer that comes while it go
     answerNow();
     await (await answered).finished();
     await page.waitForTimeout(300);
+    const seen = () => page.evaluate(() => getComputedStyle(document.body).visibility);
+    expect(await seen(), 'as it goes').toBe('hidden');
     await isShown(page);
-    expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
+    expect(await seen()).toBe('hidden');
+});
+
+/** It has no AbortSignal.timeout: the script ended on it, before the page had learned to go away hidden. */
+test('a window opened as a page goes away hidden in an older browser too', async ({ page }) => {
+    await signIn(page);
+    await page.addInitScript(() => { delete (AbortSignal as unknown as { timeout?: unknown }).timeout; });
+    const first = page.waitForResponse('**/os/preferences');
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await first;
+    const seen = () => page.evaluate(() => getComputedStyle(document.body).visibility);
+    await goesAway(page);
+    expect(await seen()).toBe('hidden');
+    await isShown(page);
+    await expect.poll(seen).toBe('visible');
 });
 
 /** The page is asked for by its address: loaded again as it came, the form would go once more, as the one signed in now. */
 for (const [who, answer] of Object.entries({
     'is of somebody else': (route: Route) => route.fulfill({ json: { account: 'f'.repeat(32) } }),
     'is asked for by a proxy that wants a sign-in': (route: Route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Sign in</title>' }),
+    'is asked for by a proxy that sends to its own address': (route: Route) => route.fulfill({ status: 302, headers: { location: 'https://sign-in.example.test/' } }),
 })) {
     test(`a window that was the answer to a form and ${who} is loaded anew without the form`, async ({ page }) => {
         await signIn(page);
