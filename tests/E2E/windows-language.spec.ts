@@ -230,6 +230,7 @@ test('a refusal of the framework is told in the words of the window', async ({ p
         { status: 429, body: { error: 'rate_limit', message: 'Too many requests.', context: { retry_after: 60 } }, words: 'asked-too-often' },
         { status: 500, body: { error: 'Internal Server Error', message: 'An unexpected error occurred.' }, words: '' },
         { status: 403, body: { error: said }, words: null },
+        { status: 404, body: { error: said, exit_code: null }, words: null }, // Terminal, of a skill that is gone
     ];
     const press = (selector: string) => page.locator(selector).click();
     // The form of a new token, as whoever may hold one has it: the account of this run may not.
@@ -269,6 +270,7 @@ test('a refusal of the framework is told in the words of the window', async ({ p
             await does();
             await expect(page.locator(hint), `${url} ${status}`).toContainText(expected);
             await expect(page.locator(hint), `${url} ${status}`).not.toContainText(/[A-Za-z_]{8,}/);
+            if (path === 'terminal') await expect(page.locator(hint), 'nothing ran').not.toContainText(its['no-output']);
             await page.unroute(`**/os/${url}`);
         }
     }

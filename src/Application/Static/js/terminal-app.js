@@ -16,7 +16,7 @@ async function run(name){
   try{
     var r=await fetch('/os/terminal/run',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken()},body:JSON.stringify({skill:name})});
     var d=await r.json();
-    if(d.exit_code===undefined){ line('<span class="err">'+esc(whyNot(r.status, d, say('not-run')))+'</span>'); return; } // refused before the command
+    if(!r.ok){ line('<span class="err">'+esc(whyNot(r.status, d, say('not-run')))+'</span>'); return; } // refused before the command
     var o=(d.output||'').replace(/\s+$/,'');
     line(o?esc(o):'<span class="muted">'+esc(say('no-output'))+'</span>');
     if(d.error) line('<span class="err">'+esc(d.error)+'</span>');
