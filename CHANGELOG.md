@@ -7,6 +7,14 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
+## Unreleased
+
+### Added
+- The name and description of the Apps window (`semitexa/os-apps`) in English and Ukrainian.
+
+### Fixed
+- In a Ukrainian console Users, AI providers and Queues described themselves in English.
+
 ## 2026.12.30.0435 — 2026-12-30
 
 ### Security

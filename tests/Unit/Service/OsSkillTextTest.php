@@ -11,6 +11,7 @@ use Semitexa\Assistant\Domain\Enum\AiConfirmationMode;
 use Semitexa\Assistant\Domain\Enum\AiExecutionKind;
 use Semitexa\Assistant\Domain\Enum\AiRiskLevel;
 use Semitexa\Assistant\Domain\Model\SkillEntry;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Os\Application\Service\OsSkillText;
 
 /**
@@ -102,5 +103,45 @@ final class OsSkillTextTest extends TestCase
             $this->assertArrayHasKey($key, $uk, $key . ' is English-only');
             $this->assertNotSame($en[$key], $uk[$key], $key . ' was copied, not translated');
         }
+    }
+
+    /** The packs were compared with each other only, and an app that neither named went unseen: Users described itself in English. */
+    #[Test]
+    public function every_app_of_this_package_has_its_title_and_summary_in_both_languages(): void
+    {
+        $source = dirname(__DIR__, 3) . '/src';
+        $packs = [];
+        foreach (['en', 'uk'] as $language) {
+            $pack = json_decode((string) file_get_contents("{$source}/Application/View/locales/{$language}.json"), true, 4, JSON_THROW_ON_ERROR);
+            self::assertIsArray($pack);
+            $packs[$language] = $pack;
+        }
+        $key = new \ReflectionMethod(OsSkillText::class, 'key');
+        $apps = 0;
+        foreach (glob("{$source}/Application/Service/*.php") ?: [] as $file) {
+            $class = 'Semitexa\\Os\\Application\\Service\\' . basename($file, '.php');
+            $declared = class_exists($class) ? ((new \ReflectionClass($class))->getAttributes(AsApp::class)[0] ?? null) : null;
+            if ($declared === null) {
+                continue;
+            }
+            $app = $declared->newInstance();
+            $apps++;
+            foreach ($packs as $language => $pack) {
+                foreach (['title', 'summary'] as $text) {
+                    $named = $key->invoke(null, $app->name, $text);
+                    self::assertIsString($named);
+                    self::assertArrayHasKey(substr($named, strlen('os.')), $pack, "{$app->name} in {$language}");
+                }
+            }
+            self::assertSame($app->summary, $packs['en'][substr((string) $key->invoke(null, $app->name, 'summary'), strlen('os.'))], "{$app->name}: the English of the pack is the one declared");
+        }
+        self::assertGreaterThan(5, $apps, 'the apps are found');
+    }
+
+    /** A list of apps has a name and no skill in its hands; it reads the same words as the launcher. */
+    #[Test]
+    public function the_summary_by_name_is_the_one_of_the_skill(): void
+    {
+        self::assertSame(OsSkillText::summary($this->skill('my-app:report', 'Generate a PDF report.')), OsSkillText::summaryOf('my-app:report', 'Generate a PDF report.'));
     }
 }
