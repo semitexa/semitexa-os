@@ -51,14 +51,16 @@
   // signed in when it is shown again. It goes away hidden, and is seen when the server has said it is the same person's.
   var asked=0, known=0; // the question asked last, and the last one that needs no answer any more
   var again=0, loading=0;
+  // Still hidden then: there was no answer yet, the load takes its time, or somebody stays for text not saved.
+  function askAgain(){ clearTimeout(again); again=setTimeout(whoseIsIt,8000); }
   function whoseIsIt(){
     var question=++asked;
-    // Still hidden then: there was no answer yet, the load takes its time, or somebody stays for text not saved.
-    clearTimeout(again); again=setTimeout(whoseIsIt,8000);
+    askAgain();
     preferences().then(function(d){
       if(question<=known) return;
       known=question; // and not only the last one asked: a slow server would never have answered that
       if(owner!==null&&d&&d.account===owner){ clearTimeout(again); root.style.visibility=''; return; }
+      root.style.visibility='hidden'; askAgain(); // an earlier answer may have shown it
       loadAgain();
     },function(){}); // asked again: a server that is down has no page to show either
   }

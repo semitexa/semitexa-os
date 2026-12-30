@@ -436,6 +436,36 @@ test('a window opened as a page is not shown by the answer to an earlier questio
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).visibility)).toBe('hidden');
 });
 
+test('a window opened as a page that an earlier answer has shown is hidden when a later one names somebody else', async ({ page }) => {
+    await signIn(page);
+    const first = page.waitForResponse('**/os/preferences');
+    await page.goto('/os/app/users', { waitUntil: 'load' });
+    await first;
+    // Somebody stays for a text that was not saved, so what is hidden is this page and not one that was loaded instead.
+    let loads = 0;
+    page.on('dialog', (dialog) => { loads++; void dialog.dismiss(); });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.evaluate(() => { window.addEventListener('beforeunload', (ev) => ev.preventDefault()); });
+    const seen = (): Promise<string> => page.evaluate(() => getComputedStyle(document.documentElement).visibility);
+
+    let wasShown = (): void => {};
+    const shown = new Promise<void>((done) => { wasShown = done; });
+    const back = Date.now();
+    await page.route('**/os/preferences', async (route) => {
+        const earlier = Date.now() - back < 5000; // the page asks a second time after 8 s
+        const own = await (await route.fetch()).json();
+        await (earlier ? new Promise((go) => { setTimeout(go, 9000); }) : shown);
+        await route.fulfill({ json: earlier ? own : { ...own, account: 'f'.repeat(32) } });
+    });
+    await goesAway(page);
+    await isShown(page);
+    await expect.poll(seen, { timeout: 15_000 }).toBe('visible');
+    wasShown();
+    await expect.poll(() => loads, { timeout: 5000 }).toBe(1);
+    expect(await seen()).toBe('hidden');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('a language that waited for its load when the desktop was left is taken when it is shown again', async ({ page }) => {
     await signIn(page);
     await page.goto('/os', { waitUntil: 'load' });

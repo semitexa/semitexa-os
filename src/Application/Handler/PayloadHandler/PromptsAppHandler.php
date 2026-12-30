@@ -136,8 +136,8 @@ __APP_HEAD__
   .item.sel{background:rgba(var(--accent-rgb),.16);color:var(--os-text)}
   .item .id{font-family:var(--font-mono);font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .item .ch{font-size:12px;color:var(--os-text-mute)}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--os-warn);flex:0 0 auto;opacity:0}
-  .item.ov .dot{opacity:1}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--os-warn);flex:0 0 auto;visibility:hidden}
+  .item.ov .dot{visibility:inherit}
   .main{flex:1;display:flex;flex-direction:column;min-width:0}
   .head{padding:20px 24px 16px;border-bottom:1px solid var(--os-hairline)}
   .head .pid{font-family:var(--font-mono);font-size:16px;color:var(--os-text);font-weight:500}
