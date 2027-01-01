@@ -248,6 +248,7 @@
   "replies.updates.changes": "Нещодавні зміни:",
   "replies.updates.notes": "Що нового:",
   "replies.updates.window": "Докладніше: скажіть «відкрий оновлення», і відкриється вікно.",
+  "replies.weave.the-site-s": "Це на власній мапі сайту. Тут цього не змінити.",
   "replies.weave.attach.ask": "Яку теку приєднати?",
   "replies.weave.attach.looking": "Шукаю теку «{{folder}}» серед ваших файлів…",
   "replies.weave.attach.done": "Приєднано до вашого світу: «{{title}}». Щоб побачити, відкрийте «Робочий простір».",

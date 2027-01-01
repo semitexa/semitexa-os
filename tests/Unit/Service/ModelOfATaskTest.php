@@ -229,7 +229,7 @@ final class ModelOfATaskTest extends TestCase
         $whoIAm->method('get')->willReturn('me');
 
         return $this->createWithDependencies(Weaver::class, [
-            'providers' => $this->models, 'conversation' => $chat['conversation'], 'settings' => $settings, 'graph' => $graph, 'prompts' => new PromptRegistry(),
+            'providers' => $this->models, 'conversation' => $chat['conversation'], 'settings' => $settings, 'prompts' => new PromptRegistry(),
             'osGraph' => $this->createWithDependencies(OsGraph::class, ['graph' => $graph, 'settings' => $whoIAm]),
         ]);
     }

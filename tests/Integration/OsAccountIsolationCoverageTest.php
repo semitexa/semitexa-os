@@ -47,12 +47,20 @@ final class OsAccountIsolationCoverageTest extends TestCase
     private const SESSIONS = 'Semitexa\\Os\\Tests\\Unit\\Handler\\SettingsSessionsTest::another_account_s_session_cannot_be_ended_by_its_id';
     private const WAYS = 'Semitexa\\Os\\Tests\\Unit\\Auth\\OsExternalSignInTest::a_way_is_taken_away_by_its_owner_and_the_only_one_stays';
     private const NOTES = 'Semitexa\\Os\\Tests\\Unit\\Service\\NotesPerAccountTest::each_account_reads_only_the_note_it_saved';
+    /** The site's own map beside it is read by its staff and changed there by nobody. */
+    private const MEMORY = 'Semitexa\\Os\\Tests\\Unit\\Service\\MemoryPerAccountTest::what_one_person_told_the_assistant_another_does_not_read_anywhere';
 
     /**
      * @var array<string, array{0: self::OWN|self::SHARED|self::STATELESS, 1: string}>
      */
     private const STATE = [
         // The conversation and what the assistant does from it: the person's own.
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveGraphPayload' => [self::OWN, self::MEMORY],
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveProjectsPayload' => [self::OWN, self::MEMORY],
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeAddPayload' => [self::OWN, self::MEMORY],
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeRemovePayload' => [self::OWN, self::MEMORY],
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeSavePayload' => [self::OWN, self::MEMORY],
+        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveAttachPayload' => [self::OWN, self::MEMORY],
         'Semitexa\\Os\\Application\\Payload\\Request\\ConversationPayload' => [self::OWN, self::CONVERSATION],
         'Semitexa\\Os\\Application\\Payload\\Request\\SessionEndPayload' => [self::OWN, self::SESSIONS],
         'Semitexa\\Os\\Application\\Payload\\Request\\TokenIssuePayload' => [self::OWN, self::TOKENS],
@@ -111,12 +119,6 @@ final class OsAccountIsolationCoverageTest extends TestCase
         // The accounts themselves: who sees which is platform-user's rule (UserAdministration).
         'Semitexa\\Os\\Application\\Payload\\Request\\UsersAppPayload' => [self::SHARED, 'the site\'s accounts, administered by its owner or admin; another site\'s card answers 404 to an admin'],
         'Semitexa\\Os\\Application\\Payload\\Request\\UsersFeed' => [self::SHARED, 'as the accounts'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveGraphPayload' => [self::SHARED, 'the site\'s workspace graph, staff only; what the assistant weaves from one person\'s turns goes to that account\'s own graph (semitexa/weave owner graphs)'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveProjectsPayload' => [self::SHARED, 'as the workspace graph'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeAddPayload' => [self::SHARED, 'as the workspace graph'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeRemovePayload' => [self::SHARED, 'as the workspace graph'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveNodeSavePayload' => [self::SHARED, 'as the workspace graph'],
-        'Semitexa\\Os\\Application\\Payload\\Request\\WeaveAttachPayload' => [self::SHARED, 'as the workspace graph'],
         // The site's content and tools its staff share.
         'Semitexa\\Cms\\Application\\Payload\\Request\\ContentEditorPayload' => [self::SHARED, 'the site\'s published content, edited by its staff'],
         'Semitexa\\Cms\\Application\\Payload\\Request\\ContentCreatePayload' => [self::SHARED, 'as the content editor'],
@@ -149,7 +151,7 @@ final class OsAccountIsolationCoverageTest extends TestCase
     private const SHARED_SETTINGS = [
         'Application/Service/OsPreferences.php' => 'assistant_name: the assistant is the site\'s and has one name (every other preference is in OsPreferences::PERSONAL)',
         'Application/Service/Weaver.php' => 'weave.cursor: how far the weaver has read the turn log, one log for the site',
-        'Application/Service/OsGraph.php' => 'graph.self_node_id: the centre node of the site\'s workspace graph',
+        'Application/Service/OsGraph.php' => 'graph.claimed_by: whose the memory of the time before accounts had their own has become; graph.self_node_id, the centre node of a graph, is each account\'s own and the site\'s where nobody is signed in',
         'Application/Service/OsRegistration.php' => 'registration.open: whether the site takes new accounts, set by its owner or admin',
         'Application/Service/OsProductName.php' => 'product.name: the product the site runs, named by its owner or admin',
         'Application/Service/OsHomeApp.php' => 'home.app: the app the site opens on arrival, chosen by its owner or admin',

@@ -11,7 +11,6 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Os\Application\Service\OsReplies;
-use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Weave\Domain\Model\Node;
 
 /**
@@ -24,13 +23,11 @@ use Semitexa\Weave\Domain\Model\Node;
 final class WeaveGraphHandler implements TypedHandlerInterface
 {
     #[InjectAsReadonly]
-    protected GraphStoreInterface $graph;
-
-    #[InjectAsReadonly]
     protected OsGraph $osGraph;
 
     public function handle(WeaveGraphPayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        $graph = $this->osGraph->mine();
         // Contextual (ego) view: centre on one node, show only its local world.
         // This is the concept's primary navigation as the graph grows — the
         // global constellation is the overview, the local view is where you work.
@@ -38,16 +35,16 @@ final class WeaveGraphHandler implements TypedHandlerInterface
         // Intent path: resolve an entity NAME into a focus server-side, so the
         // shell and the show-in-world skill share one matcher (GraphStore::search).
         if ($focus === '' && trim($payload->getFocusQuery()) !== '') {
-            $hit = $this->graph->search(trim($payload->getFocusQuery()), 1)[0] ?? null;
+            $hit = $graph->search(trim($payload->getFocusQuery()), 1)[0] ?? null;
             $focus = $hit?->getId() ?? '';
         }
-        $focusNode = $focus !== '' ? $this->graph->node($focus) : null;
+        $focusNode = $focus !== '' ? $graph->node($focus) : null;
         $focus = $focusNode?->getId() ?? '';
         $data = $focus !== ''
-            ? $this->graph->subgraph($focus, $payload->getDepth())
-            : $this->graph->graph();
+            ? $graph->subgraph($focus, $payload->getDepth())
+            : $graph->graph();
 
-        $self = $this->osGraph->self();
+        $self = $this->osGraph->self($graph);
         $selfId = $self->getId();
 
         if ($focus === '') {
@@ -75,6 +72,8 @@ final class WeaveGraphHandler implements TypedHandlerInterface
             'kind' => $n->getKind()->value,
             'self' => $n->getId() === $selfId,
             'nameless' => $n->getId() === $selfId && $name === '',
+            // On the site's own map: theirs to look at and to add to, and nobody's to change here.
+            'site' => OsGraph::isTheSites($n),
             // The record a node mirrors, when it mirrors one. The shell needs it
             // to open the right editor; without it a page node knows what kind
             // of thing it is and not which thing.

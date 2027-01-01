@@ -248,6 +248,7 @@
   "replies.updates.changes": "Recent changes:",
   "replies.updates.notes": "What's new:",
   "replies.updates.window": "All of it: say \"open updates\" for the Updates window.",
+  "replies.weave.the-site-s": "That is on the site's own map. It cannot be changed here.",
   "replies.weave.attach.ask": "Which folder should I attach?",
   "replies.weave.attach.looking": "Looking for the \"{{folder}}\" folder among your files…",
   "replies.weave.attach.done": "Attached \"{{title}}\" to your world — under you. Open Workspace to see it.",

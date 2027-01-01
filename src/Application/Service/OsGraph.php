@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 use Semitexa\Core\Tenant\TenantContextAccess;
@@ -14,6 +15,7 @@ use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Weave\Application\Service\GraphStore;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Weave\Domain\Contract\OwnedGraphStoreInterface;
 use Semitexa\Weave\Domain\Enum\NodeKind;
 use Semitexa\Weave\Domain\Model\Edge;
 use Semitexa\Weave\Domain\Model\Node;
@@ -22,10 +24,12 @@ use Semitexa\Weave\Domain\Model\Relation;
 /**
  * The OS's view of the Weave — the seam between the assistant and the pure
  * {@see GraphStore} data layer. This is where OS-specific graph concepts live
- * (the single "self" node = the owner; recording/recalling "your world") so the
- * weave package stays free of any OS/LLM knowledge. Handlers inject it; the
- * assistant's skills ({@see WeaveRememberSkill}, {@see WeaveRecallSkill}) `new`
- * it — hence the lazy fallbacks, same convention as OsPreferences/SkinStore.
+ * (the "self" node = the person; recording/recalling "your world") so the weave
+ * package stays free of any OS/LLM knowledge. Every account has a graph of its
+ * own ({@see mine()}): what one person told the assistant is not read by another.
+ * Handlers inject it; the assistant's skills ({@see WeaveRememberSkill},
+ * {@see WeaveRecallSkill}) `new` it — hence the lazy fallbacks, same convention
+ * as OsPreferences/SkinStore.
  */
 #[AsService]
 final class OsGraph
@@ -44,8 +48,16 @@ final class OsGraph
     /** Per-request memo for the briefing — see {@see worldBriefing()}. */
     private const BRIEFING_MEMO_KEY = 'os.graph.briefing';
 
-    /** Settings key caching the owner node's id — see {@see self()}. */
+    /** Settings key caching the id of a person's own node, each account's under its own — see {@see self()}. */
     private const SELF_ID_KEY = 'graph.self_node_id';
+
+    /** Whose the graph of the time before accounts had their own has become. */
+    private const CLAIMED_KEY = 'graph.claimed_by';
+
+    /** What writes personal rows here. Everything else in a site's graph mirrors its content, and is the site's. */
+    private const PERSONAL = ['os:self', 'os:assistant', 'os:files', self::FROM_WORKSPACE, self::FROM_WEAVER];
+    public const string FROM_WORKSPACE = 'os:workspace';
+    public const string FROM_WEAVER = 'os:weaver';
 
     /** The title of the person's own node until they name it ({@see nameOn()}). */
     public const string NAMELESS = 'You';
@@ -64,38 +76,123 @@ final class OsGraph
     protected TenantContextStoreInterface $tenantContextStore;
 
     /**
-     * The owner node ("Я") — the centre of the graph. Created once (a Person
-     * flagged is_self, seeded from the user's name) so the world always has a
-     * root to hang off.
+     * The graph of whoever asks: what they told the assistant and what it noticed in their conversation, beside the
+     * site's own map, which everybody of its staff reads and nobody changes here. With no account on the request (a
+     * desktop whose sign-in is off, a machine) it is the site's graph itself, as before.
+     *
+     * @throws \LogicException the project's own graph store keeps no accounts apart
      */
-    public function self(): Node
+    public function mine(): GraphStoreInterface
     {
+        $graph = $this->of(ConversationStore::currentOwner());
+        if (self::ownerOf($graph) !== '' && OsPersonalSetting::managesTheSite()) {
+            $this->claimWhatWasShared($graph);
+        }
+
+        return $graph;
+    }
+
+    /** {@see mine()} of a named owner of a conversation ({@see ConversationStore::currentOwner()}): for the weaver, which nobody asks. */
+    public function of(string $owner): GraphStoreInterface
+    {
+        $graph = $this->graph();
+        if ($owner === ConversationStore::SITE_OWNER) {
+            return $graph;
+        }
+        if (!$graph instanceof OwnedGraphStoreInterface) {
+            throw new \LogicException('The graph store of this project keeps no accounts apart (' . OwnedGraphStoreInterface::class . '), so what one person told the assistant would be read by others.');
+        }
+
+        return $graph->withoutShared(self::PERSONAL)->forOwner($owner);
+    }
+
+    /** Whether a node that somebody signed in reads is the site's and not theirs: no form of theirs changes it. */
+    public static function isTheSites(Node $node): bool
+    {
+        return $node->getOwnerId() === '' && OsPersonalSetting::account() !== null;
+    }
+
+    private static function ownerOf(GraphStoreInterface $graph): string
+    {
+        return $graph instanceof OwnedGraphStoreInterface ? $graph->ownerId() : '';
+    }
+
+    /**
+     * What the assistant was told before every person had a memory of their own goes to the site's owner or the admin
+     * who asks first, as the conversation of that time does. Until then nobody else reads it ({@see of()}).
+     */
+    private function claimWhatWasShared(GraphStoreInterface $graph): void
+    {
+        if (!$graph instanceof OwnedGraphStoreInterface || $this->settings()->get(self::MODULE, self::CLAIMED_KEY) !== null) {
+            return;
+        }
+        try {
+            if ($graph->claimShared(self::PERSONAL) > 0) {
+                $this->leaveOneSelf($graph);
+            }
+            $this->settings()->set(self::MODULE, self::CLAIMED_KEY, $graph->ownerId());
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('What the assistant was told before could not be given an owner', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /** The weaver may have begun a graph of theirs before the old one came to it: one person in the middle, with everything on them. */
+    private function leaveOneSelf(OwnedGraphStoreInterface $graph): void
+    {
+        $self = $this->self($graph);
+        foreach ($graph->nodesByKind(NodeKind::Person) as $node) {
+            if ($node->getId() !== $self->getId() && self::isSelf($node, $graph->ownerId())) {
+                $graph->mergeNodes($self->getId(), $node->getId());
+            }
+        }
+    }
+
+    private static function isSelf(Node $node, string $owner): bool
+    {
+        return ($node->getProperties()['is_self'] ?? false) === true && $node->getOwnerId() === $owner;
+    }
+
+    /**
+     * The person's own node ("Я"), the centre of their graph. Created once (a Person flagged is_self, seeded from the
+     * name they go by) so that their world always has a root to hang off.
+     *
+     * @param ?GraphStoreInterface $graph whose ({@see of()}); null for whoever asks
+     */
+    public function self(?GraphStoreInterface $graph = null): Node
+    {
+        $graph ??= $this->mine();
+        $owner = self::ownerOf($graph);
         // Fast path: the owner node's id is cached in settings, so this is a
         // single PK lookup. self() is called on nearly every assistant turn
         // (remember / recall / attach / weave-anchoring); the old
         // nodesByKind(Person) scan loaded EVERY person and filtered is_self in
         // PHP each time — unbounded and quadratic as the graph grows.
-        $cachedId = $this->settings()->get(self::MODULE, self::SELF_ID_KEY);
+        $cachedId = $owner === ''
+            ? $this->settings()->get(self::MODULE, self::SELF_ID_KEY)
+            : $this->settings()->getForUser(self::MODULE, self::SELF_ID_KEY, $owner);
         if (is_string($cachedId) && $cachedId !== '') {
-            $node = $this->graph()->node($cachedId);
-            if ($node !== null && ($node->getProperties()['is_self'] ?? false) === true) {
+            $node = $graph->node($cachedId);
+            if ($node !== null && self::isSelf($node, $owner)) {
                 return $node;
             }
         }
 
         // Self-healing fallback — first-ever resolution, or the cached node
         // vanished. Scan once, cache the id so every later call is O(1).
-        foreach ($this->graph()->nodesByKind(NodeKind::Person) as $node) {
-            if (($node->getProperties()['is_self'] ?? false) === true) {
-                $this->cacheSelfId($node->getId());
+        foreach ($graph->nodesByKind(NodeKind::Person) as $node) {
+            if (self::isSelf($node, $owner)) {
+                $this->cacheSelfId($owner, $node->getId());
 
                 return $node;
             }
         }
 
-        $name = $this->prefs()->userName();
-        $created = $this->graph()->upsertNode(NodeKind::Person, $name !== '' ? $name : self::NAMELESS, ['is_self' => true], 'os:self');
-        $this->cacheSelfId($created->getId());
+        $name = $owner === '' ? $this->prefs()->userName() : $this->prefs()->userNameOf($owner);
+        $created = $graph->upsertNode(NodeKind::Person, $name !== '' ? $name : self::NAMELESS, ['is_self' => true], 'os:self');
+        $this->cacheSelfId($owner, $created->getId());
 
         return $created;
     }
@@ -109,10 +206,12 @@ final class OsGraph
         return $self->getTitle() === self::NAMELESS ? $this->prefs()->userName() : $self->getTitle();
     }
 
-    private function cacheSelfId(string $id): void
+    private function cacheSelfId(string $owner, string $id): void
     {
         try {
-            $this->settings()->set(self::MODULE, self::SELF_ID_KEY, $id);
+            $owner === ''
+                ? $this->settings()->set(self::MODULE, self::SELF_ID_KEY, $id)
+                : $this->settings()->setForUser(self::MODULE, self::SELF_ID_KEY, $id, $owner);
         } catch (\Throwable) {
             // Best-effort cache — a settings write failure only costs the next
             // call another scan, never correctness.
@@ -132,13 +231,13 @@ final class OsGraph
             throw new \InvalidArgumentException('Nothing to record.');
         }
         $nodeKind = $kind !== '' ? (NodeKind::tryFromLoose($kind) ?? NodeKind::Topic) : NodeKind::Topic;
-        $node = $this->graph()->upsertNode($nodeKind, $title, [], 'os:assistant');
+        $node = $this->mine()->upsertNode($nodeKind, $title, [], 'os:assistant');
 
         $self = $this->self();
         $parent = $self;
         $connectTo = trim($connectTo);
         if ($connectTo !== '') {
-            $found = $this->graph()->search($connectTo, 1);
+            $found = $this->mine()->search($connectTo, 1);
             if (isset($found[0]) && $found[0]->getId() !== $node->getId()) {
                 $parent = $found[0];
             }
@@ -147,8 +246,8 @@ final class OsGraph
             // The new thing is the subject, and grounding to the owner is not
             // containment: "Anna part_of you" was both backwards and untrue.
             $parent->getId() === $self->getId()
-                ? $this->graph()->addEdge($node->getId(), $parent->getId(), Relation::RELATED_TO, 100, 'os:assistant')
-                : $this->graph()->addEdge($node->getId(), $parent->getId(), Relation::PART_OF, 100, 'os:assistant');
+                ? $this->mine()->addEdge($node->getId(), $parent->getId(), Relation::RELATED_TO, 100, 'os:assistant')
+                : $this->mine()->addEdge($node->getId(), $parent->getId(), Relation::PART_OF, 100, 'os:assistant');
         }
 
         return ['node' => $node, 'parent' => $parent];
@@ -178,14 +277,14 @@ final class OsGraph
         }
 
         $nodeKind = $kind === 'file' ? NodeKind::File : NodeKind::Folder;
-        $node = $this->graph()->upsertNode($nodeKind, $title, ['path' => $path], 'os:files');
+        $node = $this->mine()->upsertNode($nodeKind, $title, ['path' => $path], 'os:files');
 
         $parent = $this->resolveAttachParent($node, $title, trim($connectTo));
         if ($parent->getId() !== $node->getId()) {
             // The folder is part of the project, not the project of the folder.
             $parent->getId() === $this->self()->getId()
-                ? $this->graph()->addEdge($node->getId(), $parent->getId(), Relation::RELATED_TO, 100, 'os:files')
-                : $this->graph()->addEdge($node->getId(), $parent->getId(), Relation::PART_OF, 100, 'os:files');
+                ? $this->mine()->addEdge($node->getId(), $parent->getId(), Relation::RELATED_TO, 100, 'os:files')
+                : $this->mine()->addEdge($node->getId(), $parent->getId(), Relation::PART_OF, 100, 'os:files');
         }
 
         return ['node' => $node, 'parent' => $parent];
@@ -197,7 +296,7 @@ final class OsGraph
         $leafKinds = [NodeKind::File, NodeKind::Folder];
 
         if ($connectTo !== '') {
-            $found = $this->graph()->search($connectTo, 1);
+            $found = $this->mine()->search($connectTo, 1);
             if (isset($found[0]) && $found[0]->getId() !== $node->getId()) {
                 return $found[0];
             }
@@ -208,7 +307,7 @@ final class OsGraph
             if ($term === '') {
                 continue;
             }
-            foreach ($this->graph()->search($term, 5) as $hit) {
+            foreach ($this->mine()->search($term, 5) as $hit) {
                 if ($hit->getId() !== $node->getId() && !in_array($hit->getKind(), $leafKinds, true)) {
                     return $hit;
                 }
@@ -234,10 +333,10 @@ final class OsGraph
     public function projects(): array
     {
         $projects = [];
-        foreach ($this->graph()->nodesByKind(NodeKind::Project) as $project) {
+        foreach ($this->mine()->nodesByKind(NodeKind::Project) as $project) {
             $folders = [];
             $counts = [];
-            foreach ($this->graph()->neighborhood($project->getId())['neighbors'] as $neighbor) {
+            foreach ($this->mine()->neighborhood($project->getId())['neighbors'] as $neighbor) {
                 if (($neighbor->getProperties()['is_self'] ?? false) === true) {
                     continue; // the owner is the graph's root, not project content
                 }
@@ -273,22 +372,22 @@ final class OsGraph
         $words = OsWords::ofConsole();
 
         if ($query !== '') {
-            $hits = $this->graph()->search($query, self::RECALL_HITS);
+            $hits = $this->mine()->search($query, self::RECALL_HITS);
             if ($hits === []) {
                 return $words->say('os.replies.weave.recall.unknown', ['query' => $query]);
             }
 
             $lines = [];
             foreach ($hits as $hit) {
-                $view = $this->graph()->neighborhood($hit->getId());
+                $view = $this->mine()->neighborhood($hit->getId());
                 $lines[] = $this->recallLine($hit, $view['neighbors'], $view['edges'], $selfId, words: $words);
             }
 
             return $words->say('os.replies.weave.recall.about', ['query' => $query]) . "\n" . implode("\n", $lines);
         }
 
-        $view = $this->graph()->neighborhood($selfId);
-        $neighbors = $view['neighbors'] ?? [];
+        $view = $this->mine()->neighborhood($selfId);
+        $neighbors = $view['neighbors'];
         if ($neighbors === []) {
             return $words->say('os.replies.weave.recall.empty');
         }
@@ -332,7 +431,8 @@ final class OsGraph
         // Keyed by the LIMIT as well: a briefing built for worldBriefing(1) is
         // not the answer to a later default-sized call in the same coroutine,
         // and a default-sized one is not the answer to a smaller ask.
-        $key = $tenant . "\0" . $limit;
+        // And by whose it is: the same coroutine may speak for two people.
+        $key = $tenant . "\0" . ConversationStore::currentOwner() . "\0" . $limit;
 
         /** @var array<string, string> $memo */
         $memo = CoroutineLocal::get(self::BRIEFING_MEMO_KEY, []);
@@ -365,8 +465,8 @@ final class OsGraph
     {
         try {
             $selfId = $this->self()->getId();
-            $view = $this->graph()->neighborhood($selfId);
-            $neighbors = $view['neighbors'] ?? [];
+            $view = $this->mine()->neighborhood($selfId);
+            $neighbors = $view['neighbors'];
             if ($neighbors === []) {
                 return '';
             }
@@ -374,7 +474,7 @@ final class OsGraph
             $self = $this->selfNodeFrom($view);
             $lines = [];
             foreach (array_slice($neighbors, 0, $limit) as $neighbor) {
-                $lines[] = $this->recallLine($neighbor, [$self], $view['edges'] ?? [], $selfId, $neighbor->getId());
+                $lines[] = $this->recallLine($neighbor, [$self], $view['edges'], $selfId, $neighbor->getId());
             }
 
             return implode("\n", $lines);
@@ -435,10 +535,14 @@ final class OsGraph
         return $rendered === [] ? $line : $line . ' — ' . implode(', ', array_unique($rendered));
     }
 
-    /** The owner node as it appears inside its own neighbourhood view. */
+    /**
+     * The owner node as it appears inside its own neighbourhood view.
+     *
+     * @param array{node: Node|null, edges: list<Edge>, neighbors: list<Node>} $view
+     */
     private function selfNodeFrom(array $view): Node
     {
-        $node = $view['node'] ?? null;
+        $node = $view['node'];
 
         return $node instanceof Node ? $node : $this->self();
     }

@@ -17,7 +17,6 @@ use Semitexa\Prompt\Application\Service\PromptRenderer;
 use Semitexa\Prompt\Domain\Contract\PromptRepositoryInterface;
 use Semitexa\Prompt\Domain\Model\PromptMessage;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Weave\Application\Service\GraphStore;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Weave\Domain\Enum\NodeKind;
 use Semitexa\Weave\Domain\Model\Node;
@@ -62,7 +61,7 @@ final class Weaver
     private const IDLE_SECONDS = 75;
 
     /** Everything the weaver writes into the GRAPH carries this source tag. */
-    private const SOURCE = 'os:weaver';
+    private const SOURCE = OsGraph::FROM_WEAVER;
 
     /** Transcript-meta source tag on narration turns — the batch guard keys on it. */
     private const SOURCE_META = 'weaver';
@@ -76,9 +75,6 @@ final class Weaver
 
     #[InjectAsReadonly]
     protected ConversationStore $conversation;
-
-    #[InjectAsReadonly]
-    protected GraphStoreInterface $graph;
 
     #[InjectAsReadonly]
     protected OsGraph $osGraph;
@@ -161,6 +157,7 @@ final class Weaver
             return $none('idle');
         }
         $owner = $turns[0]['owner'];
+        $graph = $this->osGraph()->of($owner);
 
         // Feedback-loop guard: the weaver's own narration lands in the same
         // transcript it consumes. Weave everything else, but when a batch is
@@ -202,7 +199,7 @@ final class Weaver
             return $none('busy'); // another worker claimed this batch
         }
 
-        $response = $provider->complete($this->extractionRequest($substantive));
+        $response = $provider->complete($this->extractionRequest($substantive, $graph));
         if (!$response->success) {
             $this->setCursor($cursor); // roll back so the batch retries later
             return $none('llm-failed: ' . (string) $response->error);
@@ -222,7 +219,7 @@ final class Weaver
             return $none('unparseable');
         }
 
-        [$nodes, $edges, $detail] = $this->apply($parsed);
+        [$nodes, $edges, $detail] = $this->apply($parsed, $graph);
         $this->narrate($owner, $detail);
 
         return ['status' => 'woven', 'turns' => count($substantive), 'nodes' => $nodes, 'edges' => $edges, 'detail' => $detail];
@@ -268,7 +265,7 @@ final class Weaver
     }
 
     /** @param list<array{id: string, at: string, role: string, text: string, meta: array<string, mixed>}> $turns */
-    private function extractionRequest(array $turns): LlmRequest
+    private function extractionRequest(array $turns, GraphStoreInterface $graph): LlmRequest
     {
         $lines = [];
         foreach ($turns as $turn) {
@@ -283,7 +280,7 @@ final class Weaver
             kinds: implode('|', array_map(static fn (NodeKind $k): string => $k->value, NodeKind::personalKinds())),
             projects: array_map(
                 static fn ($n): string => $n->getTitle(),
-                $this->graphStore()->nodesByKind(NodeKind::Project, 12),
+                $graph->nodesByKind(NodeKind::Project, 12),
             ),
             // Titles carry their KIND. Without it the model reused a title but
             // refiled it — the upsert keys on (kind, title), so "Мурчик" the
@@ -293,7 +290,7 @@ final class Weaver
             // "Anna" and project "Anna" are genuinely different.
             known: array_map(
                 static fn ($n): string => $n->getTitle() . ' (' . $n->getKind()->value . ')',
-                $this->graphStore()->graph(30, NodeKind::personalKinds())['nodes'],
+                $graph->graph(30, NodeKind::personalKinds())['nodes'],
             ),
         );
 
@@ -373,7 +370,7 @@ final class Weaver
      * @param array{entities: list<array{title: string, kind: string}>, relations: list<array{from: string, to: string, relation: string}>} $parsed
      * @return array{0: int, 1: int, 2: list<string>}
      */
-    private function apply(array $parsed): array
+    private function apply(array $parsed, GraphStoreInterface $graph): array
     {
         /** @var array<string, Node> $byTitle */
         $byTitle = [];
@@ -381,19 +378,19 @@ final class Weaver
 
         foreach ($parsed['entities'] as $entity) {
             $kind = NodeKind::tryFromLoose($entity['kind']) ?? NodeKind::Topic;
-            $node = $this->graphStore()->upsertNode($kind, $entity['title'], [], self::SOURCE);
+            $node = $graph->upsertNode($kind, $entity['title'], [], self::SOURCE);
             $byTitle[$this->key($entity['title'])] = $node;
         }
 
         $linked = [];
         $edges = 0;
         foreach ($parsed['relations'] as $relation) {
-            $from = $this->resolve($relation['from'], $byTitle);
-            $to = $this->resolve($relation['to'], $byTitle);
+            $from = $this->resolve($relation['from'], $byTitle, $graph);
+            $to = $this->resolve($relation['to'], $byTitle, $graph);
             if ($from === null || $to === null || $from->getId() === $to->getId()) {
                 continue;
             }
-            $this->graphStore()->addEdge($from->getId(), $to->getId(), Relation::normalise($relation['relation']), 100, self::SOURCE);
+            $graph->addEdge($from->getId(), $to->getId(), Relation::normalise($relation['relation']), 100, self::SOURCE);
             $edges++;
             $linked[$from->getId()] = true;
             $linked[$to->getId()] = true;
@@ -412,10 +409,10 @@ final class Weaver
         // The thing is the subject: "гітара related_to you" reads the way every
         // other neighbour line does, and PART_OF's own contract puts the child
         // first — the old order had the owner as the part.
-        $self = $this->osGraph()->self();
+        $self = $this->osGraph()->self($graph);
         foreach ($byTitle as $node) {
             if (!isset($linked[$node->getId()]) && $node->getId() !== $self->getId()) {
-                $this->graphStore()->addEdge($node->getId(), $self->getId(), Relation::RELATED_TO, 100, self::SOURCE);
+                $graph->addEdge($node->getId(), $self->getId(), Relation::RELATED_TO, 100, self::SOURCE);
                 $edges++;
             }
         }
@@ -423,16 +420,21 @@ final class Weaver
         return [count($byTitle), $edges, $detail];
     }
 
-    /** "self" (or the owner's actual name) → the owner node; batch title → its node; else best graph match. */
-    private function resolve(string $title, array $byTitle): ?Node
+    /**
+     * "self" (or the owner's actual name) → the owner node; batch title → its node; else best graph match.
+     *
+     * @param array<string, Node> $byTitle
+     */
+    private function resolve(string $title, array $byTitle, GraphStoreInterface $graph): ?Node
     {
-        if (strtolower($title) === 'self' || $this->key($title) === $this->key($this->osGraph()->self()->getTitle())) {
-            return $this->osGraph()->self();
+        $self = $this->osGraph()->self($graph);
+        if (strtolower($title) === 'self' || $this->key($title) === $this->key($self->getTitle())) {
+            return $self;
         }
         if (isset($byTitle[$this->key($title)])) {
             return $byTitle[$this->key($title)];
         }
-        $found = $this->graphStore()->search($title, 1);
+        $found = $graph->search($title, 1);
 
         return $found[0] ?? null;
     }
@@ -489,11 +491,6 @@ final class Weaver
     private function osGraph(): OsGraph
     {
         return $this->osGraph ??= new OsGraph();
-    }
-
-    private function graphStore(): GraphStoreInterface
-    {
-        return $this->graph ??= new GraphStore();
     }
 
     private function settings(): SettingsStoreInterface

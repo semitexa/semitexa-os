@@ -527,9 +527,9 @@
                 + '<div class="os-nodepop__head">'
                 + '<span class="os-nodepop__dot" style="background:' + dot + '"></span>'
                 + '<span class="os-nodepop__title">' + esc(n.label) + (function () { const t = nodeNeighborSummary(n.id); return t ? '<span class="os-nodepop__sub">' + esc(t) + '</span>' : ''; })() + '</span>'
-                + '<button class="os-nodepop__ic" data-act="pop-edit" title="' + t('edit_details', 'Edit details') + '">' + ico('pencil', 15) + '</button>'
+                + (n.site ? '' : '<button class="os-nodepop__ic" data-act="pop-edit" title="' + t('edit_details', 'Edit details') + '">' + ico('pencil', 15) + '</button>')
                 + (n.self ? '' : '<button class="os-nodepop__ic" data-act="pop-focus" title="' + t('pop_focus_title', 'Focus: show only this node\u2019s world') + '">' + ico('crosshair', 15) + '</button>')
-                + (n.self ? '' : '<button class="os-nodepop__ic" data-act="pop-remove" title="' + t('remove', 'Remove') + '">' + ico('trash-2', 15) + '</button>')
+                + (n.self || n.site ? '' : '<button class="os-nodepop__ic" data-act="pop-remove" title="' + t('remove', 'Remove') + '">' + ico('trash-2', 15) + '</button>')
                 + '</div>'
                 + '<div class="os-nodepop__add">'
                 + '<select id="pop-kind" class="os-nodepop__kind" title="' + t('type_label', 'Type') + '">' + opts + '</select>'

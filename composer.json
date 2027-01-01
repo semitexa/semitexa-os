@@ -64,7 +64,7 @@
                 "semitexa/core": "next",
                 "semitexa/llm": "2026.12.30.0435",
                 "semitexa/ssr": "2026.10.14.0919",
-                "semitexa/weave": "2026.11.23.0659",
+                "semitexa/weave": "next",
                 "semitexa/assistant": "2026.12.26.2232",
                 "semitexa/api": "2026.12.30.0435"
             }
