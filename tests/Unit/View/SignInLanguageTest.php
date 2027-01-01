@@ -190,6 +190,8 @@ final class SignInLanguageTest extends TestCase
         yield 'the browser says nothing, on a site in Ukrainian' => ['uk', '/os/login', [], [], 'uk', 'uk'];
         yield 'no language in addresses: the one chosen before, over what the site took from the browser' => ['uk', '/os/login', $header('uk'), ['locale' => 'en'], 'en', 'en', false];
         yield 'no language in addresses: what the site found another way, over the browser' => ['uk', '/os/login', $header('en'), [], 'uk', 'en', false];
+        yield 'the one chosen before, over what a listener of the site found' => ['uk', '/os/login', $header('uk'), ['locale' => 'en'], 'en', 'en'];
+        yield 'what a listener of the site found, over the browser' => ['uk', '/os/login', $header('en'), [], 'uk', 'en'];
         yield 'English asked for on a site in Ukrainian' => ['uk', '/os/login', $header('en-GB,en;q=0.9'), [], 'en', 'uk'];
     }
 

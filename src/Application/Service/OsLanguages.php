@@ -88,10 +88,10 @@ final class OsLanguages
         if ($available === []) {
             return $ofRequest;
         }
-        $found = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale()) && self::hasWords($ofRequest);
-        if (LocaleContextStore::isUrlPrefixEnabled() && ($found || self::inAddress($request->getServedPath(), $available))) {
+        if (LocaleContextStore::isUrlPrefixEnabled() && self::inAddress($request->getServedPath(), $available)) {
             return $ofRequest;
         }
+        $found = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale()) && self::hasWords($ofRequest);
         $cookie = $request->getCookie(CookieLocaleResolver::DEFAULT_COOKIE_NAME);
         $preferred = ($cookie === '' ? null : self::listed($cookie))
             ?? ($found ? $ofRequest : new HeaderLocaleResolver($available)->resolve($request));
