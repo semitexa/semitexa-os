@@ -61,6 +61,7 @@ use Semitexa\Platform\User\Application\Service\EmailVerificationTokenStore;
 use Semitexa\Platform\User\Application\Service\ExternalAccounts;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
 use Semitexa\Platform\User\Application\Service\SecurityJournal;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
 use Semitexa\Platform\User\Domain\Contract\SignInConnectedMailerInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -81,6 +82,7 @@ final class OsExternalSignInTest extends TestCase
     private OrmManager $orm;
     private PlatformUserRepository $users;
     private ExternalAccounts $accounts;
+    private SignInRegistry $signIns;
     private ExternalSignIn $signIn;
     private RateLimitStorage $limits;
     private UserAuthenticator $authenticator;
@@ -115,14 +117,18 @@ final class OsExternalSignInTest extends TestCase
                 created_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, used_at DATETIME NULL, credential_version INT NOT NULL DEFAULT 0)',
             'CREATE TABLE platform_user_security_event (id CHAR(32) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, tenant_id VARCHAR(64) NOT NULL,
                 kind VARCHAR(32) NOT NULL, at DATETIME NOT NULL, client VARCHAR(64) NOT NULL, detail VARCHAR(1024) NOT NULL)',
+            'CREATE TABLE platform_user_sign_in (handle_hash CHAR(64) PRIMARY KEY, id CHAR(32) NOT NULL UNIQUE, user_id VARCHAR(36) NOT NULL,
+                tenant_id VARCHAR(64) NOT NULL, credential_version INT NOT NULL DEFAULT 0, started_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL,
+                client VARCHAR(64) NOT NULL, ended_at DATETIME NULL, ended_reason VARCHAR(32) NULL)',
         ] as $sql) {
             $this->orm->getAdapter()->execute($sql);
         }
         $this->users = new PlatformUserRepository();
+        $this->signIns = new SignInRegistry();
         $journal = new SecurityJournal();
         $links = new EmailVerificationTokenStore();
         $this->accounts = new ExternalAccounts();
-        foreach ([$this->users, $journal, $links, $this->accounts] as $service) {
+        foreach ([$this->users, $this->signIns, $journal, $links, $this->accounts] as $service) {
             self::set($service, 'orm', $this->orm);
         }
         $this->authenticator = new UserAuthenticator();
@@ -207,7 +213,7 @@ final class OsExternalSignInTest extends TestCase
         self::assertSame(DoctorStatus::Skip, OsExternalSignInDoctorCheck::verdict('')->status);
         self::assertSame(DoctorStatus::Pass, OsExternalSignInDoctorCheck::verdict(self::URL)->status);
         self::assertSame(DoctorStatus::Pass, OsExternalSignInDoctorCheck::verdict('http://localhost:9502/os/sign-in/{provider}/callback')->status, 'a development host');
-        foreach (['http://clinic.example/os/sign-in/{provider}/callback', self::URL . '?x=1', self::URL . '/', 'https://clinic.test/{provider}', 'clinic.test'] as $url) {
+        foreach (['http://clinic.example/os/sign-in/{provider}/callback', self::URL . '?x=1', self::URL . '/', 'https://clinic.test/{provider}', 'https://{provider}.test/os/sign-in/{provider}/callback', 'clinic.test'] as $url) {
             self::assertSame(DoctorStatus::Warn, OsExternalSignInDoctorCheck::verdict($url)->status, $url);
         }
     }
@@ -256,7 +262,8 @@ final class OsExternalSignInTest extends TestCase
         self::assertNull($this->signedIn($session), 'nobody is signed in by the address');
         $page = $this->connectPage($session);
         self::assertSame(['Ada (anna@clinic.test)', 'anna@clinic.test', true], [$page['theirs'], $page['here'], $page['passwordAsked']]);
-        self::assertSame([['says' => 'Continue with GitLab', 'path' => '/os/sign-in/gitlab']], $page['providers']);
+        // GitHub too: the account may be connected to another one there. Whether it is, or has a password, is not told.
+        self::assertSame([['says' => 'Continue with GitHub', 'path' => '/os/sign-in/github'], ['says' => 'Continue with GitLab', 'path' => '/os/sign-in/gitlab']], $page['providers']);
 
         foreach (['' => 'Enter the password of the account here.', 'guess' => 'That is not the password of the account here.'] as $password => $said) {
             $refused = $this->answer($session, 'yes', $password);
@@ -274,6 +281,38 @@ final class OsExternalSignInTest extends TestCase
         $later = $this->browser();
         self::assertSame('/os', $this->through($later, 'github')->getRedirectUrl());
         self::assertSame(self::ANNA, $this->signedIn($later)?->getId());
+    }
+
+    /** @return iterable<string, array{bool, string, string, string}> */
+    public static function answers(): iterable
+    {
+        yield 'yes, with the password' => [false, 'yes', self::PASSWORD, '/os/app/notes?note=5'];
+        yield 'yes, signed in' => [true, 'yes', '', '/os/app/notes?note=5'];
+        yield 'not now' => [false, 'no', '', '/os/login?next=%2Fos%2Fapp%2Fnotes%3Fnote%3D5'];
+        yield 'not now, signed in' => [true, 'no', '', '/os/app/notes?note=5'];
+    }
+
+    #[Test]
+    #[DataProvider('answers')]
+    public function the_question_is_on_the_way_to_where_they_were_heading(bool $signedIn, string $answer, string $password, string $to): void
+    {
+        $session = $this->browser();
+        $this->through($session, 'github', '/os/app/notes?note=5');
+        self::assertSame('/os/sign-in/gitlab?next=%2Fos%2Fapp%2Fnotes%3Fnote%3D5', $this->connectPage($session)['providers'][1]['path'] ?? null, 'another way goes there as well');
+        if ($signedIn) {
+            self::assertSame('/os/sign-in', $this->signInWith($session, 'anna@clinic.test', self::PASSWORD)->getRedirectUrl());
+        }
+        if ($password !== '') {
+            self::assertNull($this->answer($session, $answer, 'guess')->getRedirectUrl(), 'asked once more');
+        }
+
+        self::assertSame($to, $this->answer($session, $answer, $password)->getRedirectUrl());
+
+        self::assertNull($this->later($session)->getFlash(OsExternalSignInPages::SAID), 'they are where they were heading: nothing is left to say elsewhere');
+        $this->admins()->signIn($session, $this->anna());
+        $this->identities['gitlab'] = self::identity('gitlab', 'https://gitlab.com', '8', 'ada@elsewhere.test');
+        $this->through($session, 'gitlab', connect: true);
+        self::assertSame('/os', $this->answer($session, 'yes', self::PASSWORD)->getRedirectUrl(), 'and it was for that once');
     }
 
     #[Test]
@@ -354,6 +393,25 @@ final class OsExternalSignInTest extends TestCase
         self::assertSame('/os', $back->getRedirectUrl(), 'nothing waits there any more');
         self::assertSame('/os', $this->answer($session, 'yes')->getRedirectUrl());
         self::assertSame(['github'], array_column($this->accounts->of($this->anna()), 'provider'));
+    }
+
+    /** Ended from another browser after the callback saw it live and before the new sign-in began: nothing is between the two but this. */
+    #[Test]
+    public function what_she_proved_does_not_pass_to_the_next_sign_in_once_hers_was_ended(): void
+    {
+        foreach ([false, true] as $ended) {
+            $session = $this->browser();
+            $this->through($session, 'github');
+            $this->signInWith($session, 'anna@clinic.test', self::PASSWORD);
+            self::assertTrue($this->connectPage($session)['proven']);
+            if ($ended) {
+                $this->signIns->endAll(self::ANNA, 'ended', new \DateTimeImmutable());
+            }
+
+            $this->admins()->signIn($session, $this->anna());
+
+            self::assertSame(!$ended, $this->admins()->isAskedToConnect($session));
+        }
     }
 
     /** As the password change does: the session goes on, and nobody there was asked about what somebody else had begun. */
@@ -780,6 +838,7 @@ final class OsExternalSignInTest extends TestCase
         self::set($admins, 'users', $this->users);
         self::set($admins, 'tenants', $this->tenants());
         self::set($admins, 'external', $this->accounts);
+        self::set($admins, 'signIns', $this->signIns);
         // Names nobody here: whom the console greets is not what is asked.
         self::set($admins, 'preferences', new OsPreferences());
 

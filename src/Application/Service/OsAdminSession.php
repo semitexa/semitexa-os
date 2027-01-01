@@ -335,9 +335,11 @@ final class OsAdminSession
         // a password change whose row was not kept): nobody can present the old handle after the
         // id rotates, so its row is ended rather than listed as a session that is not there.
         $previous = $segment->getSignInHandle();
+        $held = true;
         if ($previous !== null && $previous !== $handle && isset($this->signIns)) {
+            $held = false;
             try {
-                $this->signIns->endThis($previous, SignInRegistry::ENDED_SIGNED_OUT, new \DateTimeImmutable());
+                $held = $this->signIns->endThis($previous, SignInRegistry::ENDED_SIGNED_OUT, new \DateTimeImmutable());
             } catch (\Throwable $e) {
                 FallbackErrorLogger::log('A replaced console session could not mark its row ended', ['error' => $e->getMessage()]);
             }
@@ -349,7 +351,12 @@ final class OsAdminSession
         $segment->setSignInHandle($handle);
         $session->setPayload($segment);
         if (isset($this->external)) {
-            $withPassword ? $this->external->proven($session, $user) : $this->external->arrived($session, $user);
+            match (true) {
+                $withPassword => $this->external->proven($session, $user),
+                $held => $this->external->arrived($session, $user),
+                // The sign-in before this one was ended from elsewhere a moment ago: what was shown under it went with it.
+                default => $this->external->forget($session),
+            };
         }
 
         $this->seedUserName($user);

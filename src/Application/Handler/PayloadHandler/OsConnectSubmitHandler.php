@@ -21,10 +21,15 @@ final class OsConnectSubmitHandler extends OsConnectPage implements TypedHandler
             return $this->page($resource, 'os.login.refused.expired') ?? $expired();
         }
         $signedIn = $this->themselves();
+        $next = $this->heading();
         if (!$payload->isYes()) {
             $this->accounts->forget($this->session);
 
-            return $this->to($resource, $signedIn === null ? $this->policy->loginPath() : $this->policy->shellPath());
+            return $this->to($resource, match (true) {
+                $signedIn !== null => $this->policy->safeReturnPath($next),
+                $next !== '' => $this->policy->loginPath() . '?' . http_build_query(['next' => $next]),
+                default => $this->policy->loginPath(),
+            });
         }
         // A password asked for here is guessed as at the sign-in page, so both count as one.
         $minutes = $payload->getPassword() === '' ? null : $this->limit(OsLoginSubmitHandler::FAILURES, OsLoginSubmitHandler::FAILURE_LIMITS);
@@ -43,8 +48,9 @@ final class OsConnectSubmitHandler extends OsConnectPage implements TypedHandler
 
         return match (true) {
             $user === null => $this->back($resource, $entry->outcome->value, $signedIn !== null),
-            $user->getId() === $signedIn?->getId() => $this->back($resource, $entry->outcome->value, true),
-            default => $this->letIn($resource, $user, ''),
+            $user->getId() !== $signedIn?->getId() => $this->letIn($resource, $user, $next),
+            $next !== '' => $this->to($resource, $this->policy->safeReturnPath($next)),
+            default => $this->back($resource, $entry->outcome->value, true),
         };
     }
 }

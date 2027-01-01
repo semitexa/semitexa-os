@@ -63,17 +63,14 @@ class OsExternalSignIn
     /**
      * For a page: what each button says and opens.
      *
-     * @param string $next   where the person was heading; '' for the shell
-     * @param string $except the provider the page is about
+     * @param string $next where the person was heading; '' for the shell
      * @return list<array{says: string, path: string}>
      */
-    public function buttons(OsWords $words, string $next = '', string $except = ''): array
+    public function buttons(OsWords $words, string $next = ''): array
     {
         $buttons = [];
         foreach ($this->offered() as $id => $name) {
-            if ($id !== $except) {
-                $buttons[] = ['says' => $words->say('os.login.external.with', ['provider' => $name]), 'path' => self::PATH . '/' . $id . ($next === '' ? '' : '?' . http_build_query(['next' => $next]))];
-            }
+            $buttons[] = ['says' => $words->say('os.login.external.with', ['provider' => $name]), 'path' => self::PATH . '/' . $id . ($next === '' ? '' : '?' . http_build_query(['next' => $next]))];
         }
 
         return $buttons;
@@ -98,8 +95,9 @@ class OsExternalSignIn
         }
         $parts = parse_url($url);
 
-        // Exactly: it is compared with what the provider has, and the router matches a literal path.
-        return is_array($parts) && ($parts['path'] ?? '') === self::CALLBACK && !isset($parts['query']) && !isset($parts['fragment'])
+        // Exactly: it is compared with what the provider has, and the router matches a literal path. The provider stands in the
+        // path alone: a host with it would be no host of this site.
+        return is_array($parts) && ($parts['path'] ?? '') === self::CALLBACK && substr_count($url, '{provider}') === 1 && !isset($parts['query']) && !isset($parts['fragment'])
             ? null
             : self::URL . ' does not open ' . self::CALLBACK;
     }

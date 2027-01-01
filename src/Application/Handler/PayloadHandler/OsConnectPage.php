@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Os\Application\Payload\Session\OsExternalSignInSegment;
 use Semitexa\Os\Application\Resource\Response\OsConnectResource;
 use Semitexa\Os\Application\Service\OsExternalSignIn;
 use Semitexa\Os\Application\Service\OsWords;
@@ -37,8 +38,14 @@ abstract class OsConnectPage extends OsExternalSignInPages
         return $resource
             ->withForm($words, $provider, OsExternalSignIn::PATH, $this->csrfToken(), $proven, !$proven && $withPassword !== false)
             ->withAccounts($identity->name === '' ? $identity->email : $identity->name . ' (' . $identity->email . ')', $user->getEmail())
-            // With no password the provider they are connected to may be this very one, under another name there.
-            ->withProviders($proven || $withPassword === true ? [] : $this->external->buttons($words, except: $withPassword === false ? '' : $identity->provider))
+            // This very provider among them: the account may be connected to another name there. Where they were heading goes along.
+            ->withProviders($proven || $withPassword === true ? [] : $this->external->buttons($words, $this->heading()))
             ->withError($error === null ? null : $words->say($error, $params));
+    }
+
+    /** Where they were heading when they went to the provider whose answer waits; '' from Settings, and then that is where they go back to. */
+    protected function heading(): string
+    {
+        return $this->session->getPayload(OsExternalSignInSegment::class)->getNext();
     }
 }
