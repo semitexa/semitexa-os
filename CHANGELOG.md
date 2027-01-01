@@ -20,8 +20,8 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 ### Changed
 - Settings of an account without a password says so instead of asking for the current one.
 - Each person has a memory of their own in the console, as they have a conversation: what they told the assistant, the folders they attached, what they added in the Workspace and what the assistant noticed in their conversation are read by nobody else, and the assistant answers each of them from their own. The Workspace shows it beside the map of the site's content, which the staff read and nobody changes there.
-  - What a site's console remembered while it had one memory for everybody goes, once, to the site's owner or the admin who opens the assistant or the Workspace first. Until then nobody is shown it.
-  - A desktop whose sign-in is off has one memory, as before.
+  - What a site's console remembered while it had one memory for everybody goes, once, to the site's owner or the admin who opens the assistant or the Workspace first. Until then nobody is shown it. On one of several sites of an installation it waits for an admin of that site: the server's owner does not get it.
+  - A desktop whose sign-in is off has one memory, as before. Whoever signs in to it from another machine has their own, and does not get the desktop's.
   - A project with a graph store of its own in place of `semitexa/weave`'s has to let it keep accounts apart (`OwnedGraphStoreInterface`). Without that the console remembers nothing for people who sign in: the Workspace answers with an error, and the assistant goes on without a memory.
 
 ## 2027.01.01.1608 — 2027-01-01

@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Update;
 
-use Semitexa\Core\Environment;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Auth\OsDesktopPrincipal;
-use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Update\Attribute\AsDataPatch;
 use Semitexa\Update\Context\DataPatchContext;
 use Semitexa\Update\Domain\Contract\DataPatchInterface;
@@ -37,8 +35,7 @@ final class ClaimDesktopCalendar implements DataPatchInterface
 {
     public function apply(DataPatchContext $ctx): void
     {
-        $mode = WindowMode::tryFrom(strtolower(trim((string) Environment::getEnvValue('SEMITEXA_WINDOW_MODE', 'web')))) ?? WindowMode::Web;
-        if (OsAuthPolicy::requiredFor($mode, (string) Environment::getEnvValue('SEMITEXA_OS_AUTH', ''))) {
+        if (!OsAuthPolicy::isOnesOwnMachine()) {
             return;
         }
 

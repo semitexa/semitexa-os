@@ -10,6 +10,10 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Support\CoroutineLocal;
+use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
+use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
+use Semitexa\Core\Tenant\TenantContextInterface;
+use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
@@ -27,8 +31,8 @@ use Semitexa\Os\Application\Payload\Request\WeaveNodeSavePayload;
 use Semitexa\Os\Application\Service\ConversationStore;
 use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Os\Application\Service\OsPreferences;
-use Semitexa\Os\Application\Service\Weaver;
 use Semitexa\Os\Application\Service\WeaveShowSkill;
+use Semitexa\Os\Application\Service\Weaver;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -59,10 +63,20 @@ final class MemoryPerAccountTest extends TestCase
     /** @var list<LlmRequest> what the model was asked */
     private array $asked = [];
 
+    /** The site of the request; '' where the installation has one only. */
+    private string $site = '';
+
+    /** @var array<string, string|false> */
+    private array $environment = [];
+
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
         CoroutineLocal::remove('os.graph.briefing');
+        foreach (['SEMITEXA_WINDOW_MODE' => 'web', 'SEMITEXA_OS_AUTH' => ''] as $name => $value) {
+            $this->environment[$name] = getenv($name);
+            putenv("{$name}={$value}");
+        }
         $this->kept = new \ArrayObject();
         $this->orm = new OrmManager(config: new ConnectionConfig(driver: 'sqlite', sqliteMemory: true));
         foreach ([
@@ -83,6 +97,9 @@ final class MemoryPerAccountTest extends TestCase
             AuthContextStore::setUser($this->userBefore);
         }
         CoroutineLocal::remove('os.graph.briefing');
+        foreach ($this->environment as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
+        }
         $this->orm->shutdown();
     }
 
@@ -162,6 +179,61 @@ final class MemoryPerAccountTest extends TestCase
         self::assertSame(['Anna', 'Pricing'], $this->labels());
     }
 
+    /** A desktop asks nobody at it to sign in, and everybody from another machine: its memory is not for the first admin among those. */
+    #[Test]
+    public function a_desktop_keeps_its_memory_from_whoever_signs_in_to_it_from_elsewhere(): void
+    {
+        putenv('SEMITEXA_WINDOW_MODE=os');
+        $this->beforeAccounts();
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame(['Olena', 'Pricing'], $this->labels());
+        self::assertSame('', $this->world()->worldBriefing());
+        AuthContextStore::clear();
+        self::assertStringContainsString('Clinic contract', $this->world()->worldBriefing());
+
+        // The same machine with its sign-in turned on has nobody without an account any more.
+        putenv('SEMITEXA_OS_AUTH=1');
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame(['Clinic contract', 'Olena', 'Pricing'], $this->labels());
+    }
+
+    /** The server's owner opens every site of it. What one of them remembered is for its own people. */
+    #[Test]
+    public function on_one_of_several_sites_it_waits_for_an_admin_of_that_site(): void
+    {
+        $this->beforeAccounts();
+        $this->site = 'clinic';
+
+        $this->signIn('oksana', UserRole::Owner, '');
+        self::assertSame(['Oksana', 'Pricing'], $this->labels());
+
+        $this->signIn('olena', UserRole::Admin, 'clinic');
+        self::assertSame(['Clinic contract', 'Olena', 'Pricing'], $this->labels());
+    }
+
+    /** Taking it over is done by then: what went wrong after it is made good the next time, and not left for ever. */
+    #[Test]
+    public function two_graphs_of_one_person_that_could_not_be_joined_are_joined_the_next_time(): void
+    {
+        $this->beforeAccounts(self: 'Olena Koval');
+        $hers = $this->world()->of('olena');
+        $hers->addEdge($hers->upsertNode(NodeKind::Topic, 'Garden', [], OsGraph::FROM_WEAVER)->getId(), $this->world()->self($hers)->getId(), 'related_to');
+        $this->orm->getAdapter()->execute("CREATE TRIGGER no_joining BEFORE DELETE ON weave_node BEGIN SELECT RAISE(ABORT, 'the database is away'); END");
+        $this->signIn('olena', UserRole::Admin);
+        $this->world()->mine();
+        self::assertSame(2, $this->selves(), 'taken over, and not joined');
+        // Somebody else who could have taken it asks in between.
+        $this->signIn('oksana', UserRole::Owner);
+        $this->world()->mine();
+
+        $this->orm->getAdapter()->execute('DROP TRIGGER no_joining');
+        $this->signIn('olena', UserRole::Admin);
+
+        self::assertSame(['Clinic contract', 'Garden'], $this->around($this->world()->self()));
+        self::assertSame(1, $this->selves());
+    }
+
     /** The weaver runs on a timer: it may have begun Olena's graph before she opened anything. */
     #[Test]
     public function whoever_takes_the_old_memory_stays_one_person_in_it(): void
@@ -175,8 +247,7 @@ final class MemoryPerAccountTest extends TestCase
 
         $self = $this->world()->self();
         self::assertSame(['Clinic contract', 'Garden'], $this->around($self));
-        $people = array_filter($this->world()->mine()->nodesByKind(NodeKind::Person), static fn (Node $node): bool => ($node->getProperties()['is_self'] ?? false) === true);
-        self::assertCount(1, $people);
+        self::assertSame(1, $this->selves());
         self::assertSame('Gardener', $self->getProperties()['role'] ?? null, 'what she had told about herself is kept');
     }
 
@@ -274,9 +345,9 @@ final class MemoryPerAccountTest extends TestCase
         $this->store()->addEdge($contract->getId(), $page->getId(), 'about', 100, OsGraph::FROM_WEAVER);
     }
 
-    private function signIn(string $id, UserRole $role): void
+    private function signIn(string $id, UserRole $role, string $site = ''): void
     {
-        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: 'default', role: $role)));
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $site, role: $role)));
         $this->kept['os/user_name@' . $id] = ucfirst($id);
     }
 
@@ -290,7 +361,25 @@ final class MemoryPerAccountTest extends TestCase
     {
         $settings = $this->settings();
 
-        return $this->createWithDependencies(OsGraph::class, ['graph' => $this->store(), 'settings' => $settings, 'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings])]);
+        return $this->createWithDependencies(OsGraph::class, [
+            'graph' => $this->store(), 'settings' => $settings, 'prefs' => $this->createWithDependencies(OsPreferences::class, ['settings' => $settings]),
+            'tenantContextStore' => $this->tenants(),
+        ]);
+    }
+
+    private function tenants(): TenantContextStoreInterface
+    {
+        $site = new class ($this->site) implements TenantContextInterface {
+            public function __construct(private string $id) {}
+            public function getTenantId(): string { return $this->id === '' ? 'default' : $this->id; }
+            public function isDefault(): bool { return $this->id === ''; }
+            public function getLayer(TenantLayerInterface $layer): ?TenantLayerValueInterface { return null; }
+            public function hasLayer(TenantLayerInterface $layer): bool { return false; }
+        };
+        $tenants = $this->createStub(TenantContextStoreInterface::class);
+        $tenants->method('tryGet')->willReturn($site);
+
+        return $tenants;
     }
 
     private function settings(): SettingsStoreInterface
@@ -332,6 +421,12 @@ final class MemoryPerAccountTest extends TestCase
         sort($labels);
 
         return $labels;
+    }
+
+    /** How many of the people in their memory are they themselves. */
+    private function selves(): int
+    {
+        return count(array_filter($this->world()->mine()->nodesByKind(NodeKind::Person), static fn (Node $node): bool => ($node->getProperties()['is_self'] ?? false) === true));
     }
 
     /** @return list<string> */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Log\FallbackErrorLogger;
@@ -13,6 +14,7 @@ use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Weave\Application\Service\GraphStore;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Weave\Domain\Contract\OwnedGraphStoreInterface;
@@ -54,6 +56,9 @@ final class OsGraph
     /** Whose the graph of the time before accounts had their own has become. */
     private const CLAIMED_KEY = 'graph.claimed_by';
 
+    /** That the old graph and one begun for the same person meanwhile have one person in the middle, for each who could take it. */
+    private const ONE_SELF_KEY = 'graph.one_self';
+
     /** What writes personal rows here. Everything else in a site's graph mirrors its content, and is the site's. */
     private const PERSONAL = ['os:self', 'os:assistant', 'os:files', self::FROM_WORKSPACE, self::FROM_WEAVER];
     public const string FROM_WORKSPACE = 'os:workspace';
@@ -85,7 +90,7 @@ final class OsGraph
     public function mine(): GraphStoreInterface
     {
         $graph = $this->of(ConversationStore::currentOwner());
-        if (self::ownerOf($graph) !== '' && OsPersonalSetting::managesTheSite()) {
+        if ($graph instanceof OwnedGraphStoreInterface && $this->mayTakeWhatWasShared()) {
             $this->claimWhatWasShared($graph);
         }
 
@@ -118,19 +123,36 @@ final class OsGraph
     }
 
     /**
-     * What the assistant was told before every person had a memory of their own goes to the site's owner or the admin
-     * who asks first, as the conversation of that time does. Until then nobody else reads it ({@see of()}).
+     * Whether what the assistant was told before every person had a memory of their own is for whoever asks: the site's
+     * owner, or an admin of it. Not on somebody's own machine, where it is the memory of the person at it, who has no
+     * account. Nor, on one of several sites, for the server's owner, who may open each of them: nothing would give it back
+     * to the people of that site.
      */
-    private function claimWhatWasShared(GraphStoreInterface $graph): void
+    private function mayTakeWhatWasShared(): bool
     {
-        if (!$graph instanceof OwnedGraphStoreInterface || $this->settings()->get(self::MODULE, self::CLAIMED_KEY) !== null) {
-            return;
+        $principal = AuthContextStore::getUser();
+        if (!$principal instanceof UserPrincipal || !$principal->user->getRole()->canManageUsers() || OsAuthPolicy::isOnesOwnMachine()) {
+            return false;
         }
+        $site = TenantContextAccess::tenantId($this->tenantContextStore()->tryGet());
+
+        return $site === null || $principal->user->getTenantId() === $site;
+    }
+
+    /** It goes to whoever of them asks first. Until then nobody reads it ({@see of()}). */
+    private function claimWhatWasShared(OwnedGraphStoreInterface $graph): void
+    {
+        $owner = $graph->ownerId();
         try {
-            if ($graph->claimShared(self::PERSONAL) > 0) {
-                $this->leaveOneSelf($graph);
+            if ($this->settings()->get(self::MODULE, self::CLAIMED_KEY) === null) {
+                $graph->claimShared(self::PERSONAL);
+                $this->settings()->set(self::MODULE, self::CLAIMED_KEY, $owner);
             }
-            $this->settings()->set(self::MODULE, self::CLAIMED_KEY, $graph->ownerId());
+            // Apart from the claim, which is done by then: a failure here is made good the next time they ask.
+            if ($this->settings()->getForUser(self::MODULE, self::ONE_SELF_KEY, $owner) === null) {
+                $this->leaveOneSelf($graph);
+                $this->settings()->setForUser(self::MODULE, self::ONE_SELF_KEY, '1', $owner);
+            }
         } catch (\Throwable $e) {
             FallbackErrorLogger::log('What the assistant was told before could not be given an owner', [
                 'exception' => $e::class,
