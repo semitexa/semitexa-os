@@ -180,22 +180,22 @@ final class ChatAnswersTheNewMessageTest extends TestCase
 
         self::assertSame(['answer', [['skill' => 'show-in-world', 'arguments' => ['query' => 'Anna']]]], [$outcome->toArray()['decision'], $outcome->toArray()['done']]);
         $kept = array_slice($this->conversation->turns(), -1)[0]['meta'] ?? [];
-        self::assertSame(['answer', null, ['show-in-world']], [$kept['decision'] ?? '', $kept['skill'] ?? null, $kept['done'] ?? null]);
+        self::assertSame(['answer', null, $outcome->done], [$kept['decision'] ?? '', $kept['skill'] ?? null, $kept['done'] ?? null]);
     }
 
     /** The words of both together may have been said before as well. */
     #[Test]
     public function one_step_more_is_one(): void
     {
-        $proposals = [self::REQUESTS['remember that I work with Anna'], self::REQUESTS['switch to dark theme']];
+        $proposals = [self::REQUESTS['remember that I work with Anna'], ['type' => 'propose_skill', 'skill' => 'os:status', 'arguments' => []]];
         $asked = 0;
         $this->chat = $this->osChat(new PlayedModel(static function () use ($proposals, &$asked): LlmResponse {
             return new LlmResponse((string) json_encode($proposals[$asked++] ?? ['type' => 'answer', 'message' => 'A third question.']), true);
         }));
-        $this->saidBefore(['remember that I work with Anna', 'Done.', 'and in the dark, please', "» remember\nDone.\n\n» set-theme-mode\nDone."]);
+        $this->saidBefore(['remember that I work with Anna', 'Done.', 'and how are you?', "» remember\nDone.\n\n» os:status\nDone."]);
 
-        self::assertSame("» remember\nDone.\n\n» set-theme-mode\nDone.", $this->say('both again')->displayText());
-        self::assertSame([2, ['remember', 'set-theme-mode']], [$asked, $this->ran]);
+        self::assertSame("» remember\nDone.\n\n» os:status\nDone.", $this->say('both again')->displayText());
+        self::assertSame([2, ['remember', 'os:status']], [$asked, $this->ran]);
     }
 
     /** One step more is for words that were said already. A request that is new ends with the words of its skill, as before. */

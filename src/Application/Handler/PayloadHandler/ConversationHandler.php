@@ -25,7 +25,11 @@ final class ConversationHandler implements TypedHandlerInterface
     {
         OsAssistant::refuseWhenOff('/os/conversation');
 
-        $turns = $this->conversation->turns($payload->getLimit());
+        $turns = array_map(static function (array $turn): array {
+            unset($turn['meta']['waiting']); // the server's own, to go on from after a yes
+
+            return $turn;
+        }, $this->conversation->turns($payload->getLimit()));
 
         return $resource
             ->setContent((string) json_encode(

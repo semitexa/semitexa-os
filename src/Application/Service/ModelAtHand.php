@@ -25,6 +25,8 @@ use Semitexa\Os\Domain\Model\IntentOutcome;
  */
 final class ModelAtHand
 {
+    private const string NO_ANSWER = 'The language model gave no answer.';
+
     /** @return non-empty-list<LlmProviderInterface> whoever may answer: the one that is asked first, then its reserves */
     public static function all(LlmProviderInterface $provider): array
     {
@@ -53,11 +55,10 @@ final class ModelAtHand
             : $provider;
     }
 
-    /** Whether it is given the skills as tools of its own: Gemini, with no reserve that takes none, as that one would not be asked. */
+    /** Whether it is given the skills as tools of its own: with no reserve that takes none, as that one would not be asked. */
     public static function takesSkills(LlmProviderInterface $provider): bool
     {
-        return self::first($provider) instanceof GeminiProvider
-            && array_all(self::all($provider), static fn (LlmProviderInterface $model): bool => $model instanceof SupportsToolCallingInterface);
+        return array_all(self::all($provider), static fn (LlmProviderInterface $model): bool => $model instanceof SupportsToolCallingInterface);
     }
 
     /** The answer to $intent when the model cannot be asked; null when it can. */
@@ -88,7 +89,13 @@ final class ModelAtHand
         // With reserves behind the first choice it is one of them that failed, maybe alone: the first may be set aside.
         self::log('The language model gave no answer', $response->failure, $provider, ($response->servedBy === null ? [] : ['asked' => $response->servedBy]) + ['error' => $response->error]);
 
-        return new PlannerResponse(type: PlannerResponseType::Refuse, reason: 'The language model gave no answer.', message: self::words($response->failure));
+        return new PlannerResponse(type: PlannerResponseType::Refuse, reason: self::NO_ANSWER, message: self::words($response->failure));
+    }
+
+    /** Whether it is the word of {@see failed()}, and not of a model that refused. */
+    public static function gaveNone(PlannerResponse $response): bool
+    {
+        return $response->type === PlannerResponseType::Refuse && $response->reason === self::NO_ANSWER;
     }
 
     private static function words(?LlmFailure $why): string

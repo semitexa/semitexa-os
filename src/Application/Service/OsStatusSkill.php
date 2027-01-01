@@ -29,7 +29,7 @@ use Semitexa\Core\Tool\ToolResult;
     name: 'os:status',
     summary: 'Report live Semitexa OS status — registered skills and runtime time.',
     useWhen: 'The user asks about OS status, how many skills exist, or what is running.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     argumentPolicy: ToolArgumentPolicy::None,
     surfaces: ['web'],

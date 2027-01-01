@@ -150,7 +150,7 @@ final class ModelAtHandTest extends TestCase
 
         self::assertSame(['gemini', 'gemini', 'gemini', 'anthropic'], array_map(static fn (LlmProviderInterface $model): string => ModelAtHand::first($model)->name(), [$alone, $withClaude, $withOllama, $claude]));
         // Ollama takes no tools: it would never be asked for a turn that offers some.
-        self::assertSame([true, true, false, false], array_map(ModelAtHand::takesSkills(...), [$alone, $withClaude, $withOllama, $claude]));
+        self::assertSame([true, true, false, true], array_map(ModelAtHand::takesSkills(...), [$alone, $withClaude, $withOllama, $claude]));
 
         $this->http->queue(HttpResponse::make(503, '{}'), $hi = HttpResponse::make(200, '{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}'), $hi);
         ModelAtHand::limited($withClaude, 7, 0, 99)->complete(new LlmRequest('', 'hello'));

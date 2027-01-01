@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Domain\Enum;
 
+use Semitexa\Assistant\Domain\Enum\PlannerResponseType;
+
 /**
  * The outcome class of a single intent passed through the OS Skill loop.
  *
- * Maps the planner's typed decision ({@see \Semitexa\Assistant\Domain\Enum\PlannerResponseType})
+ * Maps the planner's typed decision ({@see PlannerResponseType})
  * plus execution/policy state onto the vocabulary the Observe surface renders.
  */
 enum IntentDecision: string
@@ -39,4 +41,15 @@ enum IntentDecision: string
 
     /** The loop could not run (e.g. LLM provider unreachable, unknown skill proposed). */
     case Error = 'error';
+
+    /** How a turn ends that the assistant ends in its own words; null where it proposes to do something. */
+    public static function inWords(PlannerResponseType $type): ?self
+    {
+        return match ($type) {
+            PlannerResponseType::Answer => self::Answer,
+            PlannerResponseType::Ask => self::Ask,
+            PlannerResponseType::Refuse => self::Refuse,
+            default => null,
+        };
+    }
 }

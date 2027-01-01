@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Payload\Request;
 
 use Semitexa\Authorization\Attribute\AsProtectedPayload;
+use Semitexa\Os\Application\Payload\Part\AnswersAQuestion;
 use Semitexa\Os\Application\Payload\Part\MarksItsMessage;
 use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
@@ -26,6 +27,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 )]
 final class ApproveSkillPayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
 {
+    use AnswersAQuestion;
     use MarksItsMessage;
 
     private string $intent = '';

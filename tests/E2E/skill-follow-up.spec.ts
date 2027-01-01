@@ -72,6 +72,28 @@ for (const ending of ENDINGS) {
     });
 }
 
+test('the Workspace is shown when nothing is asked any more, and not in place of a question', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/os', { waitUntil: 'domcontentloaded' });
+    test.skip(await assistantIsOff(page), 'this site has no assistant, so no skill runs');
+    await closeKeptWindows(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const shown = [{ skill: 'show-in-world', arguments: { query: 'Museum' } }];
+    await page.route('**/os/intent', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'x', surface: 'none', decision: 'needs_confirmation', skill: 'remember', message: 'May I?', arguments: {}, pipeline: [], done: shown }) }));
+    await page.route('**/os/skill', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'x', surface: 'none', decision: 'answer', message: 'Done.', pipeline: [], done: [] }) }));
+    await page.locator('.os-modebtn[data-mode="ambient"]').click(); // Chat
+    for (const press of ['approve', 'dismiss']) { // said in the chat, and then in the Workspace
+        await page.locator('#intent-input').fill('show the museum and remember it');
+        await page.locator('#intent-input').press('Enter');
+        await expect(page.locator('.os-confirm')).toBeVisible();
+        if (press === 'dismiss') await page.reload({ waitUntil: 'domcontentloaded' }); // with the Workspace as the view that is kept
+        await expect(page.locator('.os-confirm')).toBeVisible();
+        await expect(page.locator('#weave-layer')).toBeHidden();
+        await page.locator(`.os-confirm [data-act="${press}"]`).click();
+        await expect(page.locator('#weave-layer')).toBeVisible();
+    }
+});
+
 /** The server opened it: the shell learns of it from the list of windows, which it looks at once more when nothing is asked any more. */
 const opened = [{ skill: 'open-web-app', arguments: { url: 'https://example.com' } }];
 const asks = { decision: 'needs_confirmation', skill: 'sell', message: 'It costs money.' };
@@ -79,6 +101,7 @@ const REVEALS = [
     { name: 'after the words the assistant ended with', first: { decision: 'answer', message: 'It is open.', done: opened }, by: 'intent' },
     { name: 'after the yes it waited for', first: asks, press: 'approve', by: 'skill' },
     { name: 'after a yes to what was asked next', first: { ...asks, done: opened }, press: 'approve', by: 'intent' },
+    { name: 'after a yes whose answer was lost', first: { ...asks, done: opened }, press: 'approve', by: 'intent', lost: true },
     { name: 'after a no to what was asked next', first: { ...asks, done: opened }, press: 'dismiss', by: 'intent' },
 ];
 for (const reveal of REVEALS) {
@@ -96,6 +119,11 @@ for (const reveal of REVEALS) {
 
                     return answer.status;
                 })).toBe(200);
+            }
+            if (reveal.lost && request === 'skill') { // it is in the conversation, and nowhere else
+                const { ref } = route.request().postDataJSON() as { ref: string };
+                await page.route('**/os/conversation', (asked) => asked.fulfill({ contentType: 'application/json', body: JSON.stringify({ turns: [{ at: '2026-12-26T00:00:00+00:00', role: 'assistant', text: 'Done.', meta: { decision: 'executed', ref, done: [] } }], count: 1 }) }));
+                return route.abort();
             }
             await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'open it', surface: 'none', skill: null, arguments: {}, pipeline: [], done: [], ...outcome }) });
         });
