@@ -47,6 +47,7 @@ abstract class OsSignUpPages
     protected function closed(OsSignUpResource $resource): OsSignUpResource
     {
         $resource->setStatusCode(404);
+        $resource->setHeader('Cache-Control', 'no-store');
 
         // No form, so no token: a probe of a closed site opens no session.
         return $resource
@@ -61,6 +62,8 @@ abstract class OsSignUpPages
     protected function page(OsSignUpResource $resource, string $step, string $action, ?string $error = null, array $params = []): OsSignUpResource
     {
         $words = OsWords::ofVisitor();
+        // In the reader's language, with what they typed or the link's token in it.
+        $resource->setHeader('Cache-Control', 'no-store');
 
         return $resource
             ->withStep($step, $action, $this->csrfToken(), $this->policy->loginPath(), $words)

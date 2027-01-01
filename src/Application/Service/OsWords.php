@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Platform\User\Domain\Enum\AccountRefusal;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
@@ -48,12 +49,13 @@ final class OsWords
     }
 
     /**
-     * To whoever has not said who they are: in the language of the address. Nobody's settings are
-     * read: the one the site still keeps from before each person had their own is its owner's.
+     * To whoever has not said who they are: in the language of the address, or else of their browser
+     * ({@see OsLanguages::ofVisitor()}). Nobody's settings are read: the one the site still keeps from
+     * before each person had their own is its owner's.
      */
     public static function ofVisitor(): self
     {
-        return new self(new OsPreferences()->defaultLanguage());
+        return new self(new OsPreferences()->visitorLanguage(CurrentRequestStore::get()));
     }
 
     /**

@@ -10,6 +10,7 @@ use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\Event\EventDispatcherInterface;
 use Semitexa\Core\Http\PayloadHydrator;
 use Semitexa\Core\Support\DoctorStatus;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Core\RateLimit\InMemoryRateLimitStore;
 use Semitexa\Core\RateLimit\RateLimiter;
@@ -21,6 +22,7 @@ use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
 use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\OsLoginHandler;
@@ -52,6 +54,7 @@ use Semitexa\Platform\User\Domain\Contract\SignUpMailerInterface;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
 use Semitexa\Platform\User\Domain\Enum\UserStatus;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
+use Semitexa\Ssr\Application\Service\I18n\Translator;
 
 /**
  * Self-registration on the console's own pages (tk-osbase-self-registration):
@@ -72,6 +75,8 @@ final class OsSignUpTest extends TestCase
     private array $rows = [];
     /** @var list<array{kind: string, email: string, token: string}> */
     private array $mails = [];
+    /** @var list<string> the language the request spoke when each mail was written */
+    private array $mailedIn = [];
     private bool $mailerConfigured = true;
     private ?string $site = self::SITE;
     private string $verifyUrl = 'https://museum.example.test/os/signup/confirm?token={token}';
@@ -222,6 +227,45 @@ final class OsSignUpTest extends TestCase
         self::assertSame(OsSignUpResource::FORM, $again->getRenderContext()['step'] ?? null);
         self::assertSame('This link no longer works. Sign up again for a new one.', $again->getRenderContext()['error'] ?? null);
         self::assertSame(UserStatus::Active, $this->rows[$anna->getId()]->getStatus());
+    }
+
+    /** On a site whose default language is another: the page is in the person's, and so is what it mails. */
+    #[Test]
+    public function the_mail_is_written_in_the_language_of_the_page(): void
+    {
+        $this->open();
+        $this->rows['u-bob'] = new PlatformUser(id: 'u-bob', email: 'bob@example.test', passwordHash: 'x', tenantId: self::SITE, role: UserRole::Member);
+        $session = $this->session();
+        // One for the process each: they go back as they were, unset included.
+        $shared = [];
+        foreach ([Translator::class, LocaleContextStore::class] as $class) {
+            $shared[$class] = new \ReflectionClass($class)->getStaticProperties();
+        }
+        [$request, $override] = [CurrentRequestStore::get(), getenv('SEMITEXA_OS_LOCALE')];
+        try {
+            putenv('SEMITEXA_OS_LOCALE');
+            Translator::setPackageLocaleDirs(['os' => dirname(__DIR__, 3) . '/src/Application/View/locales']);
+            LocaleContextStore::setLocale('en');
+            CurrentRequestStore::set(new Request('POST', '/os/signup', ['Accept-Language' => 'uk-UA,uk;q=0.9'], [], [], [], []));
+            $handler = $this->handler(new OsSignUpSubmitHandler(), $session);
+            foreach (['anna@example.test', 'bob@example.test'] as $address) {
+                $page = $handler->handle($this->signUp($address, self::formToken($session)), new OsSignUpResource());
+
+                self::assertSame('uk', $page->getRenderContext()['lang'] ?? null);
+            }
+
+            self::assertSame(['link', 'notice'], array_column($this->mails, 'kind'));
+            self::assertSame(['uk', 'uk'], $this->mailedIn);
+            self::assertSame('en', LocaleContextStore::getLocale(), 'the request goes on in its own');
+        } finally {
+            $request === null ? CurrentRequestStore::clear() : CurrentRequestStore::set($request);
+            putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
+            foreach ($shared as $class => $properties) {
+                foreach ($properties as $property => $value) {
+                    new \ReflectionProperty($class, $property)->setValue(null, $value);
+                }
+            }
+        }
     }
 
     #[Test]
@@ -498,17 +542,22 @@ final class OsSignUpTest extends TestCase
         self::set($service, 'hasher', $hasher);
         self::set($service, 'tokens', $tokens);
         self::set($service, 'orm', $this->orm);
-        self::set($service, 'mailer', new class ($this->mails, $this->mailerConfigured) implements SignUpMailerInterface {
-            /** @param list<array{kind: string, email: string, token: string}> $mails */
-            public function __construct(public array &$mails, private bool $configured) {}
+        self::set($service, 'mailer', new class ($this->mails, $this->mailedIn, $this->mailerConfigured) implements SignUpMailerInterface {
+            /**
+             * @param list<array{kind: string, email: string, token: string}> $mails
+             * @param list<string> $mailedIn
+             */
+            public function __construct(public array &$mails, public array &$mailedIn, private bool $configured) {}
             public function isConfigured(): bool { return $this->configured; }
             public function sendVerificationLink(PlatformUser $user, string $token, \DateTimeImmutable $expiresAt): void
             {
                 $this->mails[] = ['kind' => 'link', 'email' => $user->getEmail(), 'token' => $token];
+                $this->mailedIn[] = LocaleContextStore::getLocale();
             }
             public function sendAlreadyRegistered(PlatformUser $user): void
             {
                 $this->mails[] = ['kind' => 'notice', 'email' => $user->getEmail(), 'token' => ''];
+                $this->mailedIn[] = LocaleContextStore::getLocale();
             }
         });
         self::set($service, 'reaper', new class () extends PendingSignUpReaper {

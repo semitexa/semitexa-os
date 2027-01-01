@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
+use Semitexa\Core\Request;
+use Semitexa\Locale\Application\Service\Resolver\CookieLocaleResolver;
+use Semitexa\Locale\Application\Service\Resolver\HeaderLocaleResolver;
 use Semitexa\Locale\Configuration\LocaleConfig;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Ssr\Application\Service\I18n\Translator;
@@ -61,6 +64,49 @@ final class OsLanguages
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    /**
+     * The language of a person nobody knows yet, as a bare one: that of the address they opened, else
+     * the one they chose here before (the locale cookie, which the language switcher writes), else
+     * another than the default that the site found for this request, else the first their browser asks
+     * for that the console has, else the site's own.
+     *
+     * A site that carries its language in the address reads one without it as the default language,
+     * whatever the browser asks for: one address, one language, for the pages it publishes. Whoever is
+     * led to sign in has chosen no address, and read the default language there. The default one in the
+     * address (`/en/os/login`) is seen here with LOCALE_REDIRECT_DEFAULT off only: with it on, such an
+     * address is sent to the one without before any page is asked.
+     */
+    public static function ofVisitor(?Request $request): string
+    {
+        $ofRequest = OsPreferences::canonicalLanguage(LocaleContextStore::getLocale());
+        if ($request === null) {
+            return $ofRequest;
+        }
+        $available = self::available();
+        if ($available === []) {
+            return $ofRequest;
+        }
+        if (LocaleContextStore::isUrlPrefixEnabled() && self::inAddress($request->getServedPath(), $available)) {
+            return $ofRequest;
+        }
+        $found = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale()) && self::hasWords($ofRequest);
+        $cookie = $request->getCookie(CookieLocaleResolver::DEFAULT_COOKIE_NAME);
+        $preferred = ($cookie === '' ? null : self::listed($cookie))
+            ?? ($found ? $ofRequest : new HeaderLocaleResolver($available)->resolve($request));
+
+        return $preferred === null ? $ofRequest : OsPreferences::canonicalLanguage($preferred);
+    }
+
+    /**
+     * Whether the address, as it was asked for, begins with one of them: `/en/os/login`.
+     *
+     * @param list<string> $languages
+     */
+    private static function inAddress(string $path, array $languages): bool
+    {
+        return in_array(explode('/', ltrim($path, '/'), 2)[0], $languages, true);
     }
 
     /** What the language calls itself. */
