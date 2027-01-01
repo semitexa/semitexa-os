@@ -13,6 +13,7 @@ use Semitexa\Os\Application\Service\OsPasswordRefusal;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\SignUpService;
 use Semitexa\Platform\User\Domain\Enum\SignUpOutcome;
+use Semitexa\Platform\User\Domain\Model\SignUpResult;
 
 /**
  * A sign-up: a pending member of this site and a mailed link (SignUpService).
@@ -60,11 +61,13 @@ final class OsSignUpSubmitHandler extends OsSignUpPages implements TypedHandlerI
             return $this->closed($resource);
         }
 
-        $result = $this->signUp->register($email, $payload->getPassword(), $site, $name);
+        // The mail speaks the language of this page: the request's own may be the site's default one.
+        $words = OsWords::ofVisitor();
+        $result = $words->during(fn (): SignUpResult => $this->signUp->register($email, $payload->getPassword(), $site, $name));
 
         return match ($result->outcome) {
             SignUpOutcome::InvalidEmail => $form('os.login.signup.refused.address'),
-            SignUpOutcome::PasswordRejected => $form(null)->withError(OsPasswordRefusal::said($payload->getPassword(), $result->passwordProblem, OsWords::ofVisitor())),
+            SignUpOutcome::PasswordRejected => $form(null)->withError(OsPasswordRefusal::said($payload->getPassword(), $result->passwordProblem, $words)),
             default => $this->page($resource, OsSignUpResource::SENT, ''),
         };
     }

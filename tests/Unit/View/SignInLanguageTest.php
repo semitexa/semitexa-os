@@ -8,6 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
+use Semitexa\Core\Request;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Locale\Context\LocaleContextStore;
@@ -153,6 +155,62 @@ final class SignInLanguageTest extends TestCase
             $code = file_get_contents($handler);
             self::assertStringContainsString('class Os', (string) $code, "{$handler} was read");
             self::assertStringNotContainsString('ofConsole', (string) $code, basename($handler));
+        }
+    }
+
+    /** @return iterable<string, array{string, string, array<string, string>, array<string, string>, string, string}> */
+    public static function visitors(): iterable
+    {
+        $header = static fn (string $accept): array => ['Accept-Language' => $accept];
+        yield 'the browser asks for it, the address names none' => ['en', '/os/login', $header('uk-UA,uk;q=0.9,en;q=0.8'), [], 'uk', 'en'];
+        yield 'the address names one, whatever the browser asks for' => ['uk', '/uk/os/login', $header('en'), [], 'uk', 'en'];
+        yield 'the address names the default one' => ['en', '/en/os/login', $header('uk'), [], 'en', 'en'];
+        yield 'they chose the default one before' => ['en', '/os/login', $header('uk'), ['locale' => 'en'], 'en', 'en'];
+        yield 'they chose another before' => ['en', '/os/login', $header('en'), ['locale' => 'uk'], 'uk', 'en'];
+        yield 'a choice the site does not have' => ['en', '/os/login', $header('uk'), ['locale' => 'xx'], 'uk', 'en'];
+        yield 'the console has no words in the first they ask for' => ['en', '/os/login', $header('de,uk;q=0.8,en;q=0.5'), [], 'uk', 'en'];
+        yield 'nor did the site find it' => ['de', '/os/login', $header('de,uk;q=0.8'), [], 'uk', 'en'];
+        yield 'none of theirs' => ['en', '/os/login', $header('fr'), [], 'en', 'en'];
+        yield 'the browser says nothing, on a site in Ukrainian' => ['uk', '/os/login', [], [], 'uk', 'uk'];
+        yield 'English asked for on a site in Ukrainian' => ['uk', '/os/login', $header('en-GB,en;q=0.9'), [], 'en', 'uk'];
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @param array<string, string> $cookies
+     */
+    #[Test]
+    #[DataProvider('visitors')]
+    public function a_visitor_is_spoken_to_in_their_own_language(string $ofRequest, string $path, array $headers, array $cookies, string $spoken, string $default): void
+    {
+        $supported = LocaleContextStore::getSupportedLocales();
+        $override = getenv('SEMITEXA_OS_LOCALE');
+        try {
+            putenv('SEMITEXA_OS_LOCALE');
+            LocaleContextStore::setSupportedLocales(['en', 'uk', 'de']);
+            LocaleContextStore::setDefaultLocale($default);
+            LocaleContextStore::setUrlPrefixEnabled(true);
+            LocaleContextStore::setLocale($ofRequest);
+            // As a handler gets it: the language is taken off the path for the router, the address keeps it.
+            CurrentRequestStore::set(new Request('GET', '/os/login', $headers, [], [], ['request_uri' => $path], $cookies));
+
+            self::assertSame($spoken, OsWords::ofVisitor()->lang());
+            self::assertSame($spoken, new OsLoginResource()->withForm('/os/login', '/os/logout', 't', '/os')->getRenderContext()['lang']);
+            self::assertSame($spoken, new OsSignUpResource()->withStep(OsSignUpResource::FORM, '/os/signup', 't', '/os/login')->getRenderContext()['lang']);
+
+            putenv('SEMITEXA_OS_LOCALE=en');
+            self::assertSame('en', OsWords::ofVisitor()->lang(), 'the install was given one language');
+
+            putenv('SEMITEXA_OS_LOCALE');
+            LocaleContextStore::setSupportedLocales([$default]);
+            LocaleContextStore::setLocale($default);
+            self::assertSame($default, OsWords::ofVisitor()->lang(), 'the site has one language');
+        } finally {
+            CurrentRequestStore::clear();
+            LocaleContextStore::setSupportedLocales($supported);
+            LocaleContextStore::setDefaultLocale('en');
+            LocaleContextStore::setUrlPrefixEnabled(false);
+            putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
         }
     }
 

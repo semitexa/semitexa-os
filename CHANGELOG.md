@@ -7,6 +7,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
+## Unreleased
+
+### Changed
+- The pages of signing in and signing up speak the language of the person: that of the address (`/uk/os/login`), else the one they chose on the site before, else the first their browser asks for that the console has words in, else the site's own. On a site that has its language in the address, `/os/login` was always in the default one. `SEMITEXA_OS_LOCALE` still decides for everybody. The mail that confirms an address is in the language of the page.
+
 ## 2026.12.31.0130 — 2026-12-31
 
 ### Added

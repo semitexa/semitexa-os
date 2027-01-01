@@ -8,6 +8,7 @@ use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\Config;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Request;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -233,6 +234,14 @@ final class OsPreferences
         $override = $this->localeOverrideValue();
 
         return self::canonicalLanguage($override === '' ? LocaleContextStore::getLocale() : $override);
+    }
+
+    /** The same to a person nobody knows yet: SEMITEXA_OS_LOCALE, else {@see OsLanguages::ofVisitor()}. */
+    public function visitorLanguage(?Request $request): string
+    {
+        $override = $this->localeOverrideValue();
+
+        return $override === '' ? OsLanguages::ofVisitor($request) : self::canonicalLanguage($override);
     }
 
     /**
