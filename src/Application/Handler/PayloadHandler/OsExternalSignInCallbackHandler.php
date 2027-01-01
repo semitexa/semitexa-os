@@ -58,9 +58,14 @@ final class OsExternalSignInCallbackHandler extends OsExternalSignInPages implem
             $entry = $this->accounts->enter($this->session, $identity, $this->site(), $this->registration->isOpen() ? $this->registration->site() : null);
         }
         $user = $entry->letIn();
+        if ($entry->outcome === ExternalEntryOutcome::ToConfirm) {
+            $wanted->setAfterwards($wanted->getNext()); // '' as well: this question is theirs, and no earlier one's way goes with it
+            $this->session->setPayload($wanted);
+
+            return $this->to($resource, OsExternalSignIn::PATH);
+        }
 
         return match (true) {
-            $entry->outcome === ExternalEntryOutcome::ToConfirm => $this->to($resource, OsExternalSignIn::PATH),
             $user === null || $connecting => $this->back($resource, $entry->outcome->value, $connecting),
             default => $this->letIn($resource, $user, $wanted->getNext()),
         };

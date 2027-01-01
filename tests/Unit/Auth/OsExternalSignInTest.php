@@ -315,6 +315,58 @@ final class OsExternalSignInTest extends TestCase
         self::assertSame('/os', $this->answer($session, 'yes', self::PASSWORD)->getRedirectUrl(), 'and it was for that once');
     }
 
+    /** She signed in, saw the question and walked away; her sign-in ended, and somebody else answers the page she left open. */
+    #[Test]
+    public function where_she_was_heading_is_not_for_whoever_sits_there_next(): void
+    {
+        $session = $this->browser();
+        $this->through($session, 'github', '/os/app/notes?note=5');
+        $this->signInWith($session, 'anna@clinic.test', self::PASSWORD);
+        $this->signIns->endAll(self::ANNA, 'ended', new \DateTimeImmutable());
+
+        self::assertSame('/os/login', $this->answer($session, 'no')->getRedirectUrl());
+    }
+
+    #[Test]
+    public function another_sign_in_begun_and_given_up_does_not_change_where_she_was_heading(): void
+    {
+        $session = $this->browser();
+        $this->through($session, 'github', '/os/app/notes?note=5');
+        $this->cameBack($session, 'gitlab', self::state($this->start($session, 'gitlab', '/os/app/calendar')), '', 'access_denied');
+
+        self::assertSame('/os/app/notes?note=5', $this->answer($session, 'yes', self::PASSWORD)->getRedirectUrl());
+    }
+
+    /** What a page asked for last, on the way to signing in, is where they go. */
+    #[Test]
+    public function the_sign_in_page_knows_better_where_they_are_heading(): void
+    {
+        foreach (['', '/os/app/notes?note=5'] as $before) {
+            foreach (['yes', 'no'] as $answer) {
+                $session = $this->browser();
+                $this->through($session, 'github', $before);
+                $this->signInWith($session, 'anna@clinic.test', self::PASSWORD, '/os/app/calendar');
+
+                self::assertSame('/os/app/calendar', $this->answer($session, $answer)->getRedirectUrl());
+                foreach ($this->accounts->of($this->anna()) as $way) {
+                    $this->accounts->disconnect($this->anna(), $way->id);
+                }
+            }
+        }
+    }
+
+    /** With a password the operator issued nothing but Settings opens, whatever they answer. */
+    #[Test]
+    public function not_now_leads_to_settings_with_a_password_somebody_issued(): void
+    {
+        $this->users->update($this->anna()->withPasswordIssuedByOperator(self::hash(self::PASSWORD)));
+        $session = $this->browser();
+        $this->through($session, 'github', '/os/app/notes?note=5');
+        $this->signInWith($session, 'anna@clinic.test', self::PASSWORD);
+
+        self::assertSame('/os/app/settings', $this->answer($session, 'no')->getRedirectUrl());
+    }
+
     #[Test]
     public function an_answer_without_this_page_s_token_connects_nothing(): void
     {
@@ -410,7 +462,7 @@ final class OsExternalSignInTest extends TestCase
 
             $this->admins()->signIn($session, $this->anna());
 
-            self::assertSame(!$ended, $this->admins()->isAskedToConnect($session));
+            self::assertSame(!$ended, $this->admins()->asksToConnect($session));
         }
     }
 
@@ -735,9 +787,10 @@ final class OsExternalSignInTest extends TestCase
         return $this->handler(new OsConnectSubmitHandler(), $session)->handle($payload, new OsConnectResource());
     }
 
-    private function signInWith(Session $session, string $email, string $password): OsLoginResource
+    private function signInWith(Session $session, string $email, string $password, string $next = ''): OsLoginResource
     {
         $payload = new OsLoginSubmitPayload();
+        $payload->setNext($next);
         $payload->setEmail($email);
         $payload->setPassword($password);
         $payload->setCsrfToken(self::formToken($session));

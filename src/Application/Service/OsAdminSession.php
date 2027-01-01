@@ -15,6 +15,7 @@ use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Os\Application\Payload\Session\OsActingSegment;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
+use Semitexa\Os\Application\Payload\Session\OsExternalSignInSegment;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\ExternalAccounts;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -362,10 +363,22 @@ final class OsAdminSession
         $this->seedUserName($user);
     }
 
-    /** Whether somebody who has just signed in is to be asked about a provider's account first ({@see OsExternalSignIn::PATH}). */
-    public function isAskedToConnect(SessionInterface $session): bool
+    /**
+     * Whether somebody who has just signed in is to be asked about a provider's account first ({@see OsExternalSignIn::PATH}).
+     * Where they were heading, $next, waits for their answer then; '' leaves what waits already.
+     */
+    public function asksToConnect(SessionInterface $session, string $next = ''): bool
     {
-        return isset($this->external) && $this->external->waiting($session) !== null;
+        if (!isset($this->external) || $this->external->waiting($session) === null) {
+            return false;
+        }
+        if ($next !== '') {
+            $wanted = $session->getPayload(OsExternalSignInSegment::class);
+            $wanted->setAfterwards($next);
+            $session->setPayload($wanted);
+        }
+
+        return true;
     }
 
     /**

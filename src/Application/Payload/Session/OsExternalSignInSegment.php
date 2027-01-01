@@ -16,15 +16,19 @@ final class OsExternalSignInSegment
     /** Where they were heading, a path of this host; '' for the shell. */
     private string $next = '';
 
+    /** Where whoever is asked about an account now was heading ({@see \Semitexa\Os\Application\Service\OsAdminSession::asksToConnect()}): a later start leaves it alone. */
+    private string $afterwards = '';
+
     /** The language of the page they left: the address a provider sends back to names none. */
     private string $language = '';
 
-    public static function of(string $connectTo, string $next, string $language): self
+    public static function of(string $connectTo, string $next, string $language, string $afterwards = ''): self
     {
         $segment = new self();
         $segment->connectTo = $connectTo;
         $segment->next = $next;
         $segment->language = $language;
+        $segment->afterwards = $afterwards;
 
         return $segment;
     }
@@ -47,6 +51,16 @@ final class OsExternalSignInSegment
     public function setNext(string $next): void
     {
         $this->next = $next;
+    }
+
+    public function getAfterwards(): string
+    {
+        return $this->afterwards;
+    }
+
+    public function setAfterwards(string $afterwards): void
+    {
+        $this->afterwards = $afterwards;
     }
 
     public function getLanguage(): string

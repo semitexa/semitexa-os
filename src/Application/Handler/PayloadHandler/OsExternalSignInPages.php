@@ -97,7 +97,7 @@ abstract class OsExternalSignInPages extends OsVisitorForms
 
         return $this->to($resource, match (true) {
             // Something waited for this very account: now they are asked whether to connect it.
-            $this->admins->isAskedToConnect($this->session) => OsExternalSignIn::PATH,
+            $this->admins->asksToConnect($this->session, $next) => OsExternalSignIn::PATH,
             $user->isPasswordIssuedByOperator() => '/os/app/settings',
             default => $this->policy->safeReturnPath($next !== '' ? $next : $intended),
         });

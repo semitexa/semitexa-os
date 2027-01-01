@@ -561,7 +561,7 @@
   "login.external.proof": "So that nobody can do it for you, enter the password of the account here.",
   "login.external.submit": "Connect",
   "login.external.no": "Not now",
-  "login.external.nothing": "There is nothing to confirm any more. If you were connecting an account, begin again.",
+  "login.external.nothing": "There is nothing to confirm here now. If an account was not connected yet, begin again.",
   "login.external.go-on": "Go on",
   "login.external.other-way": "No password? Sign in to the account here another way, and then connect.",
   "login.external.password-first": "Enter the password of the account here.",

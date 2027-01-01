@@ -91,7 +91,7 @@ final class SignInLanguageTest extends TestCase
                 ->withForm($words, 'GitHub', '/os/sign-in', 't', !$asked, $asked)->withAccounts('Anna (anna@clinic.test)', 'anna@clinic.test')
                 ->withProviders($buttons($words))->withError(null)->getRenderContext(), 'Ваш акаунт GitHub'];
         }
-        yield 'nothing to connect any more' => ['connect.html.twig', static fn (OsWords $words): array => new OsConnectResource()->withNothing($words, '/os/login')->getRenderContext(), 'Підтверджувати вже нічого. Якщо ви під’єднували акаунт, почніть спочатку.'];
+        yield 'nothing to connect any more' => ['connect.html.twig', static fn (OsWords $words): array => new OsConnectResource()->withNothing($words, '/os/login')->getRenderContext(), 'Зараз тут нічого підтверджувати. Якщо акаунт ще не під’єднано, почніть спочатку.'];
 
         foreach ([
             'an unknown application' => [[], 'Підключити «Claude»?'],

@@ -43,9 +43,12 @@ abstract class OsConnectPage extends OsExternalSignInPages
             ->withError($error === null ? null : $words->say($error, $params));
     }
 
-    /** Where they were heading when they went to the provider whose answer waits; '' from Settings, and then that is where they go back to. */
+    /**
+     * Where whoever is asked was heading; '' from Settings, and then that is where they go back to. Once nothing waits it
+     * is nobody's: the way of somebody whose sign-in has ended is not for whoever sits there next.
+     */
     protected function heading(): string
     {
-        return $this->session->getPayload(OsExternalSignInSegment::class)->getNext();
+        return $this->accounts->waiting($this->session) === null ? '' : $this->session->getPayload(OsExternalSignInSegment::class)->getAfterwards();
     }
 }

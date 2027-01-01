@@ -51,6 +51,7 @@ final class OsExternalSignInHandler extends OsExternalSignInPages implements Typ
             $user?->getId() ?? '',
             $payload->getNext() === '' ? '' : $this->policy->safeReturnPath($payload->getNext()),
             LocaleContextStore::getLocale(),
+            $this->session->getPayload(OsExternalSignInSegment::class)->getAfterwards(),
         ));
         $resource->setHeader('Cache-Control', 'no-store');
 

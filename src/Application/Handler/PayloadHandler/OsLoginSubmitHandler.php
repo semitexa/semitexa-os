@@ -137,7 +137,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
 
         $intended = $this->admins->takeIntendedPath($this->session);
 
-        if ($this->admins->isAskedToConnect($this->session)) {
+        if ($this->admins->asksToConnect($this->session, $next === $this->policy->shellPath() ? '' : $next)) {
             return $resource->setRedirect(OsExternalSignIn::PATH);
         }
 

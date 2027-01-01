@@ -21,12 +21,14 @@ final class OsConnectSubmitHandler extends OsConnectPage implements TypedHandler
             return $this->page($resource, 'os.login.refused.expired') ?? $expired();
         }
         $signedIn = $this->themselves();
-        $next = $this->heading();
+        $next = $this->heading(); // after themselves(): a sign-in that has ended takes what waited with it
         if (!$payload->isYes()) {
             $this->accounts->forget($this->session);
+            $here = $this->admins->currentHere($this->session);
 
             return $this->to($resource, match (true) {
-                $signedIn !== null => $this->policy->safeReturnPath($next),
+                $here?->isPasswordIssuedByOperator() === true => '/os/app/settings', // the one thing they can do yet
+                $here !== null => $this->policy->safeReturnPath($next),
                 $next !== '' => $this->policy->loginPath() . '?' . http_build_query(['next' => $next]),
                 default => $this->policy->loginPath(),
             });
