@@ -9,36 +9,42 @@
     <link rel="stylesheet" href="{{ asset('css/design-extras.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/tokens.css', 'os') }}">
     <link rel="stylesheet" href="{{ asset('css/login.css', 'os') }}">
+    <script src="{{ asset('js/submit-once.js', 'os') }}" defer></script>
     {{ os_theme_head() }}
 </head>
 <body class="os-login-body">
     <main class="os-login">
         <h1 class="os-login__brand">{{ brandTitle|default(os_product_name()|default('Semitexa OS')) }}</h1>
 
+        {% set asked = passwordAsked ?? true %}
         {% if step == 'closed' %}
             <p class="os-login__lede">{{ words['signup.closed'] }}</p>
             <p class="os-login__alt"><a href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% elseif step == 'sent' %}
             <p class="os-login__lede">{{ words['signup.sent'] }}</p>
-            <p class="os-login__notice">{{ words['signup.sent-note'] }}</p>
+            <p class="os-login__notice">{{ asked ? words['signup.sent-note-password'] : words['signup.sent-note'] }}</p>
             <p class="os-login__alt"><a href="{{ locale_url(loginPath) }}">{{ words['signup.back'] }}</a></p>
         {% elseif step == 'done' %}
             <p class="os-login__lede">{{ words['signup.done'] }}</p>
             <p class="os-login__alt"><a class="os-login__submit" href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% elseif step == 'confirm' %}
-            <p class="os-login__lede">{{ words['signup.confirm'] }}</p>
+            <p class="os-login__lede">{{ asked ? words['signup.confirm'] : words['signup.confirm-here'] }}</p>
+            <p class="os-login__notice">{{ asked ? words['signup.confirm-note'] : words['signup.confirm-here-note'] }}</p>
             {% if error %}<p class="os-login__error" role="alert">{{ error }}</p>{% endif %}
             <form class="os-login__form" method="post" action="{{ locale_url(action) }}" autocomplete="on">
                 <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
                 <input type="hidden" name="_csrf" value="{{ csrfToken }}">
                 <input type="hidden" name="token" value="{{ token }}">
 
+                {% if asked %}
                 <label class="os-login__label" for="os-signup-password">{{ words.password }}</label>
                 <input class="os-login__input" id="os-signup-password" type="password" name="password"
                        autocomplete="current-password" required autofocus>
+                {% endif %}
 
                 <button class="os-login__submit" type="submit">{{ words['signup.confirm-submit'] }}</button>
             </form>
+            {% if not asked and signUpPath|default('') %}<p class="os-login__alt"><a href="{{ locale_url(signUpPath) }}">{{ words['signup.confirm-not-me'] }}</a></p>{% endif %}
         {% else %}
             <p class="os-login__lede">{{ words['signup.lede'] }}</p>
             {% if error %}<p class="os-login__error" role="alert">{{ error }}</p>{% endif %}

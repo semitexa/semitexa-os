@@ -10,7 +10,11 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 ## Unreleased
 
 ### Changed
-- The pages of signing in and signing up speak the language of the person: that of the address (`/uk/os/login`), else the one they chose on the site before, else the one the site found for the request, else the first their browser asks for that the console has words in, else the site's own. On a site that has its language in the address, `/os/login` was always in the default one. `SEMITEXA_OS_LOCALE` still decides for everybody. The mail that confirms an address is in the language of the page.
+- Whoever confirms their address is signed in at once. In the browser they signed up in, the page the mailed link opens has one button, "Confirm and sign in", and asks for no password; the link works there by a secret in a cookie (`__Host-os-signup`) kept for an hour. Later, in another browser or on another device it asks for the password once, since the link alone does not show who typed it: a stranger may have signed up with that address. So it does where the browser did not say (`Sec-Fetch-Site`) that the sign-up form was sent from this host; a proxy has to let that header through. A copy of `signup.html.twig` in a project keeps working and keeps asking, though the mail says it need not; `passwordAsked` tells it when the field is not needed, and `signUpPath` where to send whoever did not sign up themselves.
+- The forms of signing up and confirming are sent once when the button is pressed twice.
+- A link that was used or has expired says so when it is opened, and not after the password was typed.
+- The forms of signing up and confirming refuse a request that the browser says came from another site, a sibling subdomain included.
+- The pages of signing in and signing up speak the language of the person: that of the address (`/uk/os/login`), else the one they chose on the site before (the `locale` cookie, where the site keeps one), else the one the site found for the request, else the first their browser asks for that the console has words in, else the site's own. On a site that has its language in the address, `/os/login` was always in the default one. `SEMITEXA_OS_LOCALE` still decides for everybody. The mail that confirms an address is in the language of the page.
 
 ## 2026.12.31.0130 — 2026-12-31
 

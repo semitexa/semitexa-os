@@ -10,6 +10,7 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Os\Application\Payload\Request\OsSignUpSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
 use Semitexa\Os\Application\Service\OsPasswordRefusal;
+use Semitexa\Os\Application\Service\OsSignUpBrowser;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\SignUpService;
 use Semitexa\Platform\User\Domain\Enum\SignUpOutcome;
@@ -19,9 +20,10 @@ use Semitexa\Platform\User\Domain\Model\SignUpResult;
  * A sign-up: a pending member of this site and a mailed link (SignUpService).
  *
  * The answer is the same for a new address, one already signed up and one
- * that has an account: "check your mail". Only what the visitor can fix
- * themselves is told: the two passwords differ, the password rule, an address
- * no mail can go to.
+ * that has an account: "check your mail", and a new secret for this browser
+ * ({@see OsSignUpBrowser}), which the link is bound to. Only what the visitor
+ * can fix themselves is told: the two passwords differ, the password rule, an
+ * address no mail can go to.
  */
 #[AsPayloadHandler(payload: OsSignUpSubmitPayload::class, resource: OsSignUpResource::class)]
 final class OsSignUpSubmitHandler extends OsSignUpPages implements TypedHandlerInterface
@@ -63,12 +65,16 @@ final class OsSignUpSubmitHandler extends OsSignUpPages implements TypedHandlerI
 
         // The mail speaks the language of this page: the request's own may be the site's default one.
         $words = OsWords::ofVisitor();
-        $result = $words->during(fn (): SignUpResult => $this->signUp->register($email, $payload->getPassword(), $site, $name));
+        $secret = $this->saysItIsFromHere() ? OsSignUpBrowser::newSecret() : '';
+        $result = $words->during(fn (): SignUpResult => $this->signUp->register($email, $payload->getPassword(), $site, $name, browser: $secret));
+        if ($result->outcome === SignUpOutcome::Accepted && $secret !== '') {
+            $this->browser()->remember($secret, $this->signUp->browserSecretSeconds());
+        }
 
         return match ($result->outcome) {
             SignUpOutcome::InvalidEmail => $form('os.login.signup.refused.address'),
             SignUpOutcome::PasswordRejected => $form(null)->withError(OsPasswordRefusal::said($payload->getPassword(), $result->passwordProblem, $words)),
-            default => $this->page($resource, OsSignUpResource::SENT, ''),
+            default => $this->page($resource, OsSignUpResource::SENT, '')->withToken('', $secret === ''),
         };
     }
 }

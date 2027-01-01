@@ -42,10 +42,19 @@ final class OsSignUpResource extends HtmlResponse implements ResourceInterface
         return $this->with('name', $name)->with('email', $email);
     }
 
-    /** The link's token, carried by the confirmation form. */
-    public function withToken(#[\SensitiveParameter] string $token): static
+    /**
+     * The link's token, carried by the confirmation form, and whether the form has to ask for the password:
+     * not in the browser the person signed up in. Once the mail is on its way: whether it will be asked for.
+     */
+    public function withToken(#[\SensitiveParameter] string $token, bool $passwordAsked = true): static
     {
-        return $this->with('token', $token);
+        return $this->with('token', $token)->with('passwordAsked', $passwordAsked);
+    }
+
+    /** Where a person goes whose address somebody else signed up with in this browser. */
+    public function withSignUp(string $path): static
+    {
+        return $this->with('signUpPath', $path);
     }
 
     public function withError(?string $error): static

@@ -6,8 +6,10 @@ namespace Semitexa\Os\Tests\Unit\Auth;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Cookie\CookieJar;
 use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\Event\EventDispatcherInterface;
+use Semitexa\Core\Exception\ServiceUnavailableException;
 use Semitexa\Core\Http\PayloadHydrator;
 use Semitexa\Core\Support\DoctorStatus;
 use Semitexa\Core\Lifecycle\CurrentRequestStore;
@@ -37,17 +39,23 @@ use Semitexa\Os\Application\Payload\Request\OsSignUpConfirmSubmitPayload;
 use Semitexa\Os\Application\Payload\Request\OsSignUpPayload;
 use Semitexa\Os\Application\Payload\Request\OsSignUpSubmitPayload;
 use Semitexa\Os\Application\Payload\Request\RegistrationUpdatePayload;
+use Semitexa\Os\Application\Payload\Session\OsActingSegment;
+use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsRegistrationDoctorCheck;
+use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
+use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\EmailVerificationTokenStore;
 use Semitexa\Platform\User\Application\Service\PasswordHasher;
 use Semitexa\Platform\User\Application\Service\PendingSignUpReaper;
+use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Application\Service\SignUpService;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Contract\SignUpMailerInterface;
@@ -81,6 +89,17 @@ final class OsSignUpTest extends TestCase
     private ?string $site = self::SITE;
     private string $verifyUrl = 'https://museum.example.test/os/signup/confirm?token={token}';
     private string $host = 'museum.example.test';
+    /** @var array<string, string> what the browser at hand keeps and sends back */
+    private array $cookies = [];
+    private ?CookieJar $jar = null;
+    /** @var array<string, string> what the browser says besides */
+    private array $headers = ['User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0', 'Sec-Fetch-Site' => 'same-origin'];
+    private WindowMode $windows = WindowMode::Web;
+    private bool $signInFails = false;
+    private bool $actsUnreadable = false;
+    private bool $lastLoginFails = false;
+    /** What a listener of the confirmation does. */
+    private ?\Closure $whenVerified = null;
 
     protected function setUp(): void
     {
@@ -190,8 +209,10 @@ final class OsSignUpTest extends TestCase
         $this->open();
         $there = $this->handler(new OsSignUpConfirmSubmitHandler(), $session)->handle($this->confirm($link, self::PASSWORD, self::formToken($session)), new OsSignUpResource());
 
-        self::assertSame('This link no longer works. Sign up again for a new one.', $there->getRenderContext()['error'] ?? null);
+        self::assertSame('This link no longer works. If you have confirmed your account already, sign in. If not, sign up again for a new link.', $there->getRenderContext()['error'] ?? null);
         self::assertSame(UserStatus::Pending, $this->rows[$anna->getId()]->getStatus());
+        $page = $this->openLink($link, $session);
+        self::assertSame([OsSignUpResource::FORM, $there->getRenderContext()['error'] ?? null], [$page->getRenderContext()['step'] ?? null, $page->getRenderContext()['error'] ?? null]);
     }
 
     #[Test]
@@ -211,7 +232,7 @@ final class OsSignUpTest extends TestCase
         self::assertNotSame('', $link);
 
         $page = $this->handler(new OsSignUpConfirmHandler(), $session)->handle($this->link($link), new OsSignUpResource());
-        self::assertSame([OsSignUpResource::CONFIRM, $link], [$page->getRenderContext()['step'] ?? null, $page->getRenderContext()['token'] ?? null]);
+        self::assertSame([OsSignUpResource::CONFIRM, $link, true], [$page->getRenderContext()['step'] ?? null, $page->getRenderContext()['token'] ?? null, $page->getRenderContext()['passwordAsked'] ?? null]);
         self::assertSame(UserStatus::Pending, $this->rows[$anna->getId()]->getStatus(), 'opening the link changes nothing');
 
         $confirm = $this->handler(new OsSignUpConfirmSubmitHandler(), $session);
@@ -219,14 +240,326 @@ final class OsSignUpTest extends TestCase
         self::assertSame('That is not the password you signed up with.', $wrong->getRenderContext()['error'] ?? null);
         self::assertSame(UserStatus::Pending, $this->rows[$anna->getId()]->getStatus());
 
+        self::assertNull($this->signedIn($session));
+
         $done = $confirm->handle($this->confirm($link, self::PASSWORD, self::formToken($session)), new OsSignUpResource());
-        self::assertSame(OsSignUpResource::DONE, $done->getRenderContext()['step'] ?? null);
+        self::assertSame('/os', $done->getRedirectUrl());
+        self::assertSame('anna@example.test', $this->signedIn($session), 'the password shows who it is as well');
         self::assertSame(UserStatus::Active, $this->rows[$anna->getId()]->getStatus());
 
-        $again = $confirm->handle($this->confirm($link, self::PASSWORD, self::formToken($session)), new OsSignUpResource());
+        $elsewhere = $this->session();
+        $again = $this->confirmLink($link, self::PASSWORD, $elsewhere);
+        self::assertNull($this->signedIn($elsewhere));
         self::assertSame(OsSignUpResource::FORM, $again->getRenderContext()['step'] ?? null);
-        self::assertSame('This link no longer works. Sign up again for a new one.', $again->getRenderContext()['error'] ?? null);
+        self::assertSame('This link no longer works. If you have confirmed your account already, sign in. If not, sign up again for a new link.', $again->getRenderContext()['error'] ?? null);
         self::assertSame(UserStatus::Active, $this->rows[$anna->getId()]->getStatus());
+    }
+
+    /** tk-signup-confirm-signs-in: whoever shows the browser they signed up in typed its password a moment ago. */
+    #[Test]
+    public function in_the_browser_they_signed_up_in_a_person_confirms_with_one_button_and_is_signed_in(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        $lines = $this->jar?->getSetCookieLines() ?? [];
+        self::assertCount(1, $lines);
+        self::assertMatchesRegularExpression('/^__Host-os-signup=[0-9a-f]{64}; Max-Age=3600; Path=\/; Secure; HttpOnly; SameSite=lax$/', $lines[0]);
+
+        $page = $this->openLink($link, $session);
+        self::assertSame([OsSignUpResource::CONFIRM, false, null], [$page->getRenderContext()['step'] ?? null, $page->getRenderContext()['passwordAsked'] ?? null, $page->getRedirectUrl()]);
+        self::assertSame(['/os/signup', 'no-store'], [$page->getRenderContext()['signUpPath'] ?? null, $page->getHeaders()['Cache-Control'] ?? null]);
+        self::assertSame([UserStatus::Pending, null], [$this->anna()->getStatus(), $this->signedIn($session)], 'opening the link changes nothing');
+
+        $before = $session->getId();
+        $done = $this->confirmLink($link, '', $session);
+
+        self::assertSame('/os', $done->getRedirectUrl());
+        self::assertSame([UserStatus::Active, 'anna@example.test'], [$this->anna()->getStatus(), $this->signedIn($session)]);
+        self::assertNotSame($before, $session->getId(), 'not under an id somebody may have planted');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32,}$/', $session->getId());
+        self::assertNotNull($this->anna()->getLastLoginAt());
+        self::assertSame(['__Host-os-signup=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=lax'], $this->keepCookies(), 'the secret is of no more use');
+
+        // The link once more is of no use to anybody.
+        $elsewhere = $this->session();
+        $dead = $this->openLink($link, $elsewhere);
+        self::assertSame([OsSignUpResource::FORM, null], [$dead->getRenderContext()['step'] ?? null, $dead->getRedirectUrl()]);
+        self::assertSame('This link no longer works. If you have confirmed your account already, sign in. If not, sign up again for a new link.', $dead->getRenderContext()['error'] ?? null);
+        self::assertSame(OsSignUpResource::FORM, $this->confirmLink($link, self::PASSWORD, $elsewhere)->getRenderContext()['step'] ?? null);
+        self::assertNull($this->signedIn($elsewhere));
+    }
+
+    /** Somebody else's console left open in this browser is not where a link that confirms nothing leads. */
+    #[Test]
+    public function a_link_that_died_meanwhile_leads_nobody_into_an_account_left_open_here(): void
+    {
+        $this->open();
+        $browser = $this->session();
+        $bob = new PlatformUser(id: 'u-bob', email: 'bob@example.test', passwordHash: 'x', tenantId: self::SITE, role: UserRole::Member);
+        $this->rows['u-bob'] = $bob;
+        $this->admins()->signIn($browser, $bob, 'Chrome');
+        self::assertSame('bob@example.test', $this->signedIn($browser));
+        $link = $this->annaSignsUp($browser);
+        $hers = $this->cookies;
+        $this->annaSignsUp($this->session()); // from elsewhere, which voids her link
+        $this->cookies = $hers;
+
+        foreach ([$this->openLink($link, $browser), $this->confirmLink($link, '', $browser)] as $dead) {
+            self::assertSame([OsSignUpResource::FORM, null], [$dead->getRenderContext()['step'] ?? null, $dead->getRedirectUrl()]);
+            self::assertSame('This link no longer works. If you have confirmed your account already, sign in. If not, sign up again for a new link.', $dead->getRenderContext()['error'] ?? null);
+        }
+        self::assertSame(UserStatus::Pending, $this->anna()->getStatus());
+
+        // A live one signs Anna in there, in Bob's place.
+        $link = $this->annaSignsUp($browser);
+        self::assertSame('/os', $this->confirmLink($link, '', $browser)->getRedirectUrl());
+        self::assertSame('anna@example.test', $this->signedIn($browser));
+    }
+
+    /** An owner acting as somebody here: the sign-in would end the act, and while it cannot be read the link is kept. */
+    #[Test]
+    public function an_act_that_cannot_be_read_leaves_the_link_to_try_again(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        $acting = $session->getPayload(OsActingSegment::class);
+        $acting->setHandle('an-act');
+        $session->setPayload($acting);
+        $this->actsUnreadable = true;
+        try {
+            $this->confirmLink($link, '', $session);
+            self::fail('the person was let in over an act nobody could read');
+        } catch (ServiceUnavailableException) {
+            self::assertSame(UserStatus::Pending, $this->anna()->getStatus());
+        }
+        $this->actsUnreadable = false;
+
+        self::assertSame('/os', $this->confirmLink($link, '', $session)->getRedirectUrl());
+    }
+
+    /** A mail read on the phone, or a link somebody else came by: it alone lets nobody in. */
+    #[Test]
+    public function in_another_browser_the_link_asks_for_the_password_and_signs_nobody_in_without(): void
+    {
+        $this->open();
+        $link = $this->annaSignsUp($this->session());
+        $secret = $this->cookies['__Host-os-signup'] ?? '';
+        self::assertNotSame('', $secret);
+        $this->cookies = [];
+        $phone = $this->session();
+
+        self::assertTrue($this->openLink($link, $phone)->getRenderContext()['passwordAsked'] ?? null);
+        foreach (['no cookie' => [], 'another secret' => ['__Host-os-signup' => str_repeat('b', 64)], 'the secret under a name a site next door may write' => ['os-signup' => $secret]] as $which => $this->cookies) {
+            $asked = $this->confirmLink($link, '', $phone);
+            self::assertSame([OsSignUpResource::CONFIRM, true, null], [$asked->getRenderContext()['step'] ?? null, $asked->getRenderContext()['passwordAsked'] ?? null, $asked->getRenderContext()['error'] ?? null], $which);
+            self::assertSame([UserStatus::Pending, null], [$this->anna()->getStatus(), $this->signedIn($phone)], $which);
+        }
+
+        self::assertSame('/os', $this->confirmLink($link, self::PASSWORD, $phone)->getRedirectUrl());
+        self::assertSame('anna@example.test', $this->signedIn($phone));
+    }
+
+    /**
+     * A stranger signs up with Anna's address and a password of theirs. The link comes to her, and she opens it in
+     * the browser she signed up in herself: confirmed, the account would be one the stranger can enter.
+     */
+    #[Test]
+    public function the_link_of_a_stranger_s_sign_up_gives_neither_of_them_an_account(): void
+    {
+        $this->open();
+        $hers = $this->session();
+        $this->annaSignsUp($hers);
+        [$herCookies, $this->cookies] = [$this->cookies, []];
+        $theirs = $this->session();
+        $link = $this->annaSignsUp($theirs);
+        $theirCookies = $this->cookies;
+        self::assertNotSame($herCookies, $theirCookies);
+
+        $this->cookies = $herCookies;
+        self::assertTrue($this->openLink($link, $hers)->getRenderContext()['passwordAsked'] ?? null);
+        $this->confirmLink($link, '', $hers);
+
+        // What the stranger has without her inbox: their browser, and the link of no one.
+        $this->cookies = $theirCookies;
+        $this->confirmLink(substr($link, 0, 43), '', $theirs);
+        $this->confirmLink($herCookies['__Host-os-signup'], '', $theirs);
+
+        self::assertSame([UserStatus::Pending, null, null], [$this->anna()->getStatus(), $this->signedIn($hers), $this->signedIn($theirs)]);
+    }
+
+    /** A site next door can plant a session cookie whose form token it knows; the browser says where a form came from. */
+    #[Test]
+    public function a_form_sent_from_another_site_signs_nobody_up_and_confirms_nothing(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        $kept = $this->cookies;
+        foreach (['cross-site', 'same-site'] as $from) {
+            $this->headers['Sec-Fetch-Site'] = $from;
+            $refused = $this->handler(new OsSignUpSubmitHandler(), $session)->handle($this->signUp('bob@example.test', self::formToken($session)), new OsSignUpResource());
+            self::assertSame([OsSignUpResource::FORM, 'This form expired. Please try again.', []], [$refused->getRenderContext()['step'] ?? null, $refused->getRenderContext()['error'] ?? null, $this->keepCookies()], $from);
+            self::assertSame('This form expired. Please try again.', $this->confirmLink($link, '', $session)->getRenderContext()['error'] ?? null, $from);
+        }
+        self::assertSame([1, UserStatus::Pending, null, $kept], [count($this->rows), $this->anna()->getStatus(), $this->signedIn($session), $this->cookies]);
+
+        // The mail is another site, and a link in it is how the page is opened at all.
+        $this->headers['Sec-Fetch-Site'] = 'cross-site';
+        self::assertFalse($this->openLink($link, $session)->getRenderContext()['passwordAsked'] ?? null);
+        // A browser that does not say is believed.
+        unset($this->headers['Sec-Fetch-Site']);
+        self::assertSame('/os', $this->confirmLink($link, '', $session)->getRedirectUrl());
+    }
+
+    /**
+     * A browser that does not say where a form came from may have sent a stranger's, with this person's address
+     * and a password of the stranger's: signed up, and the link asks for the password here as well.
+     */
+    #[Test]
+    public function a_browser_that_does_not_say_where_the_form_came_from_gets_a_link_that_asks_for_the_password(): void
+    {
+        $this->open();
+        foreach (['nothing' => null, 'empty' => '', 'no page at all' => 'none'] as $which => $says) {
+            $session = $this->session();
+            unset($this->headers['Sec-Fetch-Site']);
+            $this->headers += $says === null ? [] : ['Sec-Fetch-Site' => $says];
+            $this->mails = [];
+            $sent = $this->handler(new OsSignUpSubmitHandler(), $session)->handle($this->signUp('person' . strlen($which) . '@example.test', self::formToken($session)), new OsSignUpResource());
+            self::assertSame([OsSignUpResource::SENT, true, []], [$sent->getRenderContext()['step'] ?? null, $sent->getRenderContext()['passwordAsked'] ?? null, $this->keepCookies()], $which);
+            self::assertCount(1, $this->mails, $which);
+
+            $this->headers['Sec-Fetch-Site'] = 'same-origin';
+            $asked = $this->confirmLink($this->mails[0]['token'], '', $session);
+            self::assertSame([OsSignUpResource::CONFIRM, true, null], [$asked->getRenderContext()['step'] ?? null, $asked->getRenderContext()['passwordAsked'] ?? null, $asked->getRedirectUrl()], $which);
+            self::assertSame('/os', $this->confirmLink($this->mails[0]['token'], self::PASSWORD, $session)->getRedirectUrl(), $which);
+        }
+    }
+
+    #[Test]
+    public function a_sign_up_that_was_refused_leaves_no_cookie(): void
+    {
+        $this->open();
+        $session = $this->session();
+        foreach (['not-an-address' => self::PASSWORD, 'anna@example.test' => 'short'] as $address => $password) {
+            $payload = $this->signUp($address, self::formToken($session));
+            $payload->setPassword($password);
+            $payload->setPasswordConfirm($password);
+            $form = $this->handler(new OsSignUpSubmitHandler(), $session)->handle($payload, new OsSignUpResource());
+            self::assertSame([OsSignUpResource::FORM, []], [$form->getRenderContext()['step'] ?? null, $this->keepCookies()], $address);
+        }
+    }
+
+    /** The account is confirmed and the link spent, so the page has to say so and lead to the sign-in. */
+    #[Test]
+    public function a_sign_in_that_fails_leaves_a_confirmed_account_and_the_page_that_says_so(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        $this->signInFails = true;
+        $done = $this->confirmLink($link, '', $session);
+        $this->signInFails = false;
+
+        self::assertSame([OsSignUpResource::DONE, null], [$done->getRenderContext()['step'] ?? null, $done->getRedirectUrl()]);
+        self::assertSame([UserStatus::Active, null], [$this->anna()->getStatus(), $this->signedIn($session)]);
+    }
+
+    /** What a listener of the confirmation decided about the account holds for the sign-in after it. */
+    #[Test]
+    public function an_account_that_a_listener_kept_out_is_not_signed_in(): void
+    {
+        $this->open();
+        $kept = [
+            'switched off' => static fn (PlatformUser $anna): PlatformUser => $anna->withStatus(UserStatus::Disabled),
+            'given to another site' => static fn (PlatformUser $anna): PlatformUser => new PlatformUser(id: $anna->getId(), email: $anna->getEmail(), passwordHash: 'x', tenantId: 'clinic', role: UserRole::Member),
+        ];
+        foreach ($kept as $how => $decide) {
+            [$this->rows, $this->cookies] = [[], []];
+            $session = $this->session();
+            $link = $this->annaSignsUp($session);
+            $this->whenVerified = function () use ($decide): void {
+                $this->rows[$this->anna()->getId()] = $decide($this->anna());
+            };
+
+            $done = $this->confirmLink($link, '', $session);
+
+            self::assertSame([OsSignUpResource::DONE, null], [$done->getRenderContext()['step'] ?? null, $done->getRedirectUrl()], $how);
+            self::assertNull($this->anna()->getLastLoginAt(), $how);
+            self::assertNull($session->getPayload(OsAdminSessionSegment::class)->getUserId(), "{$how}: nor for the day it is let in again");
+        }
+    }
+
+    /** Nobody tries passwords out on a link, nor with one while the site takes no accounts. */
+    #[Test]
+    public function confirmations_are_limited_and_end_with_the_registration(): void
+    {
+        $this->open();
+        $link = $this->annaSignsUp($this->session());
+        $this->cookies = [];
+        $session = $this->session();
+        $handler = $this->handler(new OsSignUpConfirmSubmitHandler(), $session);
+        foreach (range(1, 10) as $try) {
+            self::assertSame(200, $handler->handle($this->confirm($link, "a wrong password {$try}", self::formToken($session)), new OsSignUpResource())->getStatusCode());
+        }
+        $refused = $handler->handle($this->confirm($link, self::PASSWORD, self::formToken($session)), new OsSignUpResource());
+        self::assertSame(429, $refused->getStatusCode());
+        self::assertSame(UserStatus::Pending, $this->anna()->getStatus());
+
+        $this->settings->set('os', 'registration.open', '0');
+        self::assertSame(404, $this->confirmLink($link, self::PASSWORD, $session)->getStatusCode());
+        self::assertSame(404, $this->openLink($link, $session)->getStatusCode());
+        self::assertSame(UserStatus::Pending, $this->anna()->getStatus());
+
+        $this->open();
+        self::assertSame('/os', $this->confirmLink($link, self::PASSWORD, $session)->getRedirectUrl());
+    }
+
+    /** When they signed in last is a note: the person is in without it. */
+    #[Test]
+    public function a_last_sign_in_that_cannot_be_noted_keeps_nobody_out(): void
+    {
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        $this->lastLoginFails = true;
+
+        self::assertSame('/os', $this->confirmLink($link, '', $session)->getRedirectUrl());
+        self::assertSame(['anna@example.test', null], [$this->signedIn($session), $this->anna()->getLastLoginAt()]);
+    }
+
+    /** An install that asks nobody to sign in has no sessions to give. */
+    #[Test]
+    public function where_nobody_signs_in_the_account_is_only_confirmed(): void
+    {
+        $this->open();
+        $this->windows = WindowMode::Os;
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+
+        $done = $this->confirmLink($link, '', $session);
+
+        self::assertSame([OsSignUpResource::DONE, null], [$done->getRenderContext()['step'] ?? null, $done->getRedirectUrl()]);
+        self::assertSame([UserStatus::Active, null], [$this->anna()->getStatus(), $this->signedIn($session)]);
+    }
+
+    /** A browser takes a `__Host-` cookie over https only; a local development host may be without. */
+    #[Test]
+    public function over_plain_http_on_a_development_host_the_cookie_has_a_plain_name(): void
+    {
+        $this->open();
+        $this->host = 'museum.test';
+        $this->verifyUrl = 'http://museum.test/os/signup/confirm?token={token}';
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+
+        self::assertSame(['os-signup'], array_keys($this->cookies));
+        unset($this->headers['Sec-Fetch-Site']); // no browser says it there
+        $link = $this->annaSignsUp($session);
+        self::assertSame('/os', $this->confirmLink($link, '', $session)->getRedirectUrl());
+        $this->keepCookies();
+        self::assertSame([], $this->cookies);
     }
 
     /** On a site whose default language is another: the page is in the person's, and so is what it mails. */
@@ -245,6 +578,7 @@ final class OsSignUpTest extends TestCase
         try {
             putenv('SEMITEXA_OS_LOCALE');
             Translator::setPackageLocaleDirs(['os' => dirname(__DIR__, 3) . '/src/Application/View/locales']);
+            LocaleContextStore::setDefaultLocale('en');
             LocaleContextStore::setLocale('en');
             CurrentRequestStore::set(new Request('POST', '/os/signup', ['Accept-Language' => 'uk-UA,uk;q=0.9'], [], [], [], []));
             $handler = $this->handler(new OsSignUpSubmitHandler(), $session);
@@ -279,6 +613,10 @@ final class OsSignUpTest extends TestCase
 
         $existing = $handler->handle($this->signUp('bob@example.test', $token, 'Bob'), new OsSignUpResource());
         $new = $handler->handle($this->signUp('cleo@example.test', $token, 'Bob'), new OsSignUpResource());
+        [$ofExisting, $ofNew] = $this->jar?->getSetCookieLines() ?? [];
+        self::assertNotSame($ofExisting, $ofNew);
+        $shape = static fn (string $line): string => (string) preg_replace('/=[0-9a-f]{64};/', '=<secret>;', $line);
+        self::assertSame($shape($ofExisting), $shape($ofNew), 'the cookie does not tell either');
 
         self::assertSame(OsSignUpResource::SENT, $new->getRenderContext()['step'] ?? null);
         self::assertSame(
@@ -482,16 +820,21 @@ final class OsSignUpTest extends TestCase
     private function handler(object $handler, Session $session): object
     {
         $policy = new OsAuthPolicy();
-        self::set($policy, 'authFlag', 'required');
+        self::set($policy, 'authFlag', $this->windows === WindowMode::Web ? 'required' : 'off');
+        self::set($policy, 'windowMode', $this->windows);
         $storage = new RateLimitStorage();
         $storage->use(new InMemoryRateLimitStore());
         $limiter = new RateLimiter();
         self::set($limiter, 'storage', $storage);
         self::set($limiter, 'request', new Request('POST', '/os/signup', [], [], [], ['remote_addr' => '203.0.113.7'], []));
-        $wiring = ['session' => $session, 'registration' => $this->registration(), 'policy' => $policy, 'limiter' => $limiter];
-        if (property_exists($handler, 'signUp')) {
-            $wiring['signUp'] = $this->signUpService();
-        }
+        $request = new Request('POST', '/os/signup', $this->headers, [], [], [], $this->cookies);
+        $this->jar = new CookieJar($request);
+        $wiring = ['session' => $session, 'registration' => $this->registration(), 'policy' => $policy, 'limiter' => $limiter, 'request' => $request, 'cookies' => $this->jar];
+        $wiring += array_filter(
+            ['signUp' => $this->signUpService(), 'admins' => $this->admins(), 'users' => $this->users()],
+            static fn (string $property): bool => property_exists($handler, $property),
+            ARRAY_FILTER_USE_KEY,
+        );
         foreach ($wiring as $property => $value) {
             self::set($handler, $property, $value);
         }
@@ -499,15 +842,90 @@ final class OsSignUpTest extends TestCase
         return $handler;
     }
 
+    private function admins(): OsAdminSession
+    {
+        $admins = new OsAdminSession();
+        $preferences = new OsPreferences();
+        self::set($preferences, 'settings', $this->settings);
+        self::set($admins, 'preferences', $preferences);
+        self::set($admins, 'users', $this->users());
+        self::set($admins, 'tenants', $this->tenants());
+        if ($this->signInFails) {
+            $registry = new SignInRegistry();
+            self::set($registry, 'orm', $this->orm); // without its table
+            self::set($admins, 'signIns', $registry);
+        }
+
+        if ($this->actsUnreadable) {
+            self::set($admins, 'acts', new ActingAsUser()); // without a store to read
+        }
+
+        return $admins;
+    }
+
+    /** The browser takes the cookies of the last answer, as it would: an ended one goes. @return list<string> their lines */
+    private function keepCookies(): array
+    {
+        $lines = $this->jar?->getSetCookieLines() ?? [];
+        foreach ($lines as $line) {
+            [$name, $value] = explode('=', explode(';', $line)[0], 2);
+            $this->cookies[$name] = $value;
+            if (str_contains($line, 'Max-Age=0')) {
+                unset($this->cookies[$name]);
+            }
+        }
+
+        return $lines;
+    }
+
+    /** Anna signs up in the browser at hand. @return string the link's token */
+    private function annaSignsUp(Session $session): string
+    {
+        $sent = $this->handler(new OsSignUpSubmitHandler(), $session)->handle($this->signUp('anna@example.test', self::formToken($session)), new OsSignUpResource());
+        self::assertSame([OsSignUpResource::SENT, false], [$sent->getRenderContext()['step'] ?? null, $sent->getRenderContext()['passwordAsked'] ?? null]);
+        $this->keepCookies();
+
+        return $this->mails[array_key_last($this->mails)]['token'];
+    }
+
+    private function openLink(string $link, Session $session): OsSignUpResource
+    {
+        return $this->handler(new OsSignUpConfirmHandler(), $session)->handle($this->link($link), new OsSignUpResource());
+    }
+
+    private function confirmLink(string $link, string $password, Session $session): OsSignUpResource
+    {
+        return $this->handler(new OsSignUpConfirmSubmitHandler(), $session)->handle($this->confirm($link, $password, self::formToken($session)), new OsSignUpResource());
+    }
+
+    private function signedIn(Session $session): ?string
+    {
+        return $this->admins()->currentHere($session)?->getEmail();
+    }
+
+    private function anna(): PlatformUser
+    {
+        $anna = array_values(array_filter($this->rows, static fn (PlatformUser $user): bool => $user->getEmail() === 'anna@example.test'));
+        self::assertCount(1, $anna);
+
+        return $anna[0];
+    }
+
     private function registration(): OsRegistration
     {
         $registration = new OsRegistration();
-        $site = $this->site;
         self::set($registration, 'settings', $this->settings);
         self::set($registration, 'verifyUrl', $this->verifyUrl);
         self::set($registration, 'request', new Request('GET', '/os/signup', ['Host' => $this->host], [], [], [], []));
         self::set($registration, 'signUp', $this->signUpService());
-        self::set($registration, 'tenants', new class ($site) implements TenantContextStoreInterface {
+        self::set($registration, 'tenants', $this->tenants());
+
+        return $registration;
+    }
+
+    private function tenants(): TenantContextStoreInterface
+    {
+        return new class ($this->site) implements TenantContextStoreInterface {
             public function __construct(private ?string $site) {}
             public function get(): TenantContextInterface { return $this->tryGet(); }
             public function tryGet(): TenantContextInterface
@@ -524,9 +942,7 @@ final class OsSignUpTest extends TestCase
             }
             public function set(TenantContextInterface $context): void {}
             public function clear(): void {}
-        });
-
-        return $registration;
+        };
     }
 
     private function signUpService(): SignUpService
@@ -563,10 +979,11 @@ final class OsSignUpTest extends TestCase
         self::set($service, 'reaper', new class () extends PendingSignUpReaper {
             public function reap(\DateTimeImmutable $now): int { return 0; }
         });
-        self::set($service, 'events', new class () implements EventDispatcherInterface {
+        self::set($service, 'events', new class ($this->whenVerified) implements EventDispatcherInterface {
+            public function __construct(private ?\Closure $whenVerified) {}
             /** @param array<string, mixed> $payload */
             public function create(string $eventClass, array $payload): object { throw new \LogicException('not used'); }
-            public function dispatch(object $event): void {}
+            public function dispatch(object $event): void { ($this->whenVerified ?? static fn () => null)(); }
             public function addPostDispatchHook(callable $hook): void {}
         });
         self::set($service, 'logger', new class () implements LoggerInterface {
@@ -586,9 +1003,9 @@ final class OsSignUpTest extends TestCase
 
     private function users(): PlatformUserRepositoryInterface
     {
-        return new class ($this->rows) implements PlatformUserRepositoryInterface {
+        return new class ($this->rows, $this->lastLoginFails) implements PlatformUserRepositoryInterface {
             /** @param array<string, PlatformUser> $rows */
-            public function __construct(private array &$rows) {}
+            public function __construct(private array &$rows, private bool $lastLoginFails) {}
             public function findById(string $id): ?PlatformUser { return $this->rows[$id] ?? null; }
             public function findByEmail(string $email, ?string $tenantId = null): ?PlatformUser
             {
@@ -602,7 +1019,13 @@ final class OsSignUpTest extends TestCase
             }
             public function findAll(?string $tenantId = null, bool $includeDisabled = false): array { return array_values($this->rows); }
             public function save(PlatformUser $user): void { $this->rows[$user->getId()] = $user; }
-            public function update(PlatformUser $user): void { $this->rows[$user->getId()] = $user; }
+            public function update(PlatformUser $user): void
+            {
+                if ($this->lastLoginFails && $user->getLastLoginAt() !== null) {
+                    throw new \RuntimeException('the row is locked');
+                }
+                $this->rows[$user->getId()] = $user;
+            }
             public function delete(string $id): void { unset($this->rows[$id]); }
         };
     }

@@ -6,12 +6,16 @@ namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Cookie\CookieJarInterface;
 use Semitexa\Core\Csrf\CsrfToken;
+use Semitexa\Core\Locale\LocaleSwitch;
 use Semitexa\Core\RateLimit\RateLimiter;
+use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsRegistration;
+use Semitexa\Os\Application\Service\OsSignUpBrowser;
 use Semitexa\Os\Application\Service\OsWords;
 
 /**
@@ -43,6 +47,13 @@ abstract class OsSignUpPages
     #[InjectAsMutable]
     protected RateLimiter $limiter;
 
+    /** Read for who started the request, and for the name of a sign-in's client. */
+    #[InjectAsMutable]
+    protected Request $request;
+
+    #[InjectAsMutable]
+    protected CookieJarInterface $cookies;
+
     /** The answer while this site has not opened registration: no page, as if there were none. */
     protected function closed(OsSignUpResource $resource): OsSignUpResource
     {
@@ -70,11 +81,43 @@ abstract class OsSignUpPages
             ->withError($error === null ? null : $words->say($error, $params));
     }
 
+    /**
+     * For whoever brings a link that confirms nothing: the sign-up form again. Also where somebody is signed in:
+     * led to the console, a person could take another's account, left open in this browser, for their own.
+     */
+    protected function deadLink(OsSignUpResource $resource): OsSignUpResource
+    {
+        return $this
+            ->page($resource, OsSignUpResource::FORM, $this->registration->signUpPath(), 'os.login.signup.refused.dead-link')
+            ->withTyped('', '');
+    }
+
+    /**
+     * The form was sent from a page of this host, by this session. The token alone does not say so where a
+     * site next door can plant a session cookie whose token it knows: sent from there, a sign-up with this
+     * person's address and a password of the sender's would be bound to this browser.
+     */
     protected function csrfHolds(string $submitted): bool
     {
         $expected = $this->csrfToken();
 
-        return $expected !== '' && $submitted !== '' && hash_equals($expected, $submitted);
+        return $expected !== '' && $submitted !== '' && hash_equals($expected, $submitted)
+            && !LocaleSwitch::startedElsewhere($this->request->getHeader('Sec-Fetch-Site'));
+    }
+
+    /**
+     * Whether the browser itself says that the form was sent from this host. One that says nothing (an old one,
+     * or a proxy takes the header away) may sign up, and gets no link bound to it: that could be a sign-up of
+     * the sender's. Over plain http, on a development host, no browser says it.
+     */
+    protected function saysItIsFromHere(): bool
+    {
+        return $this->registration->isLinkPlainHttp() || $this->request->getHeader('Sec-Fetch-Site') === 'same-origin';
+    }
+
+    protected function browser(): OsSignUpBrowser
+    {
+        return new OsSignUpBrowser($this->cookies, $this->registration->isLinkPlainHttp());
     }
 
     /**

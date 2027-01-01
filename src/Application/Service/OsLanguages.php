@@ -68,7 +68,7 @@ final class OsLanguages
 
     /**
      * The language of a person nobody knows yet, as a bare one: that of the address they opened, else
-     * the one they chose here before (the locale cookie, which the language switcher writes), else
+     * the one they chose here before (the `locale` cookie, where the site keeps one), else
      * another than the default that the site found for this request, else the first their browser asks
      * for that the console has, else the site's own.
      *
@@ -94,7 +94,8 @@ final class OsLanguages
         $found = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale()) && self::hasWords($ofRequest);
         $cookie = $request->getCookie(CookieLocaleResolver::DEFAULT_COOKIE_NAME);
         $preferred = ($cookie === '' ? null : self::listed($cookie))
-            ?? ($found ? $ofRequest : new HeaderLocaleResolver($available)->resolve($request));
+            // The bare ones too: `en-US` and `en` are English where the site has `en-GB`.
+            ?? ($found ? $ofRequest : new HeaderLocaleResolver([...$available, ...array_map(OsPreferences::canonicalLanguage(...), $available)])->resolve($request));
 
         return $preferred === null ? $ofRequest : OsPreferences::canonicalLanguage($preferred);
     }
