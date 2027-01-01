@@ -68,12 +68,15 @@ final class OsLanguages
 
     /**
      * The language of a person nobody knows yet, as a bare one: that of the address they opened, else
-     * the one they chose here before (the locale cookie), else the first their browser asks for that
-     * the console has, else the site's own.
+     * the one they chose here before (the locale cookie, which the language switcher writes), else
+     * another than the default that the site found for this request, else the first their browser asks
+     * for that the console has, else the site's own.
      *
      * A site that carries its language in the address reads one without it as the default language,
      * whatever the browser asks for: one address, one language, for the pages it publishes. Whoever is
-     * led to sign in has chosen no address, and read the default language there.
+     * led to sign in has chosen no address, and read the default language there. The default one in the
+     * address (`/en/os/login`) is seen here with LOCALE_REDIRECT_DEFAULT off only: with it on, such an
+     * address is sent to the one without before any page is asked.
      */
     public static function ofVisitor(?Request $request): string
     {
@@ -82,13 +85,16 @@ final class OsLanguages
             return $ofRequest;
         }
         $available = self::available();
-        $chosen = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale())
-            || (LocaleContextStore::isUrlPrefixEnabled() && self::inAddress($request->getServedPath(), $available));
-        if ($chosen && self::hasWords($ofRequest)) {
+        if ($available === []) {
+            return $ofRequest;
+        }
+        $found = $ofRequest !== OsPreferences::canonicalLanguage(LocaleContextStore::getDefaultLocale()) && self::hasWords($ofRequest);
+        if (LocaleContextStore::isUrlPrefixEnabled() && ($found || self::inAddress($request->getServedPath(), $available))) {
             return $ofRequest;
         }
         $cookie = $request->getCookie(CookieLocaleResolver::DEFAULT_COOKIE_NAME);
-        $preferred = ($cookie === '' ? null : self::listed($cookie)) ?? new HeaderLocaleResolver($available)->resolve($request);
+        $preferred = ($cookie === '' ? null : self::listed($cookie))
+            ?? ($found ? $ofRequest : new HeaderLocaleResolver($available)->resolve($request));
 
         return $preferred === null ? $ofRequest : OsPreferences::canonicalLanguage($preferred);
     }

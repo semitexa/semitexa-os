@@ -236,7 +236,12 @@ final class OsSignUpTest extends TestCase
         $this->open();
         $this->rows['u-bob'] = new PlatformUser(id: 'u-bob', email: 'bob@example.test', passwordHash: 'x', tenantId: self::SITE, role: UserRole::Member);
         $session = $this->session();
-        [$locale, $override, $translator] = [LocaleContextStore::getLocale(), getenv('SEMITEXA_OS_LOCALE'), new \ReflectionClass(Translator::class)->getStaticProperties()];
+        // One for the process each: they go back as they were, unset included.
+        $shared = [];
+        foreach ([Translator::class, LocaleContextStore::class] as $class) {
+            $shared[$class] = new \ReflectionClass($class)->getStaticProperties();
+        }
+        [$request, $override] = [CurrentRequestStore::get(), getenv('SEMITEXA_OS_LOCALE')];
         try {
             putenv('SEMITEXA_OS_LOCALE');
             Translator::setPackageLocaleDirs(['os' => dirname(__DIR__, 3) . '/src/Application/View/locales']);
@@ -253,11 +258,12 @@ final class OsSignUpTest extends TestCase
             self::assertSame(['uk', 'uk'], $this->mailedIn);
             self::assertSame('en', LocaleContextStore::getLocale(), 'the request goes on in its own');
         } finally {
-            CurrentRequestStore::clear();
-            LocaleContextStore::setLocale($locale);
+            $request === null ? CurrentRequestStore::clear() : CurrentRequestStore::set($request);
             putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
-            foreach ($translator as $property => $value) {
-                new \ReflectionProperty(Translator::class, $property)->setValue(null, $value);
+            foreach ($shared as $class => $properties) {
+                foreach ($properties as $property => $value) {
+                    new \ReflectionProperty($class, $property)->setValue(null, $value);
+                }
             }
         }
     }

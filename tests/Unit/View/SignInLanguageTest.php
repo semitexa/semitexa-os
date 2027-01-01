@@ -158,7 +158,23 @@ final class SignInLanguageTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string, string, array<string, string>, array<string, string>, string, string}> */
+    /** @return array{?Request, array<string, mixed>} what is one for the process, as it is now, unset included */
+    private static function state(): array
+    {
+        return [CurrentRequestStore::get(), new \ReflectionClass(LocaleContextStore::class)->getStaticProperties()];
+    }
+
+    /** @param array{?Request, array<string, mixed>} $state */
+    private static function putBack(array $state): void
+    {
+        [$request, $locale] = $state;
+        $request === null ? CurrentRequestStore::clear() : CurrentRequestStore::set($request);
+        foreach ($locale as $property => $value) {
+            new \ReflectionProperty(LocaleContextStore::class, $property)->setValue(null, $value);
+        }
+    }
+
+    /** @return iterable<string, array{0: string, 1: string, 2: array<string, string>, 3: array<string, string>, 4: string, 5: string, 6?: bool}> */
     public static function visitors(): iterable
     {
         $header = static fn (string $accept): array => ['Accept-Language' => $accept];
@@ -172,6 +188,8 @@ final class SignInLanguageTest extends TestCase
         yield 'nor did the site find it' => ['de', '/os/login', $header('de,uk;q=0.8'), [], 'uk', 'en'];
         yield 'none of theirs' => ['en', '/os/login', $header('fr'), [], 'en', 'en'];
         yield 'the browser says nothing, on a site in Ukrainian' => ['uk', '/os/login', [], [], 'uk', 'uk'];
+        yield 'no language in addresses: the one chosen before, over what the site took from the browser' => ['uk', '/os/login', $header('uk'), ['locale' => 'en'], 'en', 'en', false];
+        yield 'no language in addresses: what the site found another way, over the browser' => ['uk', '/os/login', $header('en'), [], 'uk', 'en', false];
         yield 'English asked for on a site in Ukrainian' => ['uk', '/os/login', $header('en-GB,en;q=0.9'), [], 'en', 'uk'];
     }
 
@@ -181,15 +199,15 @@ final class SignInLanguageTest extends TestCase
      */
     #[Test]
     #[DataProvider('visitors')]
-    public function a_visitor_is_spoken_to_in_their_own_language(string $ofRequest, string $path, array $headers, array $cookies, string $spoken, string $default): void
+    public function a_visitor_is_spoken_to_in_their_own_language(string $ofRequest, string $path, array $headers, array $cookies, string $spoken, string $default, bool $inAddress = true): void
     {
-        $supported = LocaleContextStore::getSupportedLocales();
+        $before = self::state();
         $override = getenv('SEMITEXA_OS_LOCALE');
         try {
             putenv('SEMITEXA_OS_LOCALE');
             LocaleContextStore::setSupportedLocales(['en', 'uk', 'de']);
             LocaleContextStore::setDefaultLocale($default);
-            LocaleContextStore::setUrlPrefixEnabled(true);
+            LocaleContextStore::setUrlPrefixEnabled($inAddress);
             LocaleContextStore::setLocale($ofRequest);
             // As a handler gets it: the language is taken off the path for the router, the address keeps it.
             CurrentRequestStore::set(new Request('GET', '/os/login', $headers, [], [], ['request_uri' => $path], $cookies));
@@ -205,11 +223,16 @@ final class SignInLanguageTest extends TestCase
             LocaleContextStore::setSupportedLocales([$default]);
             LocaleContextStore::setLocale($default);
             self::assertSame($default, OsWords::ofVisitor()->lang(), 'the site has one language');
+
+            // None of the site's has words: as every other page, in the language it falls back to.
+            LocaleContextStore::setSupportedLocales(['fr']);
+            LocaleContextStore::setDefaultLocale('fr');
+            LocaleContextStore::setLocale('fr');
+            LocaleContextStore::setFallbackLocale('uk');
+            CurrentRequestStore::set(new Request('GET', '/os/login', ['Accept-Language' => 'en'], [], [], [], []));
+            self::assertSame('uk', OsWords::ofVisitor()->lang());
         } finally {
-            CurrentRequestStore::clear();
-            LocaleContextStore::setSupportedLocales($supported);
-            LocaleContextStore::setDefaultLocale('en');
-            LocaleContextStore::setUrlPrefixEnabled(false);
+            self::putBack($before);
             putenv($override === false ? 'SEMITEXA_OS_LOCALE' : "SEMITEXA_OS_LOCALE={$override}");
         }
     }
