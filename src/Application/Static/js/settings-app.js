@@ -256,4 +256,8 @@ function takesBack(list, button, attribute, url, words){
   });
 }
 takesBack('#tokens','.revoke-token','data-token','/os/tokens/revoke',{done:say('revoked'),failed:say('token-not-revoked'),unknown:say('token-revoke-unknown')});
+// They have just come back from a provider: what came of it is further down than the window shows.
+var cameOf=document.getElementById('ways-said');
+if(cameOf){ scrollTo(0,cameOf.getBoundingClientRect().top+scrollY-innerHeight/2); } // not scrollIntoView(): it moves the desktop around this window too
+takesBack('#ways','.end-way','data-way','/os/sign-in/end',{done:say('ended'),failed:say('way-not-ended'),unknown:say('way-end-unknown')});
 takesBack('#connected','.end-connection','data-connection','/os/agent/end',{done:say('ended'),failed:say('connection-not-ended'),unknown:say('connection-end-unknown')});

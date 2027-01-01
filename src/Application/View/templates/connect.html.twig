@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="{{ lang|default('en') }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="same-origin">
+    <title>{{ os_product_name()|default('Semitexa OS') }} — {{ words['external.page'] }}</title>
+    <link rel="stylesheet" href="{{ asset('css/design-extras.css', 'os') }}">
+    <link rel="stylesheet" href="{{ asset('css/tokens.css', 'os') }}">
+    <link rel="stylesheet" href="{{ asset('css/login.css', 'os') }}">
+    <script src="{{ asset('js/submit-once.js', 'os') }}" defer></script>
+    {{ os_theme_head() }}
+</head>
+<body class="os-login-body">
+    <main class="os-login">
+        <h1 class="os-login__brand">{{ os_product_name()|default('Semitexa OS') }}</h1>
+        {% if goOn is defined %}
+        <p class="os-login__lede">{{ words['external.nothing'] }}</p>
+        <p class="os-login__alt"><a href="{{ locale_url(goOn) }}">{{ words['external.go-on'] }}</a></p>
+        {% else %}
+        <p class="os-login__lede">{{ words['external.lede'] }}</p>
+
+        <dl class="os-login__pair">
+            <dt>{{ words['external.theirs'] }}</dt>
+            <dd>{{ theirs }}</dd>
+            <dt>{{ words['external.here'] }}</dt>
+            <dd>{{ here }}</dd>
+        </dl>
+        <p class="os-login__notice">{{ words['external.note'] }}{% if passwordAsked %} {{ words['external.proof'] }}{% endif %}</p>
+        {% if error %}<p class="os-login__error" role="alert">{{ error }}</p>{% endif %}
+
+        {% if proven or passwordAsked %}
+        <form class="os-login__form" method="post" action="{{ locale_url(action) }}" autocomplete="on">
+            <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+            <input type="hidden" name="answer" value="yes">
+            {% if passwordAsked %}
+            <input type="text" name="username" value="{{ here }}" autocomplete="username" hidden>
+            <label class="os-login__label" for="os-connect-password">{{ words.password }}</label>
+            <input class="os-login__input" id="os-connect-password" type="password" name="password"
+                   autocomplete="current-password" required autofocus>
+            {% endif %}
+            <button class="os-login__submit" type="submit">{{ words['external.submit'] }}</button>
+        </form>
+        {% endif %}
+        <form class="os-login__form" method="post" action="{{ locale_url(action) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrfToken }}">
+            <input type="hidden" name="_csrf" value="{{ csrfToken }}">
+            <input type="hidden" name="answer" value="no">
+            <button class="os-login__submit os-login__submit--quiet" type="submit">{{ words['external.no'] }}</button>
+        </form>
+        {% if providers|default([]) %}
+            <p class="os-login__alt">{{ words['external.other-way'] }}</p>
+            {% include '@project-layouts-Os/sign-in-providers.html.twig' with { afterForm: false } %}
+        {% endif %}
+        {% endif %}
+    </main>
+</body>
+</html>

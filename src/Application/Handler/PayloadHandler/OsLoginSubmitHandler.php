@@ -18,6 +18,7 @@ use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsExternalSignIn;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
@@ -74,9 +75,13 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
     #[InjectAsReadonly(optional: true)]
     protected TenantContextStoreInterface $tenants;
 
-    /** @var list<array{int, int}> failures allowed per client address: [count, seconds] */
-    private const FAILURE_LIMITS = [[10, 60], [50, 3600]];
+    /** What counts failed sign-ins per client address, and how many it allows: [count, seconds]. */
+    public const string FAILURES = 'os-login-failures';
+    public const array FAILURE_LIMITS = [[10, 60], [50, 3600]];
 
+    /** Unset where the handler is built by hand (tests): no button of a provider then. */
+    #[InjectAsMutable]
+    protected OsExternalSignIn $external;
 
     public function handle(OsLoginSubmitPayload $payload, OsLoginResource $resource): OsLoginResource
     {
@@ -99,7 +104,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
         // failures count.
         $taken = [];
         foreach (isset($this->limiter) ? self::FAILURE_LIMITS : [] as [$limit, $seconds]) {
-            $decision = $this->limiter->attempt('os-login-failures', $limit, $seconds);
+            $decision = $this->limiter->attempt(self::FAILURES, $limit, $seconds);
             if (!$decision->allowed) {
                 foreach ($taken as $earlier) {
                     $this->limiter->release($earlier);
@@ -128,9 +133,13 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
             $this->limiter->release($decision);
         }
 
-        $this->admins->signIn($this->session, $attempt->user, OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null));
+        $this->admins->signIn($this->session, $attempt->user, OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null), withPassword: true);
 
         $intended = $this->admins->takeIntendedPath($this->session);
+
+        if ($this->admins->isAskedToConnect($this->session)) {
+            return $resource->setRedirect(OsExternalSignIn::PATH);
+        }
 
         // Land where the one thing they can do is: sending them to wherever they
         // were headed would show a console that refuses everything, which reads
@@ -160,6 +169,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
             ->withEmail($email)
             ->withError($words->say($error, $params))
             ->withNotice(null)
+            ->withProviders(isset($this->external) ? $this->external->buttons($words, $next === $this->policy->shellPath() ? '' : $next) : [])
             ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 

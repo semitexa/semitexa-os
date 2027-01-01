@@ -37,6 +37,11 @@ final class OsGuardedSurfaceTest extends TestCase
         // An owner's one-time link to a user's site, where they are nobody yet, and the way back.
         'ActEnterPayload.php',
         'ActLeavePayload.php',
+        // Signing in through a provider: whoever comes has no session yet, and the page that asks shows only what waits in this browser.
+        'OsConnectPayload.php',
+        'OsConnectSubmitPayload.php',
+        'OsExternalSignInCallbackPayload.php',
+        'OsExternalSignInPayload.php',
         'OsLoginPayload.php',
         'OsLoginSubmitPayload.php',
         'OsLogoutPayload.php',

@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Payload\Session\OsActingSegment;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
+use Semitexa\Platform\User\Application\Service\ExternalAccounts;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\SignInState;
@@ -37,7 +38,7 @@ use Semitexa\Platform\User\Domain\Service\SiteAccess;
 final class OsAdminSession
 {
     /** Set only by a test; production builds it lazily. */
-    private ?OsPreferences $preferences = null;
+    protected ?OsPreferences $preferences = null;
 
     #[InjectAsReadonly]
     protected PlatformUserRepositoryInterface $users;
@@ -57,6 +58,10 @@ final class OsAdminSession
     /** Owners acting as users. Unset where the service is built by hand (tests): nobody acts then. */
     #[InjectAsReadonly]
     protected ActingAsUser $acts;
+
+    /** Providers' accounts waiting to be connected. Unset where the service is built by hand (tests): none waits then. */
+    #[InjectAsReadonly]
+    protected ExternalAccounts $external;
 
     /** The signed-in admin, or the user an owner is acting as here; null when nobody is. */
     public function current(?SessionInterface $session): ?PlatformUser
@@ -202,8 +207,7 @@ final class OsAdminSession
             // password since (changed or reset, possibly by someone who
             // suspected this very session): drop the session rather than carry
             // an identity the store no longer stands behind.
-            $segment->signOut();
-            $session->setPayload($segment);
+            $this->drop($session, $segment);
 
             return null;
         }
@@ -238,19 +242,27 @@ final class OsAdminSession
             // on its next request was tried: two first requests at once each minted one, the
             // session kept either, and ending the row the account saw left the other one in
             // (review, os#59). One more sign-in per session at the deploy is the price.
-            $segment->signOut();
-            $session->setPayload($segment);
+            $this->drop($session, $segment);
 
             return false;
         }
 
         $state = $this->signIns->check($handle, $user, self::lifetimeSeconds(), $now);
         if ($state === SignInState::None) {
-            $segment->signOut();
-            $session->setPayload($segment);
+            $this->drop($session, $segment);
         }
 
         return $state === SignInState::Live;
+    }
+
+    /** The sign-in is over, and what waited to be connected to that account with it: whoever sits here next has not begun it. */
+    private function drop(SessionInterface $session, OsAdminSessionSegment $segment): void
+    {
+        $segment->signOut();
+        $session->setPayload($segment);
+        if (isset($this->external)) {
+            $this->external->forget($session);
+        }
     }
 
     /** How long a session lives unseen: the session cookie's own lifetime. */
@@ -305,8 +317,11 @@ final class OsAdminSession
      * a row already moved to this password (the password change's keepOnly()): the session goes
      * on under it rather than as a new sign-in. A registry that cannot be written refuses the
      * sign-in (it throws), since a session without a row could never be ended.
+     *
+     * $withPassword: they have just given the account's password, which also answers for a provider's account that
+     * waits to be connected to it ({@see ExternalAccounts::proven()}).
      */
-    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null): void
+    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null, bool $withPassword = false): void
     {
         // Whoever signs in here is themselves: an act under way in this session is over.
         $this->endAct($session);
@@ -333,8 +348,17 @@ final class OsAdminSession
         $segment->signIn($user->getId(), null, $user->getCredentialVersion());
         $segment->setSignInHandle($handle);
         $session->setPayload($segment);
+        if (isset($this->external)) {
+            $withPassword ? $this->external->proven($session, $user) : $this->external->arrived($session, $user);
+        }
 
         $this->seedUserName($user);
+    }
+
+    /** Whether somebody who has just signed in is to be asked about a provider's account first ({@see OsExternalSignIn::PATH}). */
+    public function isAskedToConnect(SessionInterface $session): bool
+    {
+        return isset($this->external) && $this->external->waiting($session) !== null;
     }
 
     /**
@@ -380,8 +404,11 @@ final class OsAdminSession
         }
         $segment->signOut();
         $session->setPayload($segment);
-        // An application asked this person, not whoever signs in here next.
+        // An application asked this person, not whoever signs in here next. So did the page that connects a provider's account.
         $session->setPayload(new OsAgentRequestSegment());
+        if (isset($this->external)) {
+            $this->external->forget($session);
+        }
         $session->regenerate();
     }
 
