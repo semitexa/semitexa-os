@@ -37,12 +37,12 @@ final class SignInLanguageTest extends TestCase
     /** @var array<string, mixed> the translator is one for the process: what others registered goes back */
     private array $translatorBefore = [];
 
-    /** And its language: Translator::reset() makes it English. */
-    private string $localeBefore = '';
+    /** @var array{?Request, array<string, mixed>} and the request with its language: Translator::reset() makes it English */
+    private array $stateBefore = [null, []];
 
     protected function setUp(): void
     {
-        $this->localeBefore = LocaleContextStore::getLocale();
+        $this->stateBefore = self::state();
         $this->translatorBefore = (new \ReflectionClass(Translator::class))->getStaticProperties();
         Translator::setPackageLocaleDirs([]);
         Translator::reset();
@@ -59,7 +59,7 @@ final class SignInLanguageTest extends TestCase
         foreach ($this->translatorBefore as $property => $value) {
             (new \ReflectionProperty(Translator::class, $property))->setValue(null, $value);
         }
-        LocaleContextStore::setLocale($this->localeBefore);
+        self::putBack($this->stateBefore);
     }
 
     /** @return iterable<string, array{string, \Closure(OsWords): array<string, mixed>, string}> the template, what it is given, a sentence of it */
@@ -225,6 +225,13 @@ final class SignInLanguageTest extends TestCase
             LocaleContextStore::setSupportedLocales([$default]);
             LocaleContextStore::setLocale($default);
             self::assertSame($default, OsWords::ofVisitor()->lang(), 'the site has one language');
+
+            // English is one of the site's by its region: a browser that asks for any English gets it.
+            LocaleContextStore::setSupportedLocales(['uk', 'en-GB']);
+            LocaleContextStore::setDefaultLocale('uk');
+            LocaleContextStore::setLocale('uk');
+            CurrentRequestStore::set(new Request('GET', '/os/login', ['Accept-Language' => 'en-US,en;q=0.9'], [], [], [], []));
+            self::assertSame('en', OsWords::ofVisitor()->lang());
 
             // None of the site's has words: as every other page, in the language it falls back to.
             LocaleContextStore::setSupportedLocales(['fr']);

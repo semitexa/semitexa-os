@@ -182,6 +182,15 @@ class OsRegistration
         return is_string($host) && $host !== '' ? strtolower($host) : null;
     }
 
+    /**
+     * Whether the mailed links are plain http: only a local development host opens registration with
+     * such ones. A project's own mailer, whose links nobody here knows, counts as https.
+     */
+    public function isLinkPlainHttp(): bool
+    {
+        return strtolower((string) parse_url($this->verifyUrl, PHP_URL_SCHEME)) === 'http';
+    }
+
     private function linkComesBackHere(): bool
     {
         $link = $this->linkHost();
