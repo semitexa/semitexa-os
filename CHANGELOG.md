@@ -30,6 +30,7 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 
 ### Fixed
 - Whoever signed in at `/uk/os/login` and had picked no language got a desktop in Ukrainian with every window, and the assistant's questions, in the site's default language. The console speaks the language of the page they signed in on now, until they pick another in Settings. Who is signed in already gets it with their next sign-in. `SEMITEXA_OS_LOCALE` goes before it, and so does the language that the site's owner or an admin has had.
+- A sign-in failed when the console could not read or write the name it greets by. It succeeds now, and the name is kept at the next one.
 
 ## 2027.01.01.1608 — 2027-01-01
 

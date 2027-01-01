@@ -69,7 +69,7 @@ final class OsGreetsByAccountNameTest extends TestCase
         $before = AuthContextStore::getUser();
         AuthContextStore::clear();
         try {
-            (new \ReflectionMethod(OsAdminSession::class, 'introduce'))->invoke($session, $user);
+            (new \ReflectionMethod(OsAdminSession::class, 'introduce'))->invoke($session, $user, null);
         } finally {
             if ($before !== null) {
                 AuthContextStore::setUser($before);
@@ -122,6 +122,6 @@ final class OsGreetsByAccountNameTest extends TestCase
         // screen that has to remember to ask.
         $source = file_get_contents((new \ReflectionClass(OsAdminSession::class))->getFileName());
         $this->assertIsString($source);
-        $this->assertStringContainsString('$this->introduce($user);', $source);
+        $this->assertStringContainsString('$this->introduce($user, $keepHandle === null ? CurrentRequestStore::get() : null);', $source);
     }
 }

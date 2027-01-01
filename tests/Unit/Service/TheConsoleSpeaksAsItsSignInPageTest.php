@@ -8,8 +8,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Core\Request;
+use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Locale\Context\LocaleContextStore;
+use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
+use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
@@ -41,6 +45,7 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
 
     protected function tearDown(): void
     {
+        CurrentRequestStore::clear();
         AuthContextStore::clear();
         foreach ($this->locales as $property => $value) {
             new \ReflectionProperty(LocaleContextStore::class, $property)->setValue(null, $value);
@@ -93,6 +98,41 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
         $this->preferences('en')->introduce(self::ada(UserRole::Member), new Request('POST', '/uk/os/login', [], [], [], [], []));
 
         self::assertSame(['Ada'], array_values($this->kept), 'the name alone');
+    }
+
+    /** The page of Settings has no language in its address: what the browser asks for was not picked there. */
+    #[Test]
+    public function a_password_change_picks_no_language(): void
+    {
+        CurrentRequestStore::set(new Request('POST', '/os/password', ['Accept-Language' => 'uk'], [], [], ['request_uri' => '/os/password'], []));
+        $sessions = $this->createWithDependencies(OsAdminSession::class, ['preferences' => $this->preferences()]);
+
+        $sessions->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), 'Firefox', 'its-row');
+        self::assertSame(['ada/user_name' => 'Ada'], $this->kept);
+
+        $sessions->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), 'Firefox');
+        self::assertSame(['ada/user_name' => 'Ada', 'ada/locale' => 'uk'], $this->kept, 'a sign-in does');
+    }
+
+    #[Test]
+    public function settings_that_cannot_be_written_keep_nobody_out(): void
+    {
+        $store = $this->createStub(SettingsStoreInterface::class);
+        $store->method('getForUser')->willThrowException(new \RuntimeException('the database is away'));
+        $preferences = $this->createWithDependencies(OsPreferences::class, ['settings' => $store, 'localeOverride' => '']);
+        $segment = new OsAdminSessionSegment();
+
+        $this->createWithDependencies(OsAdminSession::class, ['preferences' => $preferences])->signIn($this->session($segment), self::ada(UserRole::Member));
+
+        self::assertSame('ada', $segment->getUserId());
+    }
+
+    private function session(OsAdminSessionSegment $segment): SessionInterface
+    {
+        $session = $this->createStub(SessionInterface::class);
+        $session->method('getPayload')->willReturn($segment);
+
+        return $session;
     }
 
     private static function ada(UserRole $role): PlatformUser
