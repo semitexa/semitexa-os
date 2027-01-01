@@ -7,7 +7,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
-## Unreleased
+## 2027.01.01.1608 — 2027-01-01
 
 ### Changed
 - Whoever confirms their address is signed in at once. In the browser they signed up in, the page the mailed link opens has one button, "Confirm and sign in", and asks for no password; the link works there by a secret in a cookie (`__Host-os-signup`) kept for an hour. Later, in another browser or on another device it asks for the password once, since the link alone does not show who typed it: a stranger may have signed up with that address. So it does where the browser did not say (`Sec-Fetch-Site`) that the sign-up form was sent from this host; a proxy has to let that header through. A copy of `signup.html.twig` in a project keeps working and keeps asking, though the mail says it need not; `passwordAsked` tells it when the field is not needed, and `signUpPath` where to send whoever did not sign up themselves.
