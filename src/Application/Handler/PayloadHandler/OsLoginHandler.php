@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Handler\PayloadHandler;
 
+use Semitexa\Auth\Domain\Enum\ExternalSignInRefusal;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -15,6 +16,7 @@ use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Service\OsActReturn;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
+use Semitexa\Os\Application\Service\OsExternalSignIn;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsWords;
 
@@ -26,6 +28,9 @@ use Semitexa\Os\Application\Service\OsWords;
 #[AsPayloadHandler(payload: OsLoginPayload::class, resource: OsLoginResource::class)]
 final class OsLoginHandler implements TypedHandlerInterface
 {
+    /** Nothing went wrong: the person changed their mind on the provider's page. */
+    private const string CANCELLED = ExternalSignInRefusal::Cancelled->value;
+
     #[InjectAsMutable]
     protected SessionInterface $session;
 
@@ -44,6 +49,9 @@ final class OsLoginHandler implements TypedHandlerInterface
     #[InjectAsMutable]
     protected OsRegistration $registration;
 
+    /** Unset where the handler is built by hand (tests): no button of a provider then. */
+    #[InjectAsMutable]
+    protected OsExternalSignIn $external;
 
     public function handle(OsLoginPayload $payload, OsLoginResource $resource): OsLoginResource
     {
@@ -68,6 +76,10 @@ final class OsLoginHandler implements TypedHandlerInterface
 
         // It may name an account, and the browser's Back would show that to whoever sits there next.
         $resource->setHeader('Cache-Control', 'no-store');
+        $words = OsWords::ofVisitor();
+        // What came of a sign-in through a provider, once.
+        $said = isset($this->session) ? $this->session->getFlash(OsExternalSignInPages::SAID) : null;
+        $said = is_string($said) ? $said : '';
 
         return $resource
             ->withForm(
@@ -75,11 +87,17 @@ final class OsLoginHandler implements TypedHandlerInterface
                 logoutAction: $this->policy->logoutPath(),
                 csrfToken: $this->csrfToken(),
                 next: $next,
+                words: $words,
             )
             ->withEmail('')
-            ->withError(null)
-            // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
-            ->withNotice($signedIn === null ? null : OsWords::ofVisitor()->say('os.login.other-site', ['email' => $signedIn->getEmail()]))
+            ->withError($said !== '' && $said !== self::CANCELLED ? $words->say('os.login.external.said.' . $said) : null)
+            ->withNotice(match (true) {
+                $said === self::CANCELLED => $words->say('os.login.external.said.' . $said),
+                // Signed in all the same, with an account of another site: without a word the form reads as a sign-in that was lost.
+                $signedIn !== null => $words->say('os.login.other-site', ['email' => $signedIn->getEmail()]),
+                default => null,
+            })
+            ->withProviders(isset($this->external) ? $this->external->buttons($words, $next === $this->policy->shellPath() ? '' : $next) : [])
             ->withSignUp(isset($this->registration) ? $this->registration->linkFromSignIn() : null);
     }
 

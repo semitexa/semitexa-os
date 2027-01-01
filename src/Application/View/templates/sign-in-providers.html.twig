@@ -1,0 +1,9 @@
+{# The providers to sign in through, under a form. Links, not a form: a policy on where forms may go stops a form that ends at another site. #}
+{% if providers|default([]) %}
+    {% if afterForm is not defined or afterForm %}<p class="os-login__or"><span>{{ words['external.or'] }}</span></p>{% endif %}
+    <div class="os-login__providers">
+        {% for provider in providers %}
+            <a class="os-login__provider" href="{{ locale_url(provider.path) }}" rel="nofollow">{{ provider.says }}</a>
+        {% endfor %}
+    </div>
+{% endif %}

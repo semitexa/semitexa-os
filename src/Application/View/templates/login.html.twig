@@ -38,6 +38,7 @@
 
             <button class="os-login__submit" type="submit">{{ words.submit }}</button>
         </form>
+        {% include '@project-layouts-Os/sign-in-providers.html.twig' %}
         {% if signUpPath|default(null) %}
             <p class="os-login__alt">{{ words['new-here'] }} <a href="{{ locale_url(signUpPath) }}">{{ words.create }}</a></p>
         {% endif %}

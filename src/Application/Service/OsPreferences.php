@@ -213,6 +213,14 @@ final class OsPreferences
         return OsLanguages::listed($raw) ?? '';
     }
 
+    /** What this person chose, whoever asks; '' where they chose none, or one the site no longer offers. */
+    public function chosenBy(string $userId): string
+    {
+        $chosen = $this->settings()->getForUser(self::MODULE, self::KEY_LOCALE, $userId);
+
+        return is_string($chosen) && $chosen !== '' ? OsLanguages::listed($chosen) ?? '' : '';
+    }
+
     /**
      * The language the console actually speaks: the stored preference, else the
      * SEMITEXA_OS_LOCALE override, else whatever locale the request resolved to.

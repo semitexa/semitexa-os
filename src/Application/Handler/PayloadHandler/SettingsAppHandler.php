@@ -26,6 +26,7 @@ use Semitexa\Os\Application\Service\OsProductName;
 use Semitexa\Os\Application\Service\OsUiApps;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsWords;
+use Semitexa\Os\Application\Service\SettingsSignInWays;
 use Semitexa\Os\Application\Service\SkinStore;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
@@ -88,6 +89,10 @@ final class SettingsAppHandler implements TypedHandlerInterface
     #[InjectAsReadonly]
     protected OsConnectedApps $connected;
 
+    /** Unset where built by hand: no ways to sign in then. Mutable: what is offered depends on the request's host. */
+    #[InjectAsMutable]
+    protected SettingsSignInWays $ways;
+
     /** Unset where built by hand: no product name field then. */
     #[InjectAsReadonly]
     protected OsProductName $productName;
@@ -120,7 +125,12 @@ final class SettingsAppHandler implements TypedHandlerInterface
         $words = new OsWords($this->prefs->language());
         $json = static fn (array $values): string => (string) json_encode((object) $values, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
         $mustChange = $user !== null && $act === null && $user->isPasswordIssuedByOperator();
-        $passwordSection = $user === null || $act !== null ? '' : $words->fill(self::PASSWORD_SECTION, self::TEXTS, ['%MUST_CHANGE%' => $mustChange ? '1' : '0']);
+        $passwordSection = match (true) {
+            $user === null || $act !== null => '',
+            // Made by a sign-in through a provider: there is no current one to type.
+            $user->getPasswordHash() === '' => self::heading('password', $words) . '<div class="note tight">' . $words->html('os.settings.password.none') . '</div>',
+            default => $words->fill(self::PASSWORD_SECTION, self::TEXTS, ['%MUST_CHANGE%' => $mustChange ? '1' : '0']),
+        };
         // Not while an issued password must be replaced (the gate refuses the save), and not to an owner
         // acting as the user: the language is the user's own, as the password is.
         $languageField = $mustChange || $act !== null ? '' : $this->languageField($words);
@@ -336,7 +346,8 @@ HTML;
      */
     private function securitySection(PlatformUser $user, OsWords $words): string
     {
-        $html = $this->connectedSection($user, $words) . $this->tokensSection($user, $words);
+        $html = (isset($this->ways) ? $this->ways->html($user, $words, $this->whatCameOfIt()) : '')
+            . $this->connectedSection($user, $words) . $this->tokensSection($user, $words);
         if (isset($this->signIns)) {
             try {
                 $list = $this->signIns->list($user, (string) $this->admins->signInHandle(isset($this->session) ? $this->session : null), OsAdminSession::lifetimeSeconds(), new \DateTimeImmutable());
@@ -369,6 +380,14 @@ HTML;
     private static function heading(string $section, OsWords $words): string
     {
         return '<h3>' . $words->html(self::TEXTS . $section . '.title') . '</h3>';
+    }
+
+    /** Of adding a way to sign in, once: {@see OsExternalSignInPages::SAID}. */
+    private function whatCameOfIt(): string
+    {
+        $said = isset($this->session) ? $this->session->getFlash(OsExternalSignInPages::SAID) : null;
+
+        return is_string($said) ? $said : '';
     }
 
     /** A section whose records could not be read just now. */

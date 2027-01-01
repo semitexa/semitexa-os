@@ -240,6 +240,8 @@ function takesBack(list, button, attribute, url, words){
         // Signed out. A new token still on the page is kept: a reload would lose its secret for good.
         if(r.status===401&&!page.hasAttribute('data-keep')){ window.top.location.reload(); return; }
         if(r.ok){
+          // What is left may be the only way in, and this one can be added again: the server draws both.
+          if(words.redraw&&!page.hasAttribute('data-keep')){ window.location.reload(); return; }
           // Marked in place, no reload: a token created just now keeps its secret on the page.
           var tag=document.createElement('span'); tag.className='tag off'; tag.textContent=words.done;
           var old=btn.closest('li')&&btn.closest('li').querySelector('.revoke-hint'); if(old){ old.remove(); }
@@ -256,4 +258,8 @@ function takesBack(list, button, attribute, url, words){
   });
 }
 takesBack('#tokens','.revoke-token','data-token','/os/tokens/revoke',{done:say('revoked'),failed:say('token-not-revoked'),unknown:say('token-revoke-unknown')});
+// They have just come back from a provider: what came of it is further down than the window shows.
+var cameOf=document.getElementById('ways-said');
+if(cameOf){ scrollTo(0,cameOf.getBoundingClientRect().top+scrollY-innerHeight/2); } // not scrollIntoView(): it moves the desktop around this window too
+takesBack('#ways','.end-way','data-way','/os/sign-in/end',{done:say('ended'),failed:say('way-not-ended'),unknown:say('way-end-unknown'),redraw:true});
 takesBack('#connected','.end-connection','data-connection','/os/agent/end',{done:say('ended'),failed:say('connection-not-ended'),unknown:say('connection-end-unknown')});

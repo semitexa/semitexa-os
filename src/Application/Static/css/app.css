@@ -44,17 +44,17 @@ html:has(> .os-app) { height: 100%; }
   border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .2);
 }
 
-.os-app button {
+.os-app button, .os-app a.button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 10px;
-  background: var(--accent); color: var(--os-on-accent); font: 600 14px/1 var(--font-ui); cursor: pointer;
+  background: var(--accent); color: var(--os-on-accent); font: 600 14px/1 var(--font-ui); text-decoration: none; cursor: pointer;
 }
 .os-app button[hidden] { display: none; }
-.os-app button:hover:not(:disabled) { filter: brightness(1.07); }
-.os-app button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-app button:hover:not(:disabled), .os-app a.button:hover { filter: brightness(1.07); }
+.os-app button:focus-visible, .os-app a.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .os-app button:disabled { opacity: .5; cursor: default; }
-.os-app button.quiet { background: transparent; border-color: rgba(var(--os-line-rgb), .4); color: var(--os-text-2); }
-.os-app button.quiet:hover:not(:disabled) { background: rgba(var(--os-line-rgb), .14); filter: none; }
+.os-app button.quiet, .os-app a.quiet { background: transparent; border-color: rgba(var(--os-line-rgb), .4); color: var(--os-text-2); }
+.os-app button.quiet:hover:not(:disabled), .os-app a.quiet:hover { background: rgba(var(--os-line-rgb), .14); filter: none; }
 
 .os-app .card { background: var(--os-card); border: 1px solid var(--os-hairline); border-radius: 14px; padding: 16px 18px; }
 .os-app table { width: 100%; border-collapse: collapse; font-size: 14px; }

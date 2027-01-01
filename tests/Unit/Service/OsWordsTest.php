@@ -191,7 +191,7 @@ final class OsWordsTest extends TestCase
         self::assertContains('updates.outcomes.', $families);
         self::assertContains('refused.sign-in-again', $asked, 'the scan reads the endpoints');
         self::assertContains('refused.owners-only', $asked, 'and the console\'s gate');
-        foreach (['login.html.twig' => ['words', 'login.'], 'signup.html.twig' => ['words', 'login.'], 'agent-request.html.twig' => ['w', 'agent.'], 'users-app.html.twig' => ['words', 'users.'], 'providers-app.html.twig' => ['words', 'providers.']] as $page => [$words, $group]) {
+        foreach (['login.html.twig' => ['words', 'login.'], 'signup.html.twig' => ['words', 'login.'], 'connect.html.twig' => ['words', 'login.'], 'sign-in-providers.html.twig' => ['words', 'login.'], 'agent-request.html.twig' => ['w', 'agent.'], 'users-app.html.twig' => ['words', 'users.'], 'providers-app.html.twig' => ['words', 'providers.']] as $page => [$words, $group]) {
             $template = file_get_contents(self::SRC . '/View/templates/' . $page);
             self::assertIsString($template, "{$page} cannot be read");
             self::assertGreaterThan(0, preg_match_all("/\\b{$words}(?:\\.([a-z]+)|\\['([a-z0-9.-]+)'\\])/", $template, $m), "{$page} says something");

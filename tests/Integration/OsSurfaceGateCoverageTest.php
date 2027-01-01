@@ -329,6 +329,11 @@ final class OsSurfaceGateCoverageTest extends TestCase
         \Semitexa\Os\Application\Payload\Request\OsSignUpSubmitPayload::class => 'its submit',
         \Semitexa\Os\Application\Payload\Request\OsSignUpConfirmPayload::class => 'the page the mailed link opens',
         \Semitexa\Os\Application\Payload\Request\OsSignUpConfirmSubmitPayload::class => 'its submit',
+        // Signing in through a provider: a visitor too. Nothing is offered until the project sets one up.
+        \Semitexa\Os\Application\Payload\Request\OsExternalSignInPayload::class => 'the way to the provider; to add one to an account it asks for its session itself',
+        \Semitexa\Os\Application\Payload\Request\OsExternalSignInCallbackPayload::class => 'the way back: nobody without the state of this browser',
+        \Semitexa\Os\Application\Payload\Request\OsConnectPayload::class => 'whether an account is theirs, which they have to prove',
+        \Semitexa\Os\Application\Payload\Request\OsConnectSubmitPayload::class => 'the answer, with the proof',
     ];
 
     #[Test]

@@ -70,6 +70,7 @@
 
                 <button class="os-login__submit" type="submit">{{ words['signup.submit'] }}</button>
             </form>
+            {% include '@project-layouts-Os/sign-in-providers.html.twig' %}
             <p class="os-login__alt">{{ words['signup.have-one'] }} <a href="{{ locale_url(loginPath) }}">{{ words.submit }}</a></p>
         {% endif %}
     </main>

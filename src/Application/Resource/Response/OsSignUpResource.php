@@ -36,6 +36,12 @@ final class OsSignUpResource extends HtmlResponse implements ResourceInterface
             ->with('loginPath', $loginPath);
     }
 
+    /** @param list<array{says: string, path: string}> $buttons the providers to sign up through */
+    public function withProviders(array $buttons): static
+    {
+        return $this->with('providers', $buttons);
+    }
+
     /** What the visitor typed, so a refused form does not make them retype it (never the password). */
     public function withTyped(string $name, string $email): static
     {

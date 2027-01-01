@@ -48,6 +48,12 @@ final class OsLoginResource extends HtmlResponse implements ResourceInterface
         return $this->with('error', $error);
     }
 
+    /** @param list<array{says: string, path: string}> $buttons the providers to sign in through */
+    public function withProviders(array $buttons): static
+    {
+        return $this->with('providers', $buttons);
+    }
+
     /** Where "Create an account" leads; null while the site has not opened registration. */
     public function withSignUp(?string $path): static
     {

@@ -7,6 +7,19 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
+## Unreleased
+
+### Added
+- People sign in and sign up through a provider, where the project has a package for one (`semitexa/auth-github`, `semitexa/auth-gitlab`) with its keys set, and `SEMITEXA_OS_EXTERNAL_SIGN_IN_URL` names where the provider sends them back: `https://<site>/os/sign-in/{provider}/callback`. Without these nothing changes. The buttons are offered on the host of that address only.
+  - Only an address that the provider has confirmed is taken. A new account is made only where the site takes new accounts.
+  - Where the address already has an account here, nothing is connected by itself: the person is asked whether the account is theirs, and proves it with its password. An account without one is proven by signing in to it at that moment through a provider it is connected to.
+  - Settings has "Ways to sign in": what is connected and when it was used, a button to add another and one to disconnect. The only way in to an account without a password cannot be disconnected.
+  - A password reset and switching the account off end every such connection.
+  - `bin/semitexa system:doctor` (`os.external-sign-in`) says when that address is set and is not one a provider can send people back to.
+
+### Changed
+- Settings of an account without a password says so instead of asking for the current one.
+
 ## 2027.01.01.1608 — 2027-01-01
 
 ### Changed

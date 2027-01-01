@@ -13,6 +13,7 @@ use Semitexa\Core\Request;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Locale\Context\LocaleContextStore;
+use Semitexa\Os\Application\Resource\Response\OsConnectResource;
 use Semitexa\Os\Application\Resource\Response\OsLoginResource;
 use Semitexa\Os\Application\Resource\Response\OsShellResource;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
@@ -30,7 +31,7 @@ final class SignInLanguageTest extends TestCase
     private const string SRC = __DIR__ . '/../../../src/Application/View';
 
     /** Names and addresses: the same in every language. */
-    private const string NOT_WORDS = '/Semitexa OS|Claude|anna@clinic\.test|elsewhere\.example/';
+    private const string NOT_WORDS = '/Semitexa OS|Claude|GitHub|GitLab|Anna|anna@clinic\.test|elsewhere\.example/';
 
     private const array ASKED = ['refusal' => '', 'id' => 'r1', 'client' => 'Claude', 'verified' => false, 'goesTo' => 'elsewhere.example', 'account' => 'anna@clinic.test', 'whyNot' => null, 'another' => false, 'back' => null, 'told' => false];
 
@@ -81,6 +82,16 @@ final class SignInLanguageTest extends TestCase
         ] as $step => $sentence) {
             yield "signing up: {$step}" => ['signup.html.twig', $signUp($step), $sentence];
         }
+
+        $buttons = static fn (OsWords $words): array => array_map(static fn (string $name): array => ['says' => $words->say('os.login.external.with', ['provider' => $name]), 'path' => '/os/sign-in/' . strtolower($name)], ['GitHub', 'GitLab']);
+        yield 'signing in through a provider' => ['login.html.twig', static fn (OsWords $words): array => $login($words) + ['providers' => $buttons($words)], 'Увійти через GitHub'];
+        yield 'signing up through one' => ['signup.html.twig', static fn (OsWords $words): array => $signUp(OsSignUpResource::FORM)($words) + ['providers' => $buttons($words)], 'Увійти через GitLab'];
+        foreach (['a password asked for' => true, 'the account just signed in to' => false] as $what => $asked) {
+            yield "connecting, {$what}" => ['connect.html.twig', static fn (OsWords $words): array => new OsConnectResource()
+                ->withForm($words, 'GitHub', '/os/sign-in', 't', !$asked, $asked)->withAccounts('Anna (anna@clinic.test)', 'anna@clinic.test')
+                ->withProviders($buttons($words))->withError(null)->getRenderContext(), 'Ваш акаунт GitHub'];
+        }
+        yield 'nothing to connect any more' => ['connect.html.twig', static fn (OsWords $words): array => new OsConnectResource()->withNothing($words, '/os/login')->getRenderContext(), 'Зараз тут нічого підтверджувати. Якщо акаунт ще не під’єднано, почніть спочатку.'];
 
         foreach ([
             'an unknown application' => [[], 'Підключити «Claude»?'],
@@ -260,7 +271,7 @@ final class SignInLanguageTest extends TestCase
                 $leads[] = (string) ($element->getAttribute('action') ?? $element->getAttribute('href'));
             }
             self::assertNotSame([], $leads, $page);
-            self::assertSame($leads, preg_grep('#^/uk/os/(login|signup)$#', $leads), $page);
+            self::assertSame($leads, preg_grep('#^/uk/os/(login|signup|sign-in(/git(hub|lab))?)$#', $leads), $page);
         }
     }
 
@@ -284,7 +295,9 @@ final class SignInLanguageTest extends TestCase
     /** @param array<string, mixed> $context */
     private static function rendered(string $template, array $context): string
     {
-        $twig = new Environment(new FilesystemLoader(self::SRC . '/templates'), ['strict_variables' => true, 'cache' => false]);
+        $templates = new FilesystemLoader(self::SRC . '/templates');
+        $templates->addPath(self::SRC . '/templates', 'project-layouts-Os');
+        $twig = new Environment($templates, ['strict_variables' => true, 'cache' => false]);
         foreach (['asset', 'os_theme_head', 'csrf_field'] as $function) {
             $twig->addFunction(new TwigFunction($function, static fn (): string => ''));
         }
