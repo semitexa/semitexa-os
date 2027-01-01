@@ -1486,9 +1486,9 @@
                 return;
             }
             finish(S.run.later);
-            S.run = null; S._chillPending = null; S.queue.shift(); render();
-            refreshSuggestions(); refreshPrefs(); markWeaveStale(); fetchDialogs().then(render); // as after any answer
-            processQueue();
+            S.run = null; S.queue.shift(); render();
+            refreshSuggestions(); refreshPrefs(); markWeaveStale(); // as after any answer
+            showNewWindows().then(() => { S._chillPending = null; render(); processQueue(); });
         }
         // Process queued messages one at a time. Non-blocking: the input stays
         // live so more can be sent while this runs; each is answered in turn.
@@ -1550,10 +1550,10 @@
         // wraps a site as a dialog). If a new dialog appeared, reveal it: once
         // nothing is asked any more, since Focus takes the question off the screen.
         async function showNewWindows() {
-            const beforeIds = (S.dialogs || []).map(x => x.id);
+            const beforeIds = dialogsKnown ? (S.dialogs || []).map(x => x.id) : null; // null: what was open before is not known yet
             await fetchDialogs();
             fetchWebApps(); // an open-web-app may have registered a new app
-            const fresh = (S.dialogs || []).filter(x => beforeIds.indexOf(x.id) === -1);
+            const fresh = beforeIds ? (S.dialogs || []).filter(x => beforeIds.indexOf(x.id) === -1) : [];
             if (!fresh.length) return;
             // A leisure intent that opened a window as a side effect (e.g.
             // YouTube via open-web-app) also settles the chip's choice.

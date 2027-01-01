@@ -80,28 +80,52 @@ final class ConversationPerAccountTest extends TestCase
     public function a_question_waits_for_the_yes_of_whoever_was_asked(): void
     {
         $store = $this->store();
-        $step = new WaitingStep('asked-of-anna', 'calendar-create', ['title' => 'Supper'], new SkillTrail());
+        $step = new WaitingStep('asked-of-anna', new SkillTrail());
+        $supper = ['skill' => 'calendar-create', 'arguments' => ['title' => 'Supper']];
 
         $this->signIn('anna', UserRole::Admin);
-        $store->append(ConversationStore::ROLE_ASSISTANT, 'May I?', ['ref' => 'm-1', 'decision' => 'needs_confirmation', 'waiting' => $step->toArray()]);
+        $store->append(ConversationStore::ROLE_ASSISTANT, 'May I?', ['ref' => 'm-1', 'decision' => 'needs_confirmation', 'question' => $supper, 'waiting' => $step->toArray()]);
         $store->append(ConversationStore::ROLE_ASSISTANT, 'Hello.', ['ref' => 'm-2', 'decision' => 'answer']);
 
         $this->signIn('bohdan', UserRole::Admin);
-        self::assertNull(self::yesTo($store, 'm-1', 'y-1'));
+        self::assertNull(self::yesTo($store, 'm-1', 'y-1', $supper));
 
         $this->signIn('anna', UserRole::Admin);
-        self::assertNull(self::yesTo($store, 'm-2', 'y-2'), 'no question');
-        self::assertNull($store->answer('', 'y-2'), 'none is named');
-        self::assertTrue($store->answer('m-1', 'y-3')?->is('calendar-create', ['title' => 'Supper']));
+        self::assertNull(self::yesTo($store, 'm-2', 'y-2', $supper), 'no question');
+        self::assertNull($store->answer('', 'y-2', [$supper]), 'none is named');
+        self::assertSame('asked-of-anna', $store->answer('m-1', 'y-3', [$supper])?->turnId);
         self::assertSame('y-3', $store->turns()[0]['meta']['yes'] ?? null);
-        self::assertSame('y-3', self::yesTo($store, 'm-1', 'y-4'));
+        self::assertSame('y-3', self::yesTo($store, 'm-1', 'y-4', $supper));
     }
 
-    /** The yes that came before this one, for a question that waits for none; null where there is no such question. */
-    private static function yesTo(ConversationStore $store, string $question, string $yes): ?string
+    /** The first answer to a message that was sent again came last, with a question of its own. */
+    #[Test]
+    public function of_two_questions_under_one_mark_the_yes_is_to_the_one_it_names(): void
+    {
+        $store = $this->store();
+        $this->signIn('anna', UserRole::Admin);
+        $supper = ['skill' => 'calendar-create', 'arguments' => ['title' => 'Supper']];
+        $dinner = ['skill' => 'calendar-create', 'arguments' => ['title' => 'Dinner']];
+        foreach ([$supper, $dinner] as $question) {
+            $store->append(ConversationStore::ROLE_ASSISTANT, 'May I?', ['ref' => 'm-1', 'decision' => 'needs_confirmation', 'question' => $question]);
+        }
+
+        $store->answer('m-1', 'y-1', [$supper]);
+
+        self::assertSame('y-1', self::yesTo($store, 'm-1', 'y-2', $supper));
+        $store->answer('m-1', 'y-3', [$dinner]);
+        self::assertSame('y-3', self::yesTo($store, 'm-1', 'y-4', $dinner));
+    }
+
+    /**
+     * The yes that came before this one, for a question that waits for none; null where there is no such question.
+     *
+     * @param array{skill: string, arguments: array<string, mixed>} $to
+     */
+    private static function yesTo(ConversationStore $store, string $question, string $yes, array $to): ?string
     {
         try {
-            $store->answer($question, $yes);
+            $store->answer($question, $yes, [$to]);
         } catch (QuestionAnsweredException $e) {
             return $e->yes;
         }

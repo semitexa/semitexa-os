@@ -101,6 +101,7 @@ const REVEALS = [
     { name: 'after the words the assistant ended with', first: { decision: 'answer', message: 'It is open.', done: opened }, by: 'intent' },
     { name: 'after the yes it waited for', first: asks, press: 'approve', by: 'skill' },
     { name: 'after a yes to what was asked next', first: { ...asks, done: opened }, press: 'approve', by: 'intent' },
+    { name: 'after a yes whose answer was lost', first: { ...asks, done: opened }, press: 'approve', by: 'intent', lost: true },
     { name: 'after a no to what was asked next', first: { ...asks, done: opened }, press: 'dismiss', by: 'intent' },
 ];
 for (const reveal of REVEALS) {
@@ -118,6 +119,11 @@ for (const reveal of REVEALS) {
 
                     return answer.status;
                 })).toBe(200);
+            }
+            if (reveal.lost && request === 'skill') { // it is in the conversation, and nowhere else
+                const { ref } = route.request().postDataJSON() as { ref: string };
+                await page.route('**/os/conversation', (asked) => asked.fulfill({ contentType: 'application/json', body: JSON.stringify({ turns: [{ at: '2026-12-26T00:00:00+00:00', role: 'assistant', text: 'Done.', meta: { decision: 'executed', ref, done: [] } }], count: 1 }) }));
+                return route.abort();
             }
             await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ intent: 'open it', surface: 'none', skill: null, arguments: {}, pipeline: [], done: [], ...outcome }) });
         });

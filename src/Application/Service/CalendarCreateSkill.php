@@ -19,8 +19,8 @@ use Semitexa\Core\Tool\ToolResult;
  * Create a calendar event by talking to the OS ("schedule a meeting tomorrow at
  * 3pm"). The planner extracts a short title + a date/time phrase; this parses
  * the phrase and writes the event through the platform calendar repository,
- * which auto-publishes so any open calendar updates live. Everybody of the
- * site sees the event, so the person is asked first.
+ * which auto-publishes so any open calendar updates live. The person is asked
+ * first: title and time are what a model made of their words.
  *
  * Note: the date phrase is parsed in the server timezone for now — full
  * per-user timezone awareness is a deferred calendar-preferences slice.

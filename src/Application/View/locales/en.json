@@ -198,7 +198,7 @@
   "replies.chain.step_failed": "(failed) {{error}}",
   "replies.chain.no_reason": "it gave no reason",
   "replies.step.may-i": "May I do this: {{what}}?",
-  "replies.step.gone": "This question is not in the conversation any more, so this yes did nothing. Cancel it, look whether it was done before, and ask again if it is still wanted.",
+  "replies.step.gone": "Nothing in the conversation asks for this yes, so it did nothing. Cancel it, look whether it was done before, and ask again if it is still wanted.",
   "replies.step.answered": "A yes to this has come before, and it is done once. What came of it shows here. If nothing does in a few minutes, cancel this and ask again.",
   "replies.model.key-refused": "The AI provider does not accept the key it is given. The server’s owner can change it in AI providers.",
   "replies.model.not-set-up": "No language model answers with these settings: there is no key, or the provider does not know the model. The server’s owner can connect one in AI providers.",

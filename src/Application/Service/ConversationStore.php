@@ -13,6 +13,7 @@ use Semitexa\Orm\Application\Service\Uuid7;
 use Semitexa\Orm\Application\Service\OrmBackedStore;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Orm\Query\Direction;
+use Semitexa\Orm\Query\LikePattern;
 use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Repository\DomainRepository;
 use Semitexa\Orm\Query\SystemScopeToken;
@@ -62,8 +63,8 @@ final class ConversationStore
      */
     private const MAX_RETURNED = 500;
 
-    /** How far back a question is looked for when its yes comes: one is answered before that page sends its next message. */
-    private const ASKED_LATELY = 30;
+    /** How many of the turns under one mark are looked through for its question: a message that was sent again has more than one answer. */
+    private const UNDER_ONE_MARK = 30;
 
     /** The owner of the conversation when no account is on the request: a desktop whose sign-in is off. */
     public const SITE_OWNER = 'os-desktop';
@@ -209,16 +210,18 @@ final class ConversationStore
      * Takes the question this person was asked under the page's mark $question, for the yes that came under $yes: once.
      * A page whose answer was lost says yes again, and so does a second tab. What one yes has begun no other begins.
      *
+     * @param list<array{skill: string, arguments: array<string, mixed>}> $to what the yes is to, each with its values: it has to
+     *        be what was asked, or the question waits on
      * @return WaitingStep|null what the yes goes on from; null for a question that keeps nothing, and where none is named
-     * @throws QuestionAnsweredException when a yes has come before, with the mark of that one; and when the question is not
-     *         there any more: then nothing says whether it has had its yes
+     * @throws QuestionAnsweredException when a yes has come before, with the mark of that one; and when nothing there asks
+     *         for this one: the question is gone, and nothing says whether it has had its yes, or it was another
      */
-    public function answer(string $question, string $yes): ?WaitingStep
+    public function answer(string $question, string $yes, array $to): ?WaitingStep
     {
         if ($question === '') {
             return null;
         }
-        $asked = $this->asked($question) ?? throw new QuestionAnsweredException(null);
+        $asked = $this->asked($question, $to) ?? throw new QuestionAnsweredException(null);
         $meta = $asked->getMeta();
         $mine = ['id' => $asked->getId(), 'tenant_id' => $this->currentTenantId(), 'owner_id' => self::currentOwner()];
         // In one statement: of two at once, one is the first. Nothing but a yes is ever written over a turn, so what
@@ -230,26 +233,41 @@ final class ConversationStore
         if ($taken === 1) {
             return WaitingStep::from($meta['waiting'] ?? null);
         }
-        $before = $this->asked($question)?->getMeta()['yes'] ?? '';
+        $before = $this->asked($question, $to)?->getMeta()['yes'] ?? '';
 
         throw new QuestionAnsweredException(is_string($before) ? $before : '');
     }
 
+    /** @param list<array{skill: string, arguments: array<string, mixed>}> $to */
+    private static function asks(mixed $question, array $to): bool
+    {
+        if (!is_array($question)) {
+            return false;
+        }
+        $chain = $question['pipeline'] ?? [];
+
+        return SkillTrail::sameArguments($chain === [] ? [['skill' => $question['skill'] ?? '', 'arguments' => $question['arguments'] ?? []]] : $chain, $to);
+    }
+
     /**
-     * The newest question asked under this mark in this person's own conversation.
+     * The newest question for $to under this mark in this person's own conversation. A message that was sent again may have
+     * brought two questions, and the page shows one of them.
      *
+     * @param list<array{skill: string, arguments: array<string, mixed>}> $to
      * @phpstan-impure another request may write or clear it between two looks
      */
-    private function asked(string $mark): ?ConversationTurn
+    private function asked(string $mark, array $to): ?ConversationTurn
     {
         /** @var list<ConversationTurn> $lately */
         $lately = $this->scoped()->query()
+            ->whereLike(ConversationTurnResource::column('meta_json'), LikePattern::contains('"ref":"' . $mark . '"'))
             ->orderBy(ConversationTurnResource::column('id'), Direction::Desc)
-            ->limit(self::ASKED_LATELY)
+            ->limit(self::UNDER_ONE_MARK)
             ->fetchAllAs(ConversationTurn::class, $this->mapperRegistry());
 
         return array_find($lately, static fn (ConversationTurn $turn): bool => ($turn->getMeta()['ref'] ?? '') === $mark
-            && ($turn->getMeta()['decision'] ?? '') === IntentDecision::NeedsConfirmation->value);
+            && ($turn->getMeta()['decision'] ?? '') === IntentDecision::NeedsConfirmation->value
+            && self::asks($turn->getMeta()['question'] ?? null, $to));
     }
 
     public function count(): int

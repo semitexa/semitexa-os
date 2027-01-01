@@ -27,6 +27,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\PipelineHandler;
 use Semitexa\Os\Application\Payload\Request\ApprovePipelinePayload;
 use Semitexa\Os\Application\Payload\Request\ApproveSkillPayload;
 use Semitexa\Os\Application\Payload\Request\ConversationPayload;
+use Semitexa\Os\Application\Service\ConversationStore;
 use Semitexa\Os\Application\Service\OpenDialogStore;
 use Semitexa\Os\Application\Service\OsPreferences;
 use Semitexa\Os\Application\Service\OsSkillScope;
@@ -34,6 +35,7 @@ use Semitexa\Os\Application\Service\SkillLoopRunner;
 use Semitexa\Os\Application\Service\StepConsent;
 use Semitexa\Os\Domain\Enum\IntentDecision;
 use Semitexa\Os\Domain\Exception\QuestionAnsweredException;
+use Semitexa\Os\Domain\Model\IntentOutcome;
 use Semitexa\Os\Tests\Fixtures\HasAnOsChat;
 use Semitexa\Os\Tests\Fixtures\PlayedToolModel;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
@@ -133,6 +135,19 @@ final class ChatTakesSeveralStepsTest extends TestCase
         self::assertSame(['final_answer', 'ask_user', 'refuse_request'], $this->model->toolsOf(5), 'no skill is offered any more');
     }
 
+    /** One step more, for a message that was told word for word the same before, is for a model that takes fewer. */
+    #[Test]
+    public function five_are_five_where_the_same_was_said_before(): void
+    {
+        $runner = $this->runner(...array_map(static fn (int $i): array => ['recall', ['query' => 'person ' . $i]], range(1, 6)));
+        $this->conversation->append(ConversationStore::ROLE_USER, 'tell me of everybody');
+        $this->conversation->append(ConversationStore::ROLE_ASSISTANT, implode("\n\n", array_fill(0, 5, "» recall\nrecall returned this.")));
+
+        $runner->run('tell me of everybody', SkillScope::unrestricted());
+
+        self::assertCount(5, $this->ran);
+    }
+
     #[Test]
     public function a_yes_begins_no_new_count(): void
     {
@@ -163,16 +178,47 @@ final class ChatTakesSeveralStepsTest extends TestCase
         self::assertSame([IntentDecision::Executed, 'recall returned this.'], [$outcome->decision, $outcome->output]);
     }
 
-    /** The page says yes to what it was asked. To anything else it gets what its person may run, and the model goes on with nothing. */
+    /** A yes is for the values that the question showed. */
     #[Test]
-    public function a_yes_to_what_was_not_asked_goes_on_from_nothing(): void
+    public function a_yes_to_something_else_runs_nothing_and_the_question_waits_on(): void
     {
         $runner = $this->runner(['recall', ['query' => 'Anna']], ['calendar-create', self::WEDDING]);
         $runner->run('put the wedding of Anna into the calendar', SkillScope::unrestricted(), 'm-1');
 
-        $outcome = $runner->approveAndExecute('put it there', 'calendar-create', ['title' => 'Something else', 'when' => '2027-06-01 10:00'], SkillScope::unrestricted(), 'y-1', 'm-1');
+        $elsewhere = ['title' => 'Something else', 'when' => '2027-06-01 10:00'];
+        foreach ([['calendar-create', $elsewhere], ['remember', self::WEDDING]] as [$skill, $arguments]) {
+            self::assertNull(self::refused(static fn (): IntentOutcome => $runner->approveAndExecute('put it there', $skill, $arguments, SkillScope::unrestricted(), 'y-1', 'm-1')));
+        }
+        self::assertNull(self::refused(static fn (): IntentOutcome => $runner->executePipeline('put it there', [['skill' => 'calendar-create', 'arguments' => $elsewhere]], SkillScope::unrestricted(), 'y-1', 'm-1')));
+        self::assertSame(['recall'], $this->ran);
 
-        self::assertSame([IntentDecision::Executed, 'calendar-create returned this.', 2], [$outcome->decision, $outcome->output, count($this->model->asked)]);
+        // The values of a page come in an order of their own.
+        $runner->approveAndExecute('put it there', 'calendar-create', array_reverse(self::WEDDING, true), SkillScope::unrestricted(), 'y-2', 'm-1');
+        self::assertSame(['recall', 'calendar-create'], $this->ran);
+    }
+
+    /** @return string|null the mark of the yes that came before */
+    private static function refused(\Closure $yes): ?string
+    {
+        try {
+            $yes();
+        } catch (QuestionAnsweredException $e) {
+            return $e->yes;
+        }
+        self::fail('the yes was taken');
+    }
+
+    /** Another tab may have talked on for long meanwhile. */
+    #[Test]
+    public function a_question_waits_however_much_is_said_after_it(): void
+    {
+        $runner = $this->runner(['calendar-create', self::WEDDING], ['final_answer', ['message' => 'It is in.']]);
+        $runner->run('the wedding of Anna', SkillScope::unrestricted(), 'm-1');
+        for ($i = 0; $i < 31; $i++) {
+            $this->conversation->append(ConversationStore::ROLE_USER, 'And this?', ['ref' => 'other-' . $i]);
+        }
+
+        self::assertSame('It is in.', $runner->approveAndExecute('the wedding of Anna', 'calendar-create', self::WEDDING, SkillScope::unrestricted(), 'y-1', 'm-1')->message);
     }
 
     /** The answer to a yes may be lost on its way, and then the page says yes again; or another tab does. */
@@ -183,19 +229,10 @@ final class ChatTakesSeveralStepsTest extends TestCase
         $runner->run('the wedding of Anna', SkillScope::unrestricted(), 'm-1');
         $runner->approveAndExecute('the wedding of Anna', 'calendar-create', self::WEDDING, SkillScope::unrestricted(), 'y-1', 'm-1');
 
-        foreach (['calendar-create', 'remember'] as $skill) {
-            try {
-                $runner->approveAndExecute('the wedding of Anna', $skill, self::WEDDING, SkillScope::unrestricted(), 'y-2', 'm-1');
-                self::fail('a second yes to one question');
-            } catch (QuestionAnsweredException $e) {
-                self::assertSame('y-1', $e->yes);
-            }
+        foreach (['y-2', 'y-3'] as $again) {
+            self::assertSame('y-1', self::refused(static fn (): IntentOutcome => $runner->approveAndExecute('the wedding of Anna', 'calendar-create', self::WEDDING, SkillScope::unrestricted(), $again, 'm-1')));
         }
-        try {
-            $runner->executePipeline('the wedding of Anna', [['skill' => 'calendar-create', 'arguments' => self::WEDDING]], SkillScope::unrestricted(), 'y-3', 'm-1');
-            self::fail('nor one to it as a chain');
-        } catch (QuestionAnsweredException) {
-        }
+        self::assertSame('y-1', self::refused(static fn (): IntentOutcome => $runner->executePipeline('the wedding of Anna', [['skill' => 'calendar-create', 'arguments' => self::WEDDING]], SkillScope::unrestricted(), 'y-4', 'm-1')), 'nor as a chain');
 
         self::assertSame(['recall', 'calendar-create'], $this->ran);
         self::assertCount(3, $this->conversation->turns());
@@ -267,11 +304,12 @@ final class ChatTakesSeveralStepsTest extends TestCase
     #[Test]
     public function of_a_plan_that_comes_again_the_next_step_is_taken(): void
     {
-        $plan = json_encode(['type' => 'propose_pipeline', 'reason' => 'both', 'steps' => [['skill' => 'recall', 'arguments' => ['query' => 'Anna']], ['skill' => 'calendar-create', 'arguments' => self::WEDDING]]], JSON_THROW_ON_ERROR);
+        // A model writes a name its own way, too.
+        $plan = json_encode(['type' => 'propose_pipeline', 'reason' => 'both', 'steps' => [['skill' => 'calendar_lookup', 'arguments' => ['when' => '2027-05-01']], ['skill' => 'calendar-create', 'arguments' => self::WEDDING]]], JSON_THROW_ON_ERROR);
 
         $outcome = $this->runner($plan, $plan)->run('the wedding of Anna', SkillScope::unrestricted());
 
-        self::assertSame([IntentDecision::NeedsConfirmation, 'calendar-create', ['recall']], [$outcome->decision, $outcome->skill, $this->ran]);
+        self::assertSame([IntentDecision::NeedsConfirmation, 'calendar-create', ['calendar-lookup']], [$outcome->decision, $outcome->skill, $this->ran]);
     }
 
     /** Nothing tells any more whether it has had its yes: the conversation was cleared, or has gone on for long. */
@@ -291,7 +329,7 @@ final class ChatTakesSeveralStepsTest extends TestCase
         $answer = $this->createWithDependencies(ApproveSkillHandler::class, ['runner' => $runner, 'scopes' => new OsSkillScope()])->handle($yes, new ResourceResponse());
 
         self::assertSame(409, $answer->getStatusCode());
-        self::assertSame(['decision' => 'error', 'error' => 'This question is not in the conversation any more, so this yes did nothing. Cancel it, look whether it was done before, and ask again if it is still wanted.', 'yes' => null], json_decode($answer->getContent(), true));
+        self::assertSame(['decision' => 'error', 'error' => 'Nothing in the conversation asks for this yes, so it did nothing. Cancel it, look whether it was done before, and ask again if it is still wanted.', 'yes' => null], json_decode($answer->getContent(), true));
         self::assertSame([], $this->ran);
     }
 
@@ -328,9 +366,10 @@ final class ChatTakesSeveralStepsTest extends TestCase
     public function what_a_yes_goes_on_from_is_not_sent_to_the_page(): void
     {
         $outcome = $this->runner(['recall', ['query' => 'Anna']], ['calendar-create', self::WEDDING])->run('the wedding of Anna', SkillScope::unrestricted());
-        self::assertSame('calendar-create', $outcome->waiting['skill'] ?? null);
+        $recalled = ['recall' => 'recall returned this.'];
+        self::assertSame($recalled, array_column($outcome->waiting['ran'] ?? [], 'output', 'skill'));
         self::assertSame(['calendar-create', null], [$outcome->toArray()['skill'] ?? null, $outcome->toArray()['waiting'] ?? null]);
-        self::assertSame('calendar-create', $this->conversation->turns()[1]['meta']['waiting']['skill'] ?? null);
+        self::assertSame($recalled, array_column($this->conversation->turns()[1]['meta']['waiting']['ran'] ?? [], 'output', 'skill'));
 
         $page = $this->createWithDependencies(ConversationHandler::class, ['conversation' => $this->conversation])->handle(new ConversationPayload(), new ResourceResponse())->getContent();
 

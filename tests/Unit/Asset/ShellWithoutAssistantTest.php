@@ -71,7 +71,8 @@ final class ShellWithoutAssistantTest extends TestCase
         [$from, $to] = $body('const HALF_HERE = {', "\n        };\n");
         self::assertGreaterThan($from, $calls[0][1][1], 'by finish()');
         self::assertLessThan($to, $calls[0][1][1], 'by finish()');
-        self::assertSame(preg_match_all('/\bfinish\(/', $source), preg_match_all('/\bfinish\(S\.run\.later\)/', $source), 'of a message alone');
+        // An answer, one that was found in the conversation, and the three buttons that end a question without one.
+        self::assertSame([5, 5], [preg_match_all('/\bfinish\(/', $source), preg_match_all('/\bfinish\(S\.run\.later\)/', $source)], 'of a message alone');
         self::assertSame(1, preg_match_all('/S\.run\.later = /', $source));
         self::assertSame(2, preg_match_all('/\bkeepForLater\(/', $source, $kept, PREG_OFFSET_CAPTURE), 'from an answer, or from the conversation where the answer was lost');
         foreach (['function answeredMeanwhile(', 'async function settle('] as $i => $declaration) {

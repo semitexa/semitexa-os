@@ -234,7 +234,7 @@ final class SkillLoopRunner
      */
     public function executePipeline(string $intent, array $steps, SkillScope $scope, string $ref = '', string $question = ''): IntentOutcome
     {
-        $this->conversation->answer($question, $ref);
+        $this->conversation->answer($question, $ref, $steps);
 
         return $this->reply($this->runChain($intent, $steps, $this->manifest($scope), new SkillTrail()), $ref);
     }
@@ -304,8 +304,8 @@ final class SkillLoopRunner
             ), $ref);
         }
 
-        $waiting = $this->conversation->answer($question, $ref);
-        if ($this->maxAgentSteps() === 1 || $waiting?->is($entry->name, $arguments) !== true) {
+        $waiting = $this->conversation->answer($question, $ref, [['skill' => $entry->name, 'arguments' => $arguments]]);
+        if ($waiting === null || $this->maxAgentSteps() === 1) {
             return $this->reply($this->executed($intent, $this->runSkill($entry->name, $arguments, $manifest, new SkillTrail()), riskLevel: $entry->riskLevel->value), $ref);
         }
 
@@ -356,7 +356,7 @@ final class SkillLoopRunner
                     return $this->handlePipeline($intent, $response, $manifest, $ran);
                 }
                 // A plan is not a yes to all of it: the first of it that has not run, and the model goes on from what that returned.
-                $step = array_find($response->steps, static fn (array $step): bool => !$ran->has($step['skill'], $step['arguments'], $changes)) ?? $response->steps[0];
+                $step = array_find($response->steps, static fn (array $step): bool => !$ran->has($manifest->findSkill($step['skill'])->name ?? $step['skill'], $step['arguments'], $changes)) ?? $response->steps[0];
                 $response = new PlannerResponse(PlannerResponseType::ProposeSkill, $step['skill'], $step['arguments'], $response->reason, $response->confidence);
             }
 
@@ -385,7 +385,7 @@ final class SkillLoopRunner
             }
 
             $ran = $this->runSkill($skill, $response->arguments, $manifest, $ran);
-            if ($ran->count() === $budget && in_array(['role' => ConversationStore::ROLE_ASSISTANT, 'content' => $this->executed($intent, $ran)->displayText()], $working, true)) {
+            if ($budget < self::MAX_STEPS && $ran->count() === $budget && in_array(['role' => ConversationStore::ROLE_ASSISTANT, 'content' => $this->executed($intent, $ran)->displayText()], $working, true)) {
                 // Word for word what an earlier message was told: that one was done again, and this one has no answer yet. One step more, once.
                 $maxSteps = $budget + 1;
             }
@@ -537,7 +537,7 @@ final class SkillLoopRunner
             providerModel: $this->provider()->model(),
             pipeline: $chain,
             done: $ran->done(),
-            waiting: $turnId === null ? [] : (new WaitingStep($turnId, $skills[0]->name, $arguments, $ran))->toArray(),
+            waiting: $turnId === null ? [] : (new WaitingStep($turnId, $ran))->toArray(),
         );
     }
 
