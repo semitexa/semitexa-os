@@ -16,6 +16,7 @@ use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Handler\PayloadHandler\WeaveNodeAddHandler;
 use Semitexa\Os\Application\Payload\Request\WeaveNodeAddPayload;
+use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Weave\Application\Service\GraphStore;
 use Semitexa\Weave\Domain\Enum\NodeKind;
 use Semitexa\Weave\Domain\Exception\UnknownNodeException;
@@ -151,7 +152,9 @@ final class WeaveNodeAddHandlerParentTest extends TestCase
         $payload->setRelation($relation);
 
         $handler = new WeaveNodeAddHandler();
-        (new ReflectionProperty(WeaveNodeAddHandler::class, 'graph'))->setValue($handler, $store);
+        $osGraph = new OsGraph();
+        (new ReflectionProperty(OsGraph::class, 'graph'))->setValue($osGraph, $store);
+        (new ReflectionProperty(WeaveNodeAddHandler::class, 'osGraph'))->setValue($handler, $osGraph);
 
         $decoded = json_decode($handler->handle($payload, new ResourceResponse())->getContent(), true);
         self::assertIsArray($decoded);

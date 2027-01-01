@@ -260,7 +260,7 @@ final class ChatLanguageTest extends TestCase
             $this->kept['os/user_name'] = $name;
             $self = new Node('n-self', NodeKind::Person, $title, ['is_self' => true]);
             $other = new Node('n-other', NodeKind::Person, 'You');
-            $handler = $this->createWithDependencies(WeaveGraphHandler::class, ['graph' => $this->graph([$self, $other]), 'osGraph' => $this->world([$self, $other])]);
+            $handler = $this->createWithDependencies(WeaveGraphHandler::class, ['osGraph' => $this->world([$self, $other])]);
             $payload = new WeaveGraphPayload();
             $payload->setFocus($focus);
             $told = json_decode((string) $handler->handle($payload, new ResourceResponse())->getContent(), true, 16, JSON_THROW_ON_ERROR);
@@ -288,7 +288,7 @@ final class ChatLanguageTest extends TestCase
         $save = function (string $title, string $node = 'Ada', ?string $name = null, string $id = 'n-self'): array {
             $this->kept->exchangeArray($name === null ? [] : ['os/user_name' => $name]);
             $nodes = [new Node($id, NodeKind::Person, $node, ['is_self' => $id === 'n-self'])];
-            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->graph($nodes), 'osGraph' => $this->world($nodes), 'prefs' => $this->preferences()]);
+            $handler = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['osGraph' => $this->world($nodes), 'prefs' => $this->preferences()]);
             $payload = new WeaveNodeSavePayload();
             $payload->setId($id);
             $payload->setTitle($title);
@@ -305,7 +305,7 @@ final class ChatLanguageTest extends TestCase
         self::assertSame(['Lena', 'Lena'], $save('Lena', 'You', 'Olena'));
         self::assertSame(['Olena', 'Olena'], $save('Olena', 'You', 'Olena', 'n-other'), 'another node takes the name it is given');
 
-        $gone = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['graph' => $this->createStub(GraphStoreInterface::class), 'osGraph' => $this->world([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true])]), 'prefs' => $this->preferences()]);
+        $gone = $this->createWithDependencies(WeaveNodeSaveHandler::class, ['osGraph' => $this->world([new Node('n-self', NodeKind::Person, 'Ada', ['is_self' => true])]), 'prefs' => $this->preferences()]);
         $payload = new WeaveNodeSavePayload();
         $payload->setId('n-gone');
         self::assertSame(404, $gone->handle($payload, new ResourceResponse())->getStatusCode());
@@ -364,7 +364,7 @@ final class ChatLanguageTest extends TestCase
         $graph->method('graph')->willReturn(['nodes' => $nodes, 'edges' => []]);
         $graph->method('subgraph')->willReturn(['nodes' => $nodes, 'edges' => []]);
         $graph->method('neighborhood')->willReturn(['node' => $nodes[0], 'neighbors' => $nodes, 'edges' => $edges]);
-        $graph->method('updateNode')->willReturnCallback(static fn (string $id, ?string $title): Node => new Node($id, NodeKind::Person, $title ?? $nodes[0]->getTitle(), ['is_self' => $id === 'n-self']));
+        $graph->method('updateNode')->willReturnCallback(static fn (string $id, ?string $title): ?Node => array_any($nodes, static fn (Node $node): bool => $node->getId() === $id) ? new Node($id, NodeKind::Person, $title ?? $nodes[0]->getTitle(), ['is_self' => $id === 'n-self']) : null);
         $graph->method('nodesByKind')->willReturnCallback(static fn (NodeKind $kind): array => array_values(array_filter($nodes, static fn (Node $node): bool => $node->getKind() === $kind)));
         $graph->method('node')->willReturnCallback(static fn (string $id): ?Node => array_column(array_map(static fn (Node $node): array => [$node->getId(), $node], $nodes), 1, 0)[$id] ?? null);
         $graph->method('search')->willReturnCallback(static fn (string $term): array => array_values(array_filter($nodes, static fn (Node $node): bool => $node->getTitle() === $term)));

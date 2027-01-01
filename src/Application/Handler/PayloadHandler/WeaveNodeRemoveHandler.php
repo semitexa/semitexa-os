@@ -9,7 +9,8 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveNodeRemovePayload;
-use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Os\Application\Service\OsGraph;
+use Semitexa\Os\Application\Service\OsReplies;
 
 /**
  * Remove a Weave node + its edges from the Workspace. The "self" node is
@@ -19,19 +20,23 @@ use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 final class WeaveNodeRemoveHandler implements TypedHandlerInterface
 {
     #[InjectAsReadonly]
-    protected GraphStoreInterface $graph;
+    protected OsGraph $osGraph;
 
     public function handle(WeaveNodeRemovePayload $payload, ResourceResponse $resource): ResourceResponse
     {
-        $node = $this->graph->node($payload->getId());
+        $graph = $this->osGraph->mine();
+        $node = $graph->node($payload->getId());
         if ($node === null) {
             return $this->json($resource, ['ok' => false, 'error' => 'Unknown node.'], 404);
+        }
+        if (OsGraph::isTheSites($node)) {
+            return $this->json($resource, ['ok' => false, 'error' => OsReplies::say('weave.the-site-s', [], 'That is on the site\'s own map. It cannot be changed here.')], 403);
         }
         if (($node->getProperties()['is_self'] ?? false) === true) {
             return $this->json($resource, ['ok' => false, 'error' => 'The self node cannot be removed.'], 422);
         }
 
-        $this->graph->removeNode($node->getId());
+        $graph->removeNode($node->getId());
 
         return $this->json($resource, ['ok' => true], 200);
     }

@@ -433,6 +433,14 @@ final class OsPreferences
         }
     }
 
+    /** {@see userName()} of an account nobody is signed in to now: for the weaver. */
+    public function userNameOf(string $account): string
+    {
+        $name = $this->settings()->getForUser(self::MODULE, self::KEY_USER_NAME, $account);
+
+        return is_string($name) ? $name : '';
+    }
+
     private function store(string $key, string $name): void
     {
         $clean = $this->cleanName($name);

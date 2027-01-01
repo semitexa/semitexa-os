@@ -11,7 +11,7 @@ use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Os\Application\Payload\Request\WeaveNodeSavePayload;
 use Semitexa\Os\Application\Service\OsGraph;
 use Semitexa\Os\Application\Service\OsPreferences;
-use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Os\Application\Service\OsReplies;
 
 /**
  * Persist Workspace node edits — rename + merge properties. When the edited node
@@ -23,9 +23,6 @@ use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 final class WeaveNodeSaveHandler implements TypedHandlerInterface
 {
     #[InjectAsReadonly]
-    protected GraphStoreInterface $graph;
-
-    #[InjectAsReadonly]
     protected OsPreferences $prefs;
 
     #[InjectAsReadonly]
@@ -36,18 +33,22 @@ final class WeaveNodeSaveHandler implements TypedHandlerInterface
         $props = [];
         if (trim($payload->getPropsJson()) !== '') {
             $decoded = json_decode($payload->getPropsJson(), true);
-            if (is_array($decoded)) {
-                $props = $decoded;
+            foreach (is_array($decoded) ? $decoded : [] as $name => $value) {
+                $props[(string) $name] = $value;
             }
         }
 
         $title = trim($payload->getTitle());
-        $saved = $this->graph->node($payload->getId());
+        $graph = $this->osGraph->mine();
+        $saved = $graph->node($payload->getId());
+        if ($saved !== null && OsGraph::isTheSites($saved)) {
+            return $this->json($resource, ['ok' => false, 'error' => OsReplies::say('weave.the-site-s', [], 'That is on the site\'s own map. It cannot be changed here.')], 403);
+        }
         // Their own form holds the name they go by. Left as it is, it names nothing: a name taken elsewhere stays, here and there.
         if ($saved !== null && ($saved->getProperties()['is_self'] ?? false) === true && $title === $this->osGraph->nameOn($saved)) {
             $title = '';
         }
-        $node = $this->graph->updateNode($payload->getId(), $title !== '' ? $title : null, $props);
+        $node = $graph->updateNode($payload->getId(), $title !== '' ? $title : null, $props);
 
         if ($node === null) {
             return $this->json($resource, ['ok' => false, 'error' => 'Unknown node.'], 404);

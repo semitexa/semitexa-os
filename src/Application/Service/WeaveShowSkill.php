@@ -7,7 +7,6 @@ namespace Semitexa\Os\Application\Service;
 use Semitexa\Os\Application\Payload\Request\WeaveGraphPayload;
 use Semitexa\Os\Domain\Contract\OsSurfaceSkillInterface;
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
@@ -44,7 +43,7 @@ final class WeaveShowSkill implements ToolInterface, OsSurfaceSkillInterface
 
     /** Tenant-aware via container injection (SkillLoopRunner's DI resolver). */
     #[InjectAsReadonly]
-    protected GraphStoreInterface $graph;
+    protected OsGraph $graph;
 
     public function call(array $arguments, ToolCall $call): ToolResult
     {
@@ -59,7 +58,7 @@ final class WeaveShowSkill implements ToolInterface, OsSurfaceSkillInterface
             return OsReplies::say('weave.show.ask', [], 'What should I focus your world on?');
         }
 
-        $found = $this->graph->search($query, 1);
+        $found = $this->graph->mine()->search($query, 1);
         if (!isset($found[0])) {
             return OsReplies::say(
                 'weave.show.unknown',

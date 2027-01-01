@@ -6,6 +6,7 @@ namespace Semitexa\Os\Application\Service;
 
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\Config;
+use Semitexa\Core\Environment;
 use Semitexa\Core\Http\ClientIp;
 use Semitexa\Core\Http\TrustedProxies;
 use Semitexa\Core\Lifecycle\CurrentRequestStore;
@@ -135,6 +136,17 @@ final class OsAuthPolicy
     public static function requiredFor(WindowMode $mode, string $flag): bool
     {
         return $mode === WindowMode::Web || self::isOn(strtolower(trim($flag)));
+    }
+
+    /**
+     * Whether the install is somebody's own machine, whose browser is asked for no sign-in: what has no account there is
+     * theirs, and nobody's who signs in from elsewhere. Read from the environment, for code built without the container too.
+     */
+    public static function isOnesOwnMachine(): bool
+    {
+        $mode = WindowMode::tryFrom(strtolower(trim((string) Environment::getEnvValue('SEMITEXA_WINDOW_MODE', 'web')))) ?? WindowMode::Web;
+
+        return !self::requiredFor($mode, (string) Environment::getEnvValue('SEMITEXA_OS_AUTH', ''));
     }
 
     private static function isOn(string $flag): bool
