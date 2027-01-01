@@ -49,6 +49,12 @@ final readonly class IntentOutcome
          * @var list<array{skill: string, arguments: SkillArguments}>
          */
         public array $done = [],
+        /**
+         * What a yes goes on from, kept beside the question and never sent to the page.
+         *
+         * @var array<string, mixed>
+         */
+        public array $waiting = [],
     ) {}
 
     public function wasExecuted(): bool
@@ -82,6 +88,22 @@ final readonly class IntentOutcome
         }
 
         return $said;
+    }
+
+    /**
+     * What the conversation keeps of a question: what it asks a yes for, for a page whose answer was lost, and what the
+     * yes goes on from, for the server alone. Empty for anything else.
+     *
+     * @return array<string, mixed>
+     */
+    public function question(): array
+    {
+        if ($this->decision !== IntentDecision::NeedsConfirmation) {
+            return [];
+        }
+
+        return ['question' => ['skill' => $this->skill, 'arguments' => $this->arguments, 'pipeline' => $this->pipeline, 'risk_level' => $this->riskLevel]]
+            + ($this->waiting === [] ? [] : ['waiting' => $this->waiting]);
     }
 
     public function isSuccess(): bool

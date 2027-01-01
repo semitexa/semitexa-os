@@ -12,7 +12,10 @@ use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Service\ConversationStore;
 use Semitexa\Os\Application\Service\ConversationSummaryStore;
+use Semitexa\Os\Application\Service\SkillTrail;
+use Semitexa\Os\Application\Service\WaitingStep;
 use Semitexa\Os\Auth\OsDesktopPrincipal;
+use Semitexa\Os\Domain\Exception\QuestionAnsweredException;
 use Semitexa\Os\Domain\Model\ConversationSummary;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -70,6 +73,39 @@ final class ConversationPerAccountTest extends TestCase
         self::assertSame([], $store->turns());
         $this->signIn('bohdan', UserRole::Member);
         self::assertSame(2, $store->count(), 'anna clearing hers cleared none of bohdan\'s');
+    }
+
+    /** A yes is to a question of their own conversation: somebody else's brings neither their words nor their results, and has its own yes yet. */
+    #[Test]
+    public function a_question_waits_for_the_yes_of_whoever_was_asked(): void
+    {
+        $store = $this->store();
+        $step = new WaitingStep('asked-of-anna', 'calendar-create', ['title' => 'Supper'], new SkillTrail());
+
+        $this->signIn('anna', UserRole::Admin);
+        $store->append(ConversationStore::ROLE_ASSISTANT, 'May I?', ['ref' => 'm-1', 'decision' => 'needs_confirmation', 'waiting' => $step->toArray()]);
+        $store->append(ConversationStore::ROLE_ASSISTANT, 'Hello.', ['ref' => 'm-2', 'decision' => 'answer']);
+
+        $this->signIn('bohdan', UserRole::Admin);
+        self::assertNull(self::yesTo($store, 'm-1', 'y-1'));
+
+        $this->signIn('anna', UserRole::Admin);
+        self::assertNull(self::yesTo($store, 'm-2', 'y-2'), 'no question');
+        self::assertNull($store->answer('', 'y-2'), 'none is named');
+        self::assertTrue($store->answer('m-1', 'y-3')?->is('calendar-create', ['title' => 'Supper']));
+        self::assertSame('y-3', $store->turns()[0]['meta']['yes'] ?? null);
+        self::assertSame('y-3', self::yesTo($store, 'm-1', 'y-4'));
+    }
+
+    /** The yes that came before this one, for a question that waits for none; null where there is no such question. */
+    private static function yesTo(ConversationStore $store, string $question, string $yes): ?string
+    {
+        try {
+            $store->answer($question, $yes);
+        } catch (QuestionAnsweredException $e) {
+            return $e->yes;
+        }
+        self::fail('the yes was taken');
     }
 
     #[Test]

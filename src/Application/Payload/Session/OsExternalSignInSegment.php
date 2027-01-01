@@ -6,7 +6,7 @@ namespace Semitexa\Os\Application\Payload\Session;
 
 use Semitexa\Core\Session\Attribute\SessionSegment;
 
-/** What the person was after when they were sent off to a provider, for when they are back. Each new start writes it anew. */
+/** What the person was after when they were sent off to a provider, for when they are back. */
 #[SessionSegment('os_external_sign_in')]
 final class OsExternalSignInSegment
 {

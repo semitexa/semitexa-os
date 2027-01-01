@@ -21,7 +21,7 @@ use Semitexa\Core\Tool\ToolResult;
     summary: 'Recall what is in the user\'s world — their projects, people and connections — from their graph.',
     useWhen: 'The user asks about their own world: what they\'re working on, who they work with, what you know about them, or what relates to a given thing ("what am I working on?", "who do I work with?", "what do you know about me?", "what\'s connected to the coastal-house project?"). Put any focus term in `query` (optional; omit for an overview).',
     avoidWhen: 'The user wants to record something new (use remember), open an app, or is asking a general/world-knowledge question unrelated to their own graph.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     exposeArguments: ['query'],
     argumentHints: [

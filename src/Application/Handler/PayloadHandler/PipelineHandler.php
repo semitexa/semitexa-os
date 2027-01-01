@@ -11,9 +11,11 @@ use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Os\Application\Payload\Request\ApprovePipelinePayload;
+use Semitexa\Os\Application\Service\OsAssistant;
 use Semitexa\Os\Application\Service\OsSkillScope;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SkillLoopRunner;
+use Semitexa\Os\Domain\Exception\QuestionAnsweredException;
 
 /**
  * Executes a user-approved skill chain (orchestration) and returns the combined
@@ -33,6 +35,8 @@ final class PipelineHandler implements TypedHandlerInterface
 
     public function handle(ApprovePipelinePayload $payload, ResourceResponse $resource): ResourceResponse
     {
+        OsAssistant::refuseWhenOff('/os/pipeline');
+
         $scope = $this->scopes->forSession(isset($this->session) ? $this->session : null);
 
         if ($scope === null) {
@@ -47,7 +51,19 @@ final class PipelineHandler implements TypedHandlerInterface
                 ->setHeader('Content-Type', 'application/json');
         }
 
-        $outcome = $this->runner->executePipeline($payload->getIntent(), $payload->getSteps(), $scope, $payload->getRef());
+        try {
+            $outcome = $this->runner->executePipeline($payload->getIntent(), $payload->getSteps(), $scope, $payload->getRef(), $payload->getQuestion());
+        } catch (QuestionAnsweredException $e) {
+            // The page finds in the conversation what came of the first yes, by its mark.
+            return $resource
+                ->setContent((string) json_encode([
+                    'decision' => 'error',
+                    'error' => OsWords::ofConsole()->say($e->yes === null ? 'os.replies.step.gone' : 'os.replies.step.answered'),
+                    'yes' => $e->yes,
+                ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))
+                ->setStatusCode(409)
+                ->setHeader('Content-Type', 'application/json');
+        }
 
         return $resource
             ->setContent((string) json_encode($outcome->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))

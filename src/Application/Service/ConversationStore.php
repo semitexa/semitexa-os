@@ -16,8 +16,10 @@ use Semitexa\Orm\Query\Direction;
 use Semitexa\Orm\Query\Operator;
 use Semitexa\Orm\Repository\DomainRepository;
 use Semitexa\Orm\Query\SystemScopeToken;
+use Semitexa\Os\Application\Db\MySQL\Mapper\ConversationTurnMapper;
 use Semitexa\Os\Application\Db\MySQL\Model\ConversationTurnResource;
 use Semitexa\Os\Domain\Enum\IntentDecision;
+use Semitexa\Os\Domain\Exception\QuestionAnsweredException;
 use Semitexa\Os\Domain\Model\ConversationTurn;
 
 /**
@@ -59,6 +61,9 @@ final class ConversationStore
      * transcript view; the true total is available via {@see count()}.
      */
     private const MAX_RETURNED = 500;
+
+    /** How far back a question is looked for when its yes comes: one is answered before that page sends its next message. */
+    private const ASKED_LATELY = 30;
 
     /** The owner of the conversation when no account is on the request: a desktop whose sign-in is off. */
     public const SITE_OWNER = 'os-desktop';
@@ -198,6 +203,53 @@ final class ConversationStore
             ],
             $rows,
         );
+    }
+
+    /**
+     * Takes the question this person was asked under the page's mark $question, for the yes that came under $yes: once.
+     * A page whose answer was lost says yes again, and so does a second tab. What one yes has begun no other begins.
+     *
+     * @return WaitingStep|null what the yes goes on from; null for a question that keeps nothing, and where none is named
+     * @throws QuestionAnsweredException when a yes has come before, with the mark of that one; and when the question is not
+     *         there any more: then nothing says whether it has had its yes
+     */
+    public function answer(string $question, string $yes): ?WaitingStep
+    {
+        if ($question === '') {
+            return null;
+        }
+        $asked = $this->asked($question) ?? throw new QuestionAnsweredException(null);
+        $meta = $asked->getMeta();
+        $mine = ['id' => $asked->getId(), 'tenant_id' => $this->currentTenantId(), 'owner_id' => self::currentOwner()];
+        // In one statement: of two at once, one is the first. Nothing but a yes is ever written over a turn, so what
+        // was read above is there still, or a yes is.
+        $taken = $this->orm()->getQueryAdapter()->execute(
+            'UPDATE `os_conversation_turn` SET `meta_json` = :next WHERE `id` = :id AND `tenant_id` = :tenant_id AND `owner_id` = :owner_id AND `meta_json` NOT LIKE :answered',
+            ['next' => ConversationTurnMapper::encode(['yes' => $yes] + $meta), 'answered' => '{"yes":%'] + $mine,
+        )->rowCount;
+        if ($taken === 1) {
+            return WaitingStep::from($meta['waiting'] ?? null);
+        }
+        $before = $this->asked($question)?->getMeta()['yes'] ?? '';
+
+        throw new QuestionAnsweredException(is_string($before) ? $before : '');
+    }
+
+    /**
+     * The newest question asked under this mark in this person's own conversation.
+     *
+     * @phpstan-impure another request may write or clear it between two looks
+     */
+    private function asked(string $mark): ?ConversationTurn
+    {
+        /** @var list<ConversationTurn> $lately */
+        $lately = $this->scoped()->query()
+            ->orderBy(ConversationTurnResource::column('id'), Direction::Desc)
+            ->limit(self::ASKED_LATELY)
+            ->fetchAllAs(ConversationTurn::class, $this->mapperRegistry());
+
+        return array_find($lately, static fn (ConversationTurn $turn): bool => ($turn->getMeta()['ref'] ?? '') === $mark
+            && ($turn->getMeta()['decision'] ?? '') === IntentDecision::NeedsConfirmation->value);
     }
 
     public function count(): int

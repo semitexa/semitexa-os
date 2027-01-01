@@ -25,7 +25,7 @@ use Semitexa\Core\Tool\ToolResult;
     summary: 'Open the Workspace focused on one thing in the user\'s world (its local graph).',
     useWhen: 'The user wants to SEE something in their world / Workspace graph — "покажи Semitexa у моєму світі", "show Anna in my workspace", "відкрий світ навколо проєкту X", "what\'s around Y — show me". Put the thing\'s name in `query`.',
     avoidWhen: 'The user asks a QUESTION about their world and expects a spoken answer (use recall), wants to record a new fact (use remember), or to open an app.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     exposeArguments: ['query'],
     argumentHints: [

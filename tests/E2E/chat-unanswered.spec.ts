@@ -7,7 +7,7 @@ import { assistantIsOff, closeKeptWindows, signIn, speak } from './support/shell
  * is there again when the desktop is loaded anew. The assistant and the conversation are played here.
  */
 type Turn = { at: string; role: 'user' | 'assistant'; text: string; meta: Record<string, unknown> };
-type Asked = { path: string; intent: string; ref: string };
+type Asked = { path: string; intent: string; ref: string; question?: string; skill?: string };
 type Answer = (route: Route, asked: Asked) => Promise<void>;
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -26,8 +26,8 @@ async function openChat(page: Page) {
     await page.route('**/os/conversation', (route) => route.fulfill(json({ turns: thread, count: thread.length })));
     for (const path of ['intent', 'skill', 'pipeline']) {
         await page.route(`**/os/${path}`, async (route) => {
-            const { intent, ref } = route.request().postDataJSON() as Asked;
-            const asked = { path, intent, ref };
+            const { intent, ref, question, skill } = route.request().postDataJSON() as Asked;
+            const asked = { path, intent, ref, question, skill };
             sent.push(asked);
             const instead = next.shift();
             if (instead) return instead(route, asked);
@@ -118,18 +118,15 @@ test('a message the site had is there once, and its own answer closes the card w
     await expect(why).toHaveText('No answer came back. The site answered with an error: 504. The site has the message and may still be at it.');
     await expect(said).toHaveText(['hi', 'Hello.', 'hi', 'and this']);
 
-    // What else is said there meanwhile is not its answer: the assistant of itself, another window's exchange, and what
-    // more came with than the words, which are all the conversation has: a question whether to do it, and the skills
-    // whose second half is the desktop's.
+    // What else is said there meanwhile is not its answer: the assistant of itself, another window's exchange, and a
+    // question that does not say what it asks a yes for.
     const { ref } = sent[0];
     add('assistant', 'I noticed a thing.', { proactive: true });
     add('user', 'hi', { ref: 'another-window' });
     add('assistant', 'Hello there.', { decision: 'answer', ref: 'another-window' });
     add('assistant', 'Shall I?', { decision: 'needs_confirmation', ref });
-    add('assistant', 'Looking for the folder.', { decision: 'executed', skill: 'attach-folder', done: ['attach-folder'], ref });
-    add('assistant', 'Here it is.', { decision: 'answer', skill: null, done: ['show-in-world'], ref });
     await page.clock.fastForward(6_000);
-    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?', 'Looking for the folder.attach-folder', 'Here it is.'];
+    const meanwhile = ['hi', 'Hello.', 'hi', 'I noticed a thing.', 'hi', 'Hello there.', 'Shall I?'];
     await expect(said).toHaveText([...meanwhile, 'and this']);
     await expect(why).toHaveText('No answer came back. The site answered with an error: 504.');
     expect(asked()).toEqual(['intent: hi']);
@@ -139,6 +136,71 @@ test('a message the site had is there once, and its own answer closes the card w
     await expect(said).toHaveText([...meanwhile, 'Late: hi', 'and this', 'Done: and this']);
     await expect(asks).toHaveCount(0);
     expect(asked()).toEqual(['intent: hi', 'intent: and this']);
+});
+
+test('what a lost answer left to the desktop is done when it is found in the conversation', async ({ page }) => {
+    await page.clock.install();
+    const { add, sent, answers, sells, say, said, asks, doubt, press } = await openChat(page);
+    const attached: unknown[] = [];
+    await page.route('http://127.0.0.1:8777/**', (route) => route.fulfill({ ...json({ path: '/home/anna', root: '/home/anna', entries: [{ name: 'Reports', type: 'dir' }] }), headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' } }));
+    await page.route('**/os/weave/attach', (route) => { attached.push(route.request().postDataJSON()); return route.fulfill(json({ ok: true })); });
+    const done = [{ skill: 'attach-folder', arguments: { folder: 'reports', connect_to: 'Museum' } }];
+    const reports = { path: '/home/anna/Reports', kind: 'folder', connect_to: 'Museum', narrate: '1' };
+
+    // With a question after it: when that has its yes.
+    answers(async (route, { intent, ref }) => {
+        add('user', intent, { ref });
+        add('assistant', 'May I sell it?', { decision: 'needs_confirmation', skill: 'sell', question: { skill: 'sell', arguments: {}, pipeline: [], risk_level: 'low' }, done, ref });
+        await unreachable(route, sent[0]);
+    }, sells);
+    await say('attach my reports and sell it');
+    await expect(asks.locator('.os-confirm__sum')).toHaveText('May I sell it?');
+    expect(attached).toEqual([]);
+    await press('approve');
+    await expect(asks).toHaveCount(0);
+    await expect.poll(() => attached).toEqual([reports]);
+
+    // With nothing after it, of the message's answer and of a yes.
+    answers(async (route, { intent, ref }) => {
+        add('user', intent, { ref });
+        add('assistant', 'Looking for the folder.', { decision: 'executed', skill: 'attach-folder', done, ref });
+        await unreachable(route, sent[0]);
+    });
+    await say('attach my reports');
+    await expect(said.last()).toHaveText('Looking for the folder.attach-folder');
+    await expect(asks).toHaveCount(0);
+    await expect.poll(() => attached).toEqual([reports, reports]);
+
+    // A window that is open already is asked about as it would have been.
+    answers(async (route, { intent, ref }) => {
+        add('user', intent, { ref });
+        add('assistant', 'Notes is open already.', { decision: 'dialog_exists', skill: 'Notes', ref });
+        await unreachable(route, sent[0]);
+    });
+    await say('open my notes');
+    await expect(asks.locator('[data-act="dlg-switch"]')).toBeVisible();
+    await expect(asks.locator('.os-ask__q')).toHaveText('Notes is open already.');
+    await expect(doubt).toHaveCount(0);
+    await press('dismiss');
+    await expect(asks).toHaveCount(0);
+});
+
+test('a question that has just come takes no press that was meant for what stood there before', async ({ page }) => {
+    await page.clock.install();
+    const { answers, proposes, sells, say, asks, sent } = await openChat(page);
+    const approve = asks.locator('[data-act="approve"]');
+    answers(proposes, sells);
+    await page.clock.pauseAt(new Date(Date.now() + 3_600_000));
+    await say('sell it');
+    await expect(approve).toBeDisabled();
+    for (const on of [approve, approve.locator('svg')]) await on.click({ force: true });
+    await expect(approve).toBeVisible();
+    expect(sent).toHaveLength(1);
+    await page.clock.fastForward(1_000);
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await expect(asks).toHaveCount(0);
+    expect(sent).toHaveLength(2);
 });
 
 test('an approval that got no answer does not say that nothing ran', async ({ page }) => {
@@ -185,6 +247,55 @@ test('an approval that got no answer does not say that nothing ran', async ({ pa
     await expect(asks).toHaveCount(0);
     await expect(said.last()).toHaveText('Sold again.');
     expect(sent).toHaveLength(6);
+});
+
+test('a yes whose answer was lost is followed by what was asked next, and not by the same again', async ({ page }) => {
+    await page.clock.install();
+    const { add, sent, answers, proposes, sells, say, said, asks, doubt, press } = await openChat(page);
+    const sum = asks.locator('.os-confirm__sum');
+    const skill = asks.locator('.os-confirm__skill');
+    const next = { skill: 'send-letter', arguments: { to: 'Anna' }, pipeline: [], risk_level: 'low' };
+
+    // It is sold, and a letter is the next thing to ask about. The page hears nothing of either.
+    answers(proposes, async (route, { ref }) => {
+        add('assistant', 'Already done: sell. May I do this: Letter?', { decision: 'needs_confirmation', skill: 'send-letter', question: next, ref });
+        await unreachable(route, sent[1]);
+    }, sells);
+    await say('sell it and tell Anna');
+    await press('approve');
+    await expect(skill).toHaveText('send-letter');
+    await expect(sum).toHaveText('Already done: sell. May I do this: Letter?');
+    await expect(asks.locator('.os-pipe__with')).toHaveText('toAnna');
+    await expect(doubt).toHaveCount(0);
+    await press('approve');
+    await expect(asks).toHaveCount(0);
+    await expect(said.last()).toHaveText('Sold.');
+    // Each yes names the question it is to, by the mark that one was asked under.
+    expect(sent.map(({ path, skill: what }) => [path, what])).toEqual([['intent', undefined], ['skill', 'sell'], ['skill', 'send-letter']]);
+    expect(sent.map(({ question }) => question)).toEqual([undefined, sent[0].ref, sent[1].ref]);
+
+    // Another tab has said yes to this one already. Nothing runs again; what comes of that one is shown.
+    const words = 'A yes to this has come before.';
+    answers(proposes, (route) => route.fulfill(json({ decision: 'error', error: words, yes: 'the-first-yes' }, 409)));
+    await say('sell it');
+    await press('approve');
+    await expect(doubt).toHaveText(words);
+    await expect(asks.locator('[data-act="approve"]')).toHaveCount(0);
+    add('assistant', 'Sold over there.', { decision: 'executed', ref: 'the-first-yes' });
+    await page.clock.fastForward(6_000);
+    await expect(asks).toHaveCount(0);
+    await expect(said.last()).toHaveText('Sold over there.');
+
+    // The message's own answer was lost, and that other tab was asked two things and has said yes to the first.
+    answers(async (route, { intent, ref }) => {
+        add('user', intent, { ref });
+        add('assistant', 'It costs money.', { decision: 'needs_confirmation', skill: 'sell', question: { ...next, skill: 'sell' }, ref, yes: 'over-there' });
+        add('assistant', 'And the letter?', { decision: 'needs_confirmation', skill: 'send-letter', question: next, ref: 'over-there' });
+        await unreachable(route, sent[0]);
+    });
+    await say('sell it and tell Anna');
+    await expect(sum).toHaveText('And the letter?');
+    await expect(asks.locator('[data-act="approve"]')).toBeVisible();
 });
 
 test('what was written is there again when the desktop is loaded anew', async ({ page }) => {
@@ -268,7 +379,8 @@ test('what was written is there again when the desktop is loaded anew', async ({
         await broughtBack();
         await say(`and then? ${approved}`);
         comes();
-        await expect(said.last()).toHaveText(`Done: and then? ${approved}`);
+        // Not the last words there: a browser may break the first request off for the load it asked about, and then the turn comes sooner.
+        await expect(said.filter({ hasText: `Done: and then? ${approved}` })).toBeVisible();
     }
     expect(asked().slice(7)).toEqual([
         'intent: sell it', 'intent: sell it', 'intent: and now?',

@@ -14,6 +14,7 @@ use Semitexa\Os\Application\Handler\PayloadHandler\ApproveSkillHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ConversationClearHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ConversationHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\IntentHandler;
+use Semitexa\Os\Application\Handler\PayloadHandler\PipelineHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\ProactiveHandler;
 use Semitexa\Os\Application\Handler\PayloadHandler\SuggestionsHandler;
 use Semitexa\Os\Application\Payload\Request\SuggestionsPayload;
@@ -143,7 +144,7 @@ final class OsAssistantSwitchTest extends TestCase
     #[Test]
     public function every_assistant_route_refuses_before_it_does_anything(): void
     {
-        foreach ([IntentHandler::class, ApproveSkillHandler::class, SuggestionsHandler::class, ProactiveHandler::class, ConversationHandler::class, ConversationClearHandler::class] as $class) {
+        foreach ([IntentHandler::class, ApproveSkillHandler::class, PipelineHandler::class, SuggestionsHandler::class, ProactiveHandler::class, ConversationHandler::class, ConversationClearHandler::class] as $class) {
             $body = self::methodBody($class, 'handle');
             self::assertMatchesRegularExpression('/^\s*OsAssistant::refuseWhenOff\(\'\/os\/[a-z\/]+\'\);/', $body, $class . ' must refuse first');
         }

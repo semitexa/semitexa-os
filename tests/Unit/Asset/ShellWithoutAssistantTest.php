@@ -67,15 +67,23 @@ final class ShellWithoutAssistantTest extends TestCase
             self::assertLessThan($to, $m[0][$i][1], $declaration);
         }
         self::assertSame(2, preg_match_all('/enterWorkspaceFocused\(/', $source, $calls, PREG_OFFSET_CAPTURE), 'declared, and called once');
-        // verify:accept-test-change the second half of a skill is done by finish(): the call stands in its table, and its two callers are the queue and the confirm card
+        // verify:accept-test-change the second half of a skill waits until nothing is asked any more: it is kept with the message that is being answered, and each way such a message ends does it
         [$from, $to] = $body('const HALF_HERE = {', "\n        };\n");
         self::assertGreaterThan($from, $calls[0][1][1], 'by finish()');
         self::assertLessThan($to, $calls[0][1][1], 'by finish()');
-        self::assertSame(2, preg_match_all('/\bfinish\(/', $source, $finishes, PREG_OFFSET_CAPTURE));
-        foreach (['async function processQueue(', 'async function approve('] as $i => $declaration) {
+        self::assertSame(preg_match_all('/\bfinish\(/', $source), preg_match_all('/\bfinish\(S\.run\.later\)/', $source), 'of a message alone');
+        self::assertSame(1, preg_match_all('/S\.run\.later = /', $source));
+        self::assertSame(2, preg_match_all('/\bkeepForLater\(/', $source, $kept, PREG_OFFSET_CAPTURE), 'from an answer, or from the conversation where the answer was lost');
+        foreach (['function answeredMeanwhile(', 'async function settle('] as $i => $declaration) {
             [$from, $to] = $body($declaration);
-            self::assertGreaterThan($from, $finishes[0][$i][1], $declaration);
-            self::assertLessThan($to, $finishes[0][$i][1], $declaration);
+            self::assertGreaterThan($from, $kept[0][$i][1], $declaration);
+            self::assertLessThan($to, $kept[0][$i][1], $declaration);
+        }
+        self::assertSame(3, preg_match_all('/\bsettle\(/', $source, $settles, PREG_OFFSET_CAPTURE), 'declared, and called twice');
+        foreach (['async function processQueue(' => 0, 'async function approve(' => 2] as $declaration => $i) {
+            [$from, $to] = $body($declaration);
+            self::assertGreaterThan($from, $settles[0][$i][1], $declaration);
+            self::assertLessThan($to, $settles[0][$i][1], $declaration);
         }
     }
 

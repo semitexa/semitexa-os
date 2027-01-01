@@ -397,6 +397,10 @@
             const label = ({ plan: t('decision_planning', 'planning…'), ask: t('decision_ask', 'ask (clarify)'), refuse: t('decision_refuse', 'refuse (safety stop)'), needs_confirmation: t('decision_propose', 'propose_skill'), confirm: t('decision_propose', 'propose_skill'), answer: t('decision_answer', 'answer'), executed: t('decision_executed', 'executed'), execute: t('executing', 'executing…'), dialog_exists: t('decision_already_open', 'already open') })[d] || d;
             return '<div class="os-pill ' + cls + '"><span class="dot"></span>' + t('planner_arrow', 'planner → ') + esc(label) + '</div>';
         }
+        function withWhat(given) {
+            const rows = Object.entries(given || {}).map(([name, value]) => '<dt>' + esc(name) + '</dt><dd>' + esc(typeof value === 'string' ? value : JSON.stringify(value)) + '</dd>');
+            return rows.length ? '<dl class="os-pipe__with">' + rows.join('') + '</dl>' : '';
+        }
         function gateHTML() {
             const r = S.run; const st = r.stage;
             const atIt = r.why && heard('user') && !heard('assistant');
@@ -407,16 +411,17 @@
             if (st === 'dialog_exists') return '<div class="os-gate"><div class="os-ask"><div class="os-ask__q">' + esc(r.message || ((r.skill || t('that_tool', 'That tool')) + t('already_open_suffix', ' is already open.'))) + '</div><div class="os-gate__actions" style="margin-top:16px"><button class="os-btn-go" data-act="dlg-switch" data-skill="' + esc(r.skill || '') + '">' + ico('arrow-right',16) + t('switch_to_open', ' Switch to the open one') + '</button><button class="os-btn-sm" data-act="dlg-open-another" data-skill="' + esc(r.skill || '') + '">' + t('open_another', 'Open another') + '</button><button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';
             if (st === 'confirm') {
                 const isPipe = Array.isArray(r.pipeline) && r.pipeline.length > 1;
-                const chipItems = isPipe ? r.pipeline.map(s => s.skill) : (r.skill ? [r.skill] : []);
-                const chips = chipItems.map((p, i) => '<span class="os-pipe__chip">' + (isPipe ? (i + 1) + '. ' : '') + esc(p) + '</span>').join(isPipe ? '<span style="color:#6f7d99">→</span>' : '');
+                // With what each is to be run: a yes is for these very values, so they are shown whole.
+                const steps = isPipe ? r.pipeline : (r.skill ? [r] : []);
+                const chips = steps.map((s, i) => '<div class="os-pipe__step"><span class="os-pipe__chip">' + (isPipe ? (i + 1) + '. ' : '') + esc(s.skill) + '</span>' + withWhat(s.arguments) + '</div>').join('');
                 const heading = isPipe ? (t('pipeline_prefix', 'Pipeline · ') + r.pipeline.length + t('skills_suffix', ' skills')) : (r.skill || t('skill_label', 'Skill'));
                 return '<div class="os-gate" style="max-width:720px"><div class="os-confirm">'
                     + '<div class="os-confirm__head"><div class="os-confirm__skill">' + esc(heading) + '</div>'
                     + '<div class="os-confirm__policy">' + esc(t('risk_prefix', 'risk · ') + (r.policy || 'medium')) + '</div></div>'
                     + '<div class="os-confirm__sum">' + esc(r.message || r.reason || t('run_this_skill', 'Run this skill?')) + '</div>'
                     + (chips ? '<div class="os-pipe">' + chips + '</div>' : '')
-                    + (r.why ? '<div class="os-confirm__doubt">' + esc(noAnswerCame + ' ' + t('may_have_run', 'It is not known whether this has run: look before you approve it again.')) + '</div>' : '')
-                    + '<div class="os-gate__actions"><button class="os-btn-go" data-act="approve">' + ico('check',17) + t('approve_run', ' Approve &amp; run') + '</button>'
+                    + (r.why ? '<div class="os-confirm__doubt">' + esc(r.taken ? r.why : noAnswerCame + ' ' + t('may_have_run', 'It is not known whether this has run: look before you approve it again.')) + '</div>' : '')
+                    + '<div class="os-gate__actions">' + (r.taken ? '' : '<button class="os-btn-go" data-act="approve"' + (Date.now() - r.shown < UNREAD ? ' disabled' : '') + '>' + ico('check',17) + t('approve_run', ' Approve &amp; run') + '</button>')
                     + '<button class="os-btn-sm" data-act="dismiss">' + t('cancel', 'Cancel') + '</button></div></div></div>';
             }
             if (st === 'execute') {
@@ -1361,6 +1366,7 @@
             // What was on its way then has nobody to bring its answer to.
             const asks = { plan: 'unanswered', execute: 'confirm' }[S.run.stage];
             if (asks) { S.run.stage = asks; S.run.why = t('loaded_again', 'The page was loaded again.'); }
+            askHere();
         }
         // Never from what the browser has kept: after Back it answers with what the one before was told.
         // Both name the account this desktop was drawn for: the tabs of a browser share the session, and somebody else may
@@ -1430,29 +1436,56 @@
         // words and beside what came of them, so an answer is told from any other when the request itself brought none.
         const mark = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
         const message = (text) => ({ text, ref: mark() });
+        const UNREAD = 600; // ms in which nobody has read a question that has just come
+        /**
+         * What waits for the person is on the screen: the Workspace has no place for it, nor has a chat folded away beside
+         * the windows. And a question takes no yes in its first moment: that press was meant for what stood there before.
+         */
+        function askHere() {
+            if (S.mode === 'ambient') S.ambientView = 'chat'; // for now: the view they have picked is kept as it is
+            else if (S.chatDock === 'collapsed') setChatDock('open');
+            if (S.run.stage !== 'confirm') return;
+            S.run.shown = Date.now();
+            setTimeout(render, UNREAD);
+        }
         // Nothing came back. The words stay, with a card that says why, and it is the person who sends them again:
         // the site may have had them, and be at the answer still. The poll looks for it (pollProactive).
         async function noAnswer(stage, why) {
             S.run.stage = stage; S.run.why = why;
-            log('no answer', 'danger'); render();
+            askHere(); log('no answer', 'danger'); render();
             await refreshHistory();
         }
-        /** Whether the conversation has words of theirs under the mark of what got no answer. */
-        const heard = (role, such = () => true) => S.history.some(turn => turn.role === role && turn.meta.ref === S.run.ref && such(turn.meta));
-        /**
-         * The answer is in the conversation after all: the card has nothing to ask any more. But not where more came with it
-         * than the words, and was lost: what it asks a yes for, or what the shell has to do itself (see processQueue).
-         */
-        const wasAllOfIt = ({ decision, done }) => !['needs_confirmation', 'dialog_exists'].includes(decision) && !(done || []).some(skill => HALF_HERE[skill]);
+        /** What the conversation has under the mark of what got no answer: of the message, or of any yes to the question on the card. */
+        const heard = (role) => S.history.findLast(turn => turn.role === role && (S.run.yes?.length ? S.run.yes : [S.run.ref]).includes(turn.meta.ref));
         // Two skills leave their second half to the shell, whatever the message ended with: the window of another skill, a
         // question, the assistant's own words. One that failed (or was refused) is not among those that are done.
         const HALF_HERE = {
             'show-in-world': (given) => { if (given.query) enterWorkspaceFocused(String(given.query)); },
             'attach-folder': (given) => { if (given.folder) completeAttachIntent(String(given.folder), String(given.connect_to || '')); },
         };
+        // It may take the chat off the screen, and a question with it: that waits until nothing is asked any more.
+        const keepForLater = (done) => { S.run.later = [...(S.run.later || []), ...(done || [])]; };
         const finish = (done) => (done || []).forEach(one => HALF_HERE[one.skill]?.(one.arguments));
+        /** The answer is in the conversation after all, with all that came with it: what it asks, and what is left to the shell. */
         function answeredMeanwhile() {
-            if (!S.run?.why || !heard('assistant', wasAllOfIt)) return;
+            const came = S.run?.why ? heard('assistant') : undefined;
+            if (!came) return;
+            const { decision, skill, question, ref, yes, done } = came.meta;
+            if (decision === 'needs_confirmation' && !question) return; // it does not say what it asks a yes for
+            keepForLater(done);
+            if (question) {
+                // It was another question. Where that one has had its yes, in another tab, what came of it is further on.
+                S.run = { ...S.run, stage: 'confirm', decision, message: came.text, reason: '', skill: question.skill, arguments: question.arguments, pipeline: question.pipeline || [], policy: question.risk_level, ref, yes: yes ? [yes] : [], taken: !!yes, why: yes ? t('answered_before', 'A yes to this has come before. What came of it shows here.') : '' };
+                askHere(); render();
+                if (yes && yes !== ref) answeredMeanwhile();
+                return;
+            }
+            if (decision === 'dialog_exists') {
+                S.run = { ...S.run, stage: 'dialog_exists', decision, message: came.text, skill, why: '' };
+                askHere(); fetchDialogs(); render();
+                return;
+            }
+            finish(S.run.later);
             S.run = null; S._chillPending = null; S.queue.shift(); render();
             refreshSuggestions(); refreshPrefs(); markWeaveStale(); fetchDialogs().then(render); // as after any answer
             processQueue();
@@ -1470,18 +1503,23 @@
             S.busy = false; stopBusyHints();
             if (S.run !== run) { processQueue(); return; } // it was let go of meanwhile (cameBack)
             S.units = unitsFromOutcome(resp);
-            const d = resp.decision;
             if (resp.unanswered) { await noAnswer('unanswered', resp.unanswered); return; }
+            await settle(resp);
+        }
+        // What came of a message, or of a yes: an answer, or the next thing to ask about.
+        async function settle(resp) {
+            const d = resp.decision;
             S.run.decision = d; S.run.message = resp.message; S.run.reason = resp.reason; S.run.skill = resp.skill; S.run.policy = resp.risk_level; S.run.arguments = resp.arguments; S.run.pipeline = resp.pipeline || [];
             refreshSuggestions(); // the system just learned something — re-adapt the chips
             refreshPrefs();       // a rename intent may have changed the assistant's name
             markWeaveStale();     // a skill (remember/…) may have grown the graph
-            finish(resp.done);
+            keepForLater(resp.done);
 
-            if (d === 'needs_confirmation') { S.run.stage = 'confirm'; log('planner · propose_skill · ' + (resp.skill||'')); render(); return; }
-            if (d === 'dialog_exists') { S.run.stage = 'dialog_exists'; log('already open · ' + (resp.skill||''), 'accent'); fetchDialogs(); render(); return; }
+            if (d === 'needs_confirmation') { S.run.stage = 'confirm'; askHere(); log('planner · propose_skill · ' + (resp.skill||'')); render(); return; }
+            if (d === 'dialog_exists') { S.run.stage = 'dialog_exists'; askHere(); log('already open · ' + (resp.skill||''), 'accent'); fetchDialogs(); render(); return; }
 
             // Everything else is terminal — the exchange is in the DB now.
+            finish(S.run.later);
             S.queue.shift();
             if (d === 'open_dialog') {
                 log('open dialog · ' + (resp.skill||''), 'accent');
@@ -1526,28 +1564,25 @@
         async function approve() {
             const r = S.run; if (!r) return;
             const isPipe = Array.isArray(r.pipeline) && r.pipeline.length > 1;
-            r.stage = 'execute'; r.why = ''; r.ref = mark(); S.busy = true; startBusyHints();
+            const yes = mark();
+            r.stage = 'execute'; r.why = ''; r.yes = [...(r.yes || []), yes]; S.busy = true; startBusyHints();
             S.units = unitsFor(isPipe ? r.pipeline.map(s => s.skill) : (r.skill ? [r.skill] : []), 'running');
             log('execute · SkillExecutor · headless invoke'); render();
             const resp = isPipe
-                ? await post('/os/pipeline', { intent: r.intent, ref: r.ref, steps: r.pipeline })
-                : await post('/os/skill', { intent: r.intent, ref: r.ref, skill: r.skill, arguments: r.arguments || {} });
+                ? await post('/os/pipeline', { intent: r.intent, ref: yes, question: r.ref, steps: r.pipeline })
+                : await post('/os/skill', { intent: r.intent, ref: yes, question: r.ref, skill: r.skill, arguments: r.arguments || {} });
             S.busy = false; stopBusyHints();
             if (S.run !== r) { processQueue(); return; } // the same
             S.units = unitsFromOutcome(resp);
+            if (resp.yes !== undefined) { // it has had one: that one is done, and not this
+                r.taken = true; r.yes = resp.yes ? [resp.yes] : r.yes;
+                await noAnswer('confirm', resp.error);
+                return;
+            }
             if (resp.unanswered) { await noAnswer('confirm', resp.unanswered); return; }
-            finish(resp.done);
+            r.ref = yes; r.yes = []; // what it asks next, it asks under this
             log('observe · ' + (resp.skill||r.skill));
-            // Approved & executed — the result joins the persisted thread; drop
-            // the confirmed message from the queue and continue.
-            S.run = null; S.surfaces = [];
-            S.queue.shift();
-            refreshPrefs();
-            markWeaveStale();
-            await refreshHistory();
-            await showNewWindows();
-            S._chillPending = null; // as after any answer
-            processQueue();
+            await settle(resp);
         }
 
         // ---------- dialogs (Focus / Chill zone) — persistent #wm-layer window manager ----------
@@ -2395,9 +2430,9 @@
                 else if (S.focusedId === id) { dialogState(id, 'minimized'); }
                 else { focusDialog(id); }
             }
-            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); refreshPrefs(); }); refreshHistory(); processQueue(); }
+            else if (act === 'dlg-open-another') { const sk = t.dataset.skill; finish(S.run.later); S.run = null; S.queue.shift(); openDialog(sk).then(() => { S.mode = 'focus'; render(); refreshPrefs(); }); refreshHistory(); processQueue(); }
             else if (act === 'dlg-switch') {
-                const sk = t.dataset.skill; S.run = null; S.queue.shift(); S.mode = 'focus';
+                const sk = t.dataset.skill; finish(S.run.later); S.run = null; S.queue.shift(); S.mode = 'focus';
                 fetchDialogs().then(() => {
                     render();
                     const d = (S.dialogs || []).find(x => x.skill === sk);
@@ -2408,7 +2443,7 @@
             }
             else if (act === 'approve') approve();
             else if (act === 'send-again') { S.run = null; processQueue(); }
-            else if (act === 'dismiss') { S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); showNewWindows(); processQueue(); }
+            else if (act === 'dismiss') { finish(S.run.later); S.run = null; S._chillPending = null; S.surfaces = []; S.queue.shift(); refreshHistory(); refreshPrefs(); showNewWindows(); processQueue(); }
             else if (act === 'close-surface') { S.surfaces = S.surfaces.filter(x => x.id !== t.dataset.id); render(); }
         });
         root.addEventListener('keydown', (e) => {

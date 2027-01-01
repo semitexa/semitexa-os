@@ -47,12 +47,15 @@ final class ConversationTurnMapper implements ResourceModelMapperInterface
             tenant_id: $domainModel->getTenantId(),
             role: $domainModel->getRole(),
             text: $domainModel->getText(),
-            meta_json: (string) json_encode(
-                $domainModel->getMeta(),
-                JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
-            ),
+            meta_json: self::encode($domainModel->getMeta()),
             created_at: $domainModel->getCreatedAt() ?? new \DateTimeImmutable(),
             owner_id: $domainModel->getOwnerId(),
         );
+    }
+
+    /** @param array<string, mixed> $meta */
+    public static function encode(array $meta): string
+    {
+        return json_encode($meta, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 }

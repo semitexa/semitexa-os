@@ -25,7 +25,7 @@ use Semitexa\Core\Tool\ToolResult;
     summary: "Report what's on the user's calendar for a day or range.",
     useWhen: 'The user asks what is on their schedule/calendar, whether they are free, or about upcoming events (e.g. "what\'s on my schedule tomorrow?", "am I free Friday?", "what\'s coming up?"). Put the day/range in the `when` argument (e.g. "today", "tomorrow", "this week", "2026-07-15").',
     avoidWhen: 'The user wants to open the calendar UI or add an event — use the Calendar skill for that.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     exposeArguments: ['when'],
     argumentHints: [

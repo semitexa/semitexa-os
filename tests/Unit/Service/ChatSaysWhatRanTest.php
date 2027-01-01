@@ -172,21 +172,22 @@ final class ChatSaysWhatRanTest extends TestCase
             [$outcome->decision, $outcome->skill, $outcome->arguments, $outcome->pipeline],
         );
         self::assertSame(['first', 'second'], $this->ran);
-        self::assertSame("Already done: first, second.\n\nTool call: sell", $outcome->message);
+        self::assertSame("Already done: first, second.\n\nMay I do this: Sell?", $outcome->message);
         self::assertSame(['first', 'second'], array_column($outcome->done, 'skill'));
     }
 
+    /** Of a model that takes no tools: it plans the whole at once. One that takes them is asked again after each step. */
     #[Test]
     public function a_chain_of_one_is_approved_with_its_arguments(): void
     {
         $sell = ['skill' => 'sell', 'arguments' => ['price' => '1']];
         $first = ['skill' => 'first', 'arguments' => []];
 
-        $one = $this->turn(['chain' => [$sell]]);
-        self::assertSame(['sell', ['price' => '1'], [], null], [$one->skill, $one->arguments, $one->pipeline, $one->message]);
+        $one = $this->planned([$sell]);
+        self::assertSame(['sell', ['price' => '1'], [], 'May I do this: Sell?'], [$one->skill, $one->arguments, $one->pipeline, $one->message]);
 
-        $two = $this->turn(['chain' => [$first, $sell]]);
-        self::assertSame([[], [$first, $sell], null], [$two->arguments, $two->pipeline, $two->message]);
+        $two = $this->planned([$first, $sell]);
+        self::assertSame([[], [$first, $sell], 'May I do this: First, Sell?'], [$two->arguments, $two->pipeline, $two->message]);
         self::assertSame([], $this->ran);
     }
 
@@ -197,11 +198,9 @@ final class ChatSaysWhatRanTest extends TestCase
         $first = ['skill' => 'first', 'arguments' => []];
         $sell = ['skill' => 'sell', 'arguments' => ['price' => '1']];
 
-        $reason = $this->turn(['call' => 'sell', 'with' => ['price' => '1']])->displayText();
-        self::assertSame('Tool call: sell', $reason, 'when the planner gave one');
         self::assertSame(
-            ['Run sell?', 'Run first, sell?'],
-            [$this->turn(['chain' => [$sell]])->displayText(), $this->turn(['chain' => [$first, $sell]])->displayText()],
+            ['May I do this: Sell?', 'May I do this: Sell?', 'May I do this: First, Sell?'],
+            [$this->turn(['call' => 'sell', 'with' => ['price' => '1']])->displayText(), $this->planned([$sell])->displayText(), $this->planned([$first, $sell])->displayText()],
         );
     }
 
@@ -211,19 +210,14 @@ final class ChatSaysWhatRanTest extends TestCase
         yield 'a question' => [['call' => 'ask_user', 'with' => ['message' => 'At what time?']], IntentDecision::Ask, "Already done: first. Failed: second.\n\nAt what time?"];
         yield 'a refusal' => [['call' => 'refuse_request', 'with' => ['message' => 'Not that.']], IntentDecision::Refuse, "Already done: first. Failed: second.\n\nNot that."];
         yield 'a window' => [['call' => 'Desk'], IntentDecision::OpenDialog, "Already done: first. Failed: second.\n\nOpened Desk in Focus."];
-        yield 'a chain nobody can run' => [['chain' => [['skill' => 'nothing', 'arguments' => []]]], IntentDecision::Error, "Already done: first. Failed: second.\n\nPipeline references unknown skill 'nothing' — rejected."];
-        yield 'a chain that needs nobody' => [
-            ['chain' => [['skill' => 'third', 'arguments' => []]]],
-            IntentDecision::Executed,
-            "» first\nfirst is done.\n\n» second\n(failed) Closed.\n\n» third\nthird is done.",
-        ];
+        yield 'a chain nobody can run' => [['chain' => [['skill' => 'nothing', 'arguments' => []]]], IntentDecision::Error, "Already done: first. Failed: second.\n\nPlanner proposed unknown skill 'nothing' — rejected."];
         // The planner words an answer from what the skills returned.
         yield 'an answer' => [['call' => 'final_answer', 'with' => ['message' => 'First is done, second is closed.']], IntentDecision::Answer, 'First is done, second is closed.'];
     }
 
-    /** Gemini calls a skill as a tool; any other model reads of the skills and answers in JSON. */
+    /** Gemini calls a skill as a tool; a model that cannot reads of the skills and answers in JSON. */
     #[Test]
-    public function only_gemini_is_given_the_skills_as_tools(): void
+    public function a_model_that_takes_no_tools_is_told_of_the_skills(): void
     {
         $this->turn(['call' => 'final_answer', 'with' => ['message' => 'Hello.']]);
         /** @var array{tools?: list<array{functionDeclarations: list<array{name: string}>}>} $sent */
@@ -231,15 +225,7 @@ final class ChatSaysWhatRanTest extends TestCase
         self::assertContains('sell', array_column($sent['tools'][0]['functionDeclarations'] ?? [], 'name'));
 
         $asked = [];
-        $runner = $this->runner();
-        (new \ReflectionProperty($runner, 'providers'))->setValue($runner, (new LlmProviderResolver())->withProvider(new PlayedModel(
-            static function (LlmRequest $request) use (&$asked): LlmResponse {
-                $asked[] = $request;
-
-                return new LlmResponse('{"type":"answer","message":"Hello."}', true);
-            },
-        )));
-        self::assertSame('Hello.', self::orchestrated($runner)->message);
+        self::assertSame('Hello.', $this->told('{"type":"answer","message":"Hello."}', $asked)->message);
         self::assertSame([[]], array_map(static fn (LlmRequest $request): array => $request->tools, $asked));
         self::assertStringContainsString('sell', $asked[0]->systemPrompt);
     }
@@ -251,7 +237,7 @@ final class ChatSaysWhatRanTest extends TestCase
         $outcome = $this->turn(['call' => 'first'], ['fails' => 401]);
 
         self::assertSame(
-            [IntentDecision::Refuse, "Already done: first.\n\nThe AI provider does not accept the key it is given. The server’s owner can change it in AI providers.", 'The language model gave no answer.', null],
+            [IntentDecision::Refuse, "first is done.\n\nThe AI provider does not accept the key it is given. The server’s owner can change it in AI providers.", 'The language model gave no answer.', null],
             [$outcome->decision, $outcome->message, $outcome->reason, $outcome->error],
         );
     }
@@ -267,7 +253,25 @@ final class ChatSaysWhatRanTest extends TestCase
 
         self::assertSame([$decision, $said], [$outcome->decision, $outcome->displayText()]);
         // The shell does the second half of some skills, and learns here which of them went well.
-        self::assertSame($decision === IntentDecision::Executed ? ['first', 'third'] : ['first'], array_column($outcome->done, 'skill'));
+        self::assertSame(['first'], array_column($outcome->done, 'skill'));
+    }
+
+    #[Test]
+    public function a_planned_chain_says_what_each_skill_of_it_did(): void
+    {
+        $this->answers = ['second' => ToolResult::error('Closed.')];
+        $chain = array_map(static fn (string $skill): array => ['skill' => $skill, 'arguments' => []], ['first', 'second', 'third']);
+
+        $outcome = $this->planned($chain);
+
+        self::assertSame([IntentDecision::Executed, "» first\nfirst is done.\n\n» second\n(failed) Closed.\n\nNot run: third."], [$outcome->decision, $outcome->displayText()]);
+        self::assertSame(['first'], array_column($outcome->done, 'skill'));
+
+        $long = $this->planned([...$chain, ...$chain]);
+        self::assertSame([IntentDecision::Error, 'Planner proposed a pipeline with no steps, or with too many.'], [$long->decision, $long->displayText()]);
+
+        $nobody = $this->planned([...$chain, ['skill' => 'nothing', 'arguments' => []]]);
+        self::assertSame([IntentDecision::Error, "Pipeline references unknown skill 'nothing' — rejected."], [$nobody->decision, $nobody->displayText()]);
     }
 
     #[Test]
@@ -371,6 +375,31 @@ final class ChatSaysWhatRanTest extends TestCase
         return self::orchestrated($runner);
     }
 
+    /** @param list<array{skill: string, arguments: array<string, mixed>}> $chain */
+    private function planned(array $chain): IntentOutcome
+    {
+        return $this->told((string) json_encode(['type' => 'propose_pipeline', 'steps' => $chain]));
+    }
+
+    /**
+     * A turn with a model that takes no tools, and says $json.
+     *
+     * @param list<LlmRequest> $asked
+     */
+    private function told(string $json, array &$asked = []): IntentOutcome
+    {
+        $runner = $this->runner();
+        (new \ReflectionProperty($runner, 'providers'))->setValue($runner, (new LlmProviderResolver())->withProvider(new PlayedModel(
+            static function (LlmRequest $request) use (&$asked, $json): LlmResponse {
+                $asked[] = $request;
+
+                return new LlmResponse($json, true);
+            },
+        )));
+
+        return self::orchestrated($runner);
+    }
+
     private static function orchestrated(SkillLoopRunner $runner): IntentOutcome
     {
         $skills = array_map(self::skill(...), array_keys(self::PLAYED));
@@ -398,6 +427,7 @@ final class ChatSaysWhatRanTest extends TestCase
             executionKind: AiExecutionKind::DirectCommand,
             skillClass: self::PLAYED[$name],
             entry: $name === 'Desk' ? '/os/app/desk' : null,
+            hints: ['readOnly' => $name !== 'sell', 'destructive' => false, 'idempotent' => false, 'openWorld' => false],
         );
     }
 

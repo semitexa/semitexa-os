@@ -24,7 +24,7 @@ use Semitexa\Core\Tool\ToolResult;
     name: 'os:updates',
     summary: 'Report the update state: installed release set, last update run, recent changes and release notes.',
     useWhen: 'The user asks in chat what is new, what version is installed, whether updates ran, or what changed recently.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     argumentPolicy: ToolArgumentPolicy::None,
     surfaces: ['web'],
