@@ -277,6 +277,7 @@ final class OsSignUpTest extends TestCase
         self::assertSame('/os', $done->getRedirectUrl());
         self::assertSame([UserStatus::Active, 'anna@example.test'], [$this->anna()->getStatus(), $this->signedIn($session)]);
         self::assertNotSame($before, $session->getId(), 'not under an id somebody may have planted');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32,}$/', $session->getId());
         self::assertNotNull($this->anna()->getLastLoginAt());
         self::assertSame(['__Host-os-signup=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=lax'], $this->keepCookies(), 'the secret is of no more use');
 
