@@ -38,7 +38,7 @@ final class OsGreetsByAccountNameTest extends TestCase
     }
 
     /**
-     * The real OsAdminSession::seedUserName over a real OsPreferences, with only
+     * The real OsAdminSession::introduce() over a real OsPreferences, with only
      * the settings store faked — that store is an interface, OsPreferences is
      * final, and a test that re-implemented the seeding would have passed with
      * the production code deleted. Nobody is signed in yet on the request, as when
@@ -69,7 +69,7 @@ final class OsGreetsByAccountNameTest extends TestCase
         $before = AuthContextStore::getUser();
         AuthContextStore::clear();
         try {
-            (new \ReflectionMethod(OsAdminSession::class, 'seedUserName'))->invoke($session, $user);
+            (new \ReflectionMethod(OsAdminSession::class, 'introduce'))->invoke($session, $user);
         } finally {
             if ($before !== null) {
                 AuthContextStore::setUser($before);
@@ -122,6 +122,6 @@ final class OsGreetsByAccountNameTest extends TestCase
         // screen that has to remember to ask.
         $source = file_get_contents((new \ReflectionClass(OsAdminSession::class))->getFileName());
         $this->assertIsString($source);
-        $this->assertStringContainsString('$this->seedUserName($user);', $source);
+        $this->assertStringContainsString('$this->introduce($user);', $source);
     }
 }

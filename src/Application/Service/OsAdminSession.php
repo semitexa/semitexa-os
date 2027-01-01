@@ -9,6 +9,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Exception\ServiceUnavailableException;
+use Semitexa\Core\Lifecycle\CurrentRequestStore;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
@@ -360,7 +361,7 @@ final class OsAdminSession
             };
         }
 
-        $this->seedUserName($user);
+        $this->introduce($user);
     }
 
     /**
@@ -382,25 +383,20 @@ final class OsAdminSession
     }
 
     /**
-     * Give the OS the name the account already carries.
+     * Give the console what this sign-in already knows of the person: the name the account carries, and the language of
+     * the page they signed in on.
      *
-     * The console greeted a signed-in person with nothing, because the name it
-     * greets by is an OS preference and the preference started empty — while the
-     * identity that had just signed in was carrying a display name the whole
-     * time. Nobody had to be asked; nobody had asked.
+     * The console greeted a signed-in person with nothing, because the name it greets by is an OS preference and the
+     * preference started empty, while the identity that had just signed in was carrying a display name the whole time.
+     * And whoever signed in at /uk/os/login got a desktop in Ukrainian with every window in the site's own language.
      *
-     * Seeded once, never overwritten: `set-user-name` is how a person says what
-     * to call them, and re-applying the account's name on every sign-in would
-     * quietly undo that on the next visit.
+     * Seeded once, never overwritten: what a person says later stays ({@see OsPreferences::introduce()}).
      */
-    private function seedUserName(PlatformUser $user): void
+    private function introduce(PlatformUser $user): void
     {
-        // Lazily built rather than injected: OsPreferences is itself
-        // container-managed and this is the only thing here that needs it, so
-        // taking it as a property would make every construction of the session
-        // service drag it along.
-        // getDisplayName() falls back to the email; an identity with neither is given no name.
-        ($this->preferences ?? new OsPreferences())->introduce($user->getId(), $user->getDisplayName());
+        // Lazily built rather than injected: OsPreferences is itself container-managed and this is the only thing here
+        // that needs it, so taking it as a property would make every construction of the session service drag it along.
+        ($this->preferences ?? new OsPreferences())->introduce($user, CurrentRequestStore::get());
     }
 
     /** Signing out while acting as a user ends the act, and only that. */
