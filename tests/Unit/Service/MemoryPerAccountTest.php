@@ -7,6 +7,7 @@ namespace Semitexa\Os\Tests\Unit\Service;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
+use Semitexa\Core\Auth\AuthResult;
 use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
 use Semitexa\Core\Support\CoroutineLocal;
@@ -54,6 +55,7 @@ final class MemoryPerAccountTest extends TestCase
     use BuildsContainerManagedObjects;
 
     private ?AuthenticatableInterface $userBefore = null;
+    private ?AuthResult $resultBefore = null;
 
     private OrmManager $orm;
 
@@ -72,6 +74,7 @@ final class MemoryPerAccountTest extends TestCase
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
         CoroutineLocal::remove('os.graph.briefing');
         foreach (['SEMITEXA_WINDOW_MODE' => 'web', 'SEMITEXA_OS_AUTH' => ''] as $name => $value) {
             $this->environment[$name] = getenv($name);
@@ -96,6 +99,9 @@ final class MemoryPerAccountTest extends TestCase
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
         }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
         CoroutineLocal::remove('os.graph.briefing');
         foreach ($this->environment as $name => $value) {
             putenv($value === false ? $name : "{$name}={$value}");
@@ -115,7 +121,7 @@ final class MemoryPerAccountTest extends TestCase
 
         // An admin of the site too: it is hers, not the site's.
         $this->signIn('bohdan', UserRole::Admin);
-        self::assertStringNotContainsString('Clinic', $this->world()->recall());
+        self::assertSame("Your world is just getting started — nothing is connected to you yet. Tell me what you're working on.", $this->world()->recall());
         self::assertSame("I don't have anything about \"Clinic contract\" in your world yet.", $this->world()->recall('Clinic contract'));
         self::assertSame('', $this->world()->worldBriefing(), 'nor does his assistant carry it into a turn');
         self::assertSame([], $this->world()->projects());
