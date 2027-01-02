@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Contract\TypedHandlerInterface;
 use Semitexa\Os\Application\Payload\Request\OsConnectSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsConnectResource;
+use Semitexa\Os\Application\Service\OsLanguages;
 use Semitexa\Platform\User\Domain\Enum\ExternalEntryOutcome;
 
 /** The answer to "is this account yours?": connected and signed in, or nothing is. */
@@ -50,7 +51,7 @@ final class OsConnectSubmitHandler extends OsConnectPage implements TypedHandler
 
         return match (true) {
             $user === null => $this->back($resource, $entry->outcome->value, $signedIn !== null),
-            $user->getId() !== $signedIn?->getId() => $this->letIn($resource, $user, $next),
+            $user->getId() !== $signedIn?->getId() => $this->letIn($resource, $user, $next, OsLanguages::ofVisitor($this->request)),
             $next !== '' => $this->to($resource, $this->policy->safeReturnPath($next)),
             default => $this->back($resource, $entry->outcome->value, true),
         };

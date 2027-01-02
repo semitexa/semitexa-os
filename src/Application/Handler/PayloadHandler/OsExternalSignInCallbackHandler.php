@@ -67,7 +67,7 @@ final class OsExternalSignInCallbackHandler extends OsExternalSignInPages implem
 
         return match (true) {
             $user === null || $connecting => $this->back($resource, $entry->outcome->value, $connecting),
-            default => $this->letIn($resource, $user, $wanted->getNext()),
+            default => $this->letIn($resource, $user, $wanted->getNext(), $wanted->getSpoken()),
         };
     }
 }

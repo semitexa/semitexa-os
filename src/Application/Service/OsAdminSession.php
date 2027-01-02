@@ -16,6 +16,7 @@ use Semitexa\Os\Application\Payload\Session\OsActingSegment;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Os\Application\Payload\Session\OsExternalSignInSegment;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\ExternalAccounts;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -63,6 +64,10 @@ final class OsAdminSession
     /** Providers' accounts waiting to be connected. Unset where the service is built by hand (tests): none waits then. */
     #[InjectAsReadonly]
     protected ExternalAccounts $external;
+
+    /** Unset where the service is built by hand (tests): no language is kept at a sign-in then. */
+    #[InjectAsReadonly]
+    protected PersonalSettingClaimsInterface $claims;
 
     /** The signed-in admin, or the user an owner is acting as here; null when nobody is. */
     public function current(?SessionInterface $session): ?PlatformUser
@@ -321,8 +326,11 @@ final class OsAdminSession
      *
      * $withPassword: they have just given the account's password, which also answers for a provider's account that
      * waits to be connected to it ({@see ExternalAccounts::proven()}).
+     *
+     * $language: what the page they signed in on spoke ({@see OsLanguages::ofVisitor()}); '' where no page was signed in on,
+     * as when a password change goes on with its session.
      */
-    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null, bool $withPassword = false): void
+    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null, bool $withPassword = false, string $language = ''): void
     {
         // Whoever signs in here is themselves: an act under way in this session is over.
         $this->endAct($session);
@@ -360,7 +368,7 @@ final class OsAdminSession
             };
         }
 
-        $this->seedUserName($user);
+        $this->introduce($user, $language);
     }
 
     /**
@@ -382,25 +390,25 @@ final class OsAdminSession
     }
 
     /**
-     * Give the OS the name the account already carries.
+     * Give the console what this sign-in already knows of the person: the name the account carries, and the language of
+     * the page they signed in on.
      *
-     * The console greeted a signed-in person with nothing, because the name it
-     * greets by is an OS preference and the preference started empty — while the
-     * identity that had just signed in was carrying a display name the whole
-     * time. Nobody had to be asked; nobody had asked.
+     * The console greeted a signed-in person with nothing, because the name it greets by is an OS preference and the
+     * preference started empty, while the identity that had just signed in was carrying a display name the whole time.
+     * And whoever signed in at /uk/os/login got a desktop in Ukrainian with every window in the site's own language.
      *
-     * Seeded once, never overwritten: `set-user-name` is how a person says what
-     * to call them, and re-applying the account's name on every sign-in would
-     * quietly undo that on the next visit.
+     * Seeded once, never overwritten: what a person says later stays ({@see OsPreferences::introduce()}).
      */
-    private function seedUserName(PlatformUser $user): void
+    private function introduce(PlatformUser $user, string $language): void
     {
-        // Lazily built rather than injected: OsPreferences is itself
-        // container-managed and this is the only thing here that needs it, so
-        // taking it as a property would make every construction of the session
-        // service drag it along.
-        // getDisplayName() falls back to the email; an identity with neither is given no name.
-        ($this->preferences ?? new OsPreferences())->introduce($user->getId(), $user->getDisplayName());
+        // Lazily built rather than injected: OsPreferences is itself container-managed and this is the only thing here
+        // that needs it, so taking it as a property would make every construction of the session service drag it along.
+        try {
+            ($this->preferences ?? new OsPreferences())->introduce($user, $language, $this->claims ?? null);
+        } catch (\Throwable $e) {
+            // They are signed in by now. Without this they are greeted by no name until the next time.
+            FallbackErrorLogger::log('The console could not be told who signed in', ['user' => $user->getId(), 'error' => $e->getMessage()]);
+        }
     }
 
     /** Signing out while acting as a user ends the act, and only that. */

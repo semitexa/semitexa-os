@@ -14,6 +14,7 @@ use Semitexa\Core\Locale\LocaleSwitch;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Payload\Request\OsExternalSignInPayload;
 use Semitexa\Os\Application\Payload\Session\OsExternalSignInSegment;
+use Semitexa\Os\Application\Service\OsLanguages;
 
 /** A button of the sign-in page or of Settings: the browser is sent off to the provider. */
 #[AsPayloadHandler(payload: OsExternalSignInPayload::class, resource: ResourceResponse::class)]
@@ -52,6 +53,7 @@ final class OsExternalSignInHandler extends OsExternalSignInPages implements Typ
             $payload->getNext() === '' ? '' : $this->policy->safeReturnPath($payload->getNext()),
             LocaleContextStore::getLocale(),
             $this->session->getPayload(OsExternalSignInSegment::class)->getAfterwards(),
+            OsLanguages::ofVisitor($this->request),
         ));
         $resource->setHeader('Cache-Control', 'no-store');
 

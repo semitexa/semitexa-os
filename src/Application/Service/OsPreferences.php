@@ -11,8 +11,10 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Request;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
+use Semitexa\Platform\User\Domain\Model\PlatformUser;
 
 /**
  * OS personalisation preferences — the assistant's name (defaults to Solomiia,
@@ -424,12 +426,27 @@ final class OsPreferences
         return $this->all();
     }
 
-    /** Call $account by $name until they say otherwise. Whose it is has to be named: while one signs in the request is nobody's, and a name kept then would be the site's. */
-    public function introduce(string $account, string $name): void
+    /**
+     * Until they say otherwise, call them by the account's name and speak the language of the page they signed in on,
+     * $language: that page may have it from its address, and no window of the console has one there. Whose it is has to
+     * be named: while one signs in the request is nobody's, and what is kept then would be the site's.
+     *
+     * @param PersonalSettingClaimsInterface|null $claims none: no language is kept
+     */
+    public function introduce(PlatformUser $user, string $language = '', ?PersonalSettingClaimsInterface $claims = null): void
     {
-        $clean = $this->cleanName($name);
-        if ($clean !== null && $this->settings()->getForUser(self::MODULE, self::KEY_USER_NAME, $account) === null) {
-            $this->settings()->setForUser(self::MODULE, self::KEY_USER_NAME, $clean, $account);
+        $account = $user->getId();
+        $settings = $this->settings();
+        // getDisplayName() falls back to the email; an identity with neither is given no name.
+        $name = $this->cleanName($user->getDisplayName());
+        if ($name !== null && $settings->getForUser(self::MODULE, self::KEY_USER_NAME, $account) === null) {
+            $settings->setForUser(self::MODULE, self::KEY_USER_NAME, $name, $account);
+        }
+        $offered = $claims === null || $language === '' || $this->localeOverrideValue() !== '' ? null : OsLanguages::match($language);
+        // The language the site was given before each person had their own stays its owner's and admins' (OsPersonalSetting).
+        if ($offered !== null && !($user->getRole()->canManageUsers() && $settings->get(self::MODULE, self::KEY_LOCALE) !== null)) {
+            // Only where there still is none: one they pick in another window at this very moment stays.
+            $claims?->claimForUser(self::MODULE, self::KEY_LOCALE, null, $offered, $account);
         }
     }
 

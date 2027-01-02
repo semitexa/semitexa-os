@@ -79,20 +79,20 @@ abstract class OsExternalSignInPages extends OsVisitorForms
     }
 
     /**
-     * Signed in, as with a password: {@see OsLoginSubmitHandler}.
+     * Signed in, as with a password: {@see OsLoginSubmitHandler}. $language is what the page they began on spoke.
      *
      * @template T of ResourceResponse
      * @param T $resource
      * @return T
      */
-    protected function letIn(ResourceResponse $resource, PlatformUser $user, string $next): ResourceResponse
+    protected function letIn(ResourceResponse $resource, PlatformUser $user, string $next, string $language): ResourceResponse
     {
         // A listener of the account's making may have kept it out. Its status, not the lock of wrong passwords: whoever
         // knows the address can lock that, and no password was given here.
         if (!$user->getStatus()->canAuthenticate() || !$this->admins->isLetInHere($user)) {
             return $this->back($resource, 'not-let-in');
         }
-        $this->admins->signIn($this->session, $user, OsClientLabel::of($this->request->getHeader('User-Agent')));
+        $this->admins->signIn($this->session, $user, OsClientLabel::of($this->request->getHeader('User-Agent')), language: $language);
         $intended = $this->admins->takeIntendedPath($this->session);
 
         return $this->to($resource, match (true) {

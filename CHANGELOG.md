@@ -28,6 +28,10 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
   - A desktop whose sign-in is off has one memory, as before. Whoever signs in to it from another machine has their own, and does not get the desktop's.
   - A project with a graph store of its own in place of `semitexa/weave`'s has to let it keep accounts apart (`OwnedGraphStoreInterface`). Without that the console remembers nothing for people who sign in: the Workspace answers with an error, and the assistant goes on without a memory.
 
+### Fixed
+- Whoever signed in at `/uk/os/login` and had picked no language got a desktop in Ukrainian with every window, and the assistant's questions, in the site's default language. The console speaks the language of the page they signed in on now, until they pick another in Settings. Who is signed in already gets it with their next sign-in. `SEMITEXA_OS_LOCALE` goes before it, and so does the language that the site's owner or an admin has had.
+- A sign-in failed when the console could not read or write the name it greets by. It succeeds now, and the name is kept at the next one.
+
 ## 2027.01.01.1608 — 2027-01-01
 
 ### Changed

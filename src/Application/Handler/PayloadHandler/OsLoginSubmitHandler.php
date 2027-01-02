@@ -19,6 +19,7 @@ use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsAuthPolicy;
 use Semitexa\Os\Application\Service\OsClientLabel;
 use Semitexa\Os\Application\Service\OsExternalSignIn;
+use Semitexa\Os\Application\Service\OsLanguages;
 use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Platform\User\Application\Service\UserAuthenticator;
@@ -133,7 +134,7 @@ final class OsLoginSubmitHandler implements TypedHandlerInterface
             $this->limiter->release($decision);
         }
 
-        $this->admins->signIn($this->session, $attempt->user, OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null), withPassword: true);
+        $this->admins->signIn($this->session, $attempt->user, OsClientLabel::of(isset($this->request) ? $this->request->getHeader('User-Agent') : null), withPassword: true, language: OsLanguages::ofVisitor($this->request ?? null));
 
         $intended = $this->admins->takeIntendedPath($this->session);
 

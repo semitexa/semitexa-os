@@ -22,13 +22,17 @@ final class OsExternalSignInSegment
     /** The language of the page they left: the address a provider sends back to names none. */
     private string $language = '';
 
-    public static function of(string $connectTo, string $next, string $language, string $afterwards = ''): self
+    /** What that page spoke. The same, but where its address names no language: a cookie or the browser does then. */
+    private string $spoken = '';
+
+    public static function of(string $connectTo, string $next, string $language, string $afterwards = '', string $spoken = ''): self
     {
         $segment = new self();
         $segment->connectTo = $connectTo;
         $segment->next = $next;
         $segment->language = $language;
         $segment->afterwards = $afterwards;
+        $segment->spoken = $spoken;
 
         return $segment;
     }
@@ -71,5 +75,15 @@ final class OsExternalSignInSegment
     public function setLanguage(string $language): void
     {
         $this->language = $language;
+    }
+
+    public function getSpoken(): string
+    {
+        return $this->spoken;
+    }
+
+    public function setSpoken(string $spoken): void
+    {
+        $this->spoken = $spoken;
     }
 }
