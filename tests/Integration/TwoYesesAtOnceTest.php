@@ -28,6 +28,7 @@ final class TwoYesesAtOnceTest extends TestCase
     #[Test]
     public function the_second_one_runs_nothing(): void
     {
+        /** @var \ArrayObject<string, mixed> $came */
         $came = new \ArrayObject();
         $failure = null;
         $hooks = Runtime::getHookFlags();
@@ -70,15 +71,15 @@ final class TwoYesesAtOnceTest extends TestCase
             // Hooks left on outside a coroutine break PDO in later tests.
             Runtime::enableCoroutine(0);
             Coroutine::set(['hook_flags' => $hooks ?: SWOOLE_HOOK_ALL]);
-            AuthContextStore::clear();
         }
         if ($failure !== null) {
             throw $failure;
         }
 
-        self::assertTrue($came['waits'], 'for the row');
-        self::assertInstanceOf(QuestionAnsweredException::class, $came['second']);
-        self::assertSame('y-1', $came['second']->yes);
+        self::assertTrue($came['waits'] ?? null, 'for the row');
+        $second = $came['second'] ?? null;
+        self::assertInstanceOf(QuestionAnsweredException::class, $second);
+        self::assertSame('y-1', $second->yes);
     }
 
     private static function signIn(string $id): void
