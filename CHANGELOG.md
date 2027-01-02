@@ -7,7 +7,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
-## Unreleased
+## 2027.01.02.0615 — 2027-01-02
 
 ### Added
 - People sign in and sign up through a provider, where the project has a package for one with its keys set, and `SEMITEXA_OS_EXTERNAL_SIGN_IN_URL` names where the provider sends them back: `https://<site>/os/sign-in/{provider}/callback`. Without these nothing changes. The buttons are offered on the host of that address only. The packages for GitHub and GitLab (`semitexa/auth-github`, `semitexa/auth-gitlab`) are not released yet; until they are, a project can have a class of its own of `ExternalSignInProviderInterface` (`semitexa/auth`).

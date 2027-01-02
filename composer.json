@@ -11,11 +11,11 @@
     ],
     "require": {
         "php": "^8.4",
-        "semitexa/core": ">=2026.12.26.2232 || dev-master",
+        "semitexa/core": ">=2027.01.02.0615 || dev-master",
         "semitexa/api": ">=2026.12.30.0435 || dev-master",
-        "semitexa/auth": "*",
+        "semitexa/auth": ">=2027.01.02.0615 || dev-master",
         "semitexa/authorization": "*",
-        "semitexa/platform-user": ">=2027.01.01.1608 || dev-master",
+        "semitexa/platform-user": ">=2027.01.02.0615 || dev-master",
         "semitexa/assistant": ">=2026.12.26.2232 || dev-master",
         "semitexa/llm": ">=2026.12.30.0435 || dev-master",
         "semitexa/prompt": ">=2026.09.16.0602 || dev-master",
@@ -25,7 +25,7 @@
         "semitexa/platform-settings": ">=2026.12.22.1750 || dev-master",
         "semitexa/platform-ui": ">=2026.12.25.2139 || dev-master",
         "semitexa/theme": "*",
-        "semitexa/weave": ">=2026.11.23.0659 || dev-master",
+        "semitexa/weave": ">=2027.01.02.0615 || dev-master",
         "semitexa/update": "*",
         "semitexa/crud": ">=2026.12.22.1750 || dev-master"
     },
@@ -55,16 +55,16 @@
         },
         "semitexa": {
             "floors": {
-                "semitexa/auth": "next",
+                "semitexa/auth": "2027.01.02.0615",
                 "semitexa/crud": "2026.12.22.1750",
                 "semitexa/orm": "2026.12.13.1727",
                 "semitexa/platform-ui": "2026.12.25.2139",
-                "semitexa/platform-user": "next",
+                "semitexa/platform-user": "2027.01.02.0615",
                 "semitexa/platform-settings": "2026.12.22.1750",
-                "semitexa/core": "next",
+                "semitexa/core": "2027.01.02.0615",
                 "semitexa/llm": "2026.12.30.0435",
                 "semitexa/ssr": "2026.10.14.0919",
-                "semitexa/weave": "next",
+                "semitexa/weave": "2027.01.02.0615",
                 "semitexa/assistant": "2026.12.26.2232",
                 "semitexa/api": "2026.12.30.0435"
             }
