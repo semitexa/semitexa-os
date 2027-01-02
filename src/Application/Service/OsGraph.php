@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Os\Application\Service;
 
-use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Log\FallbackErrorLogger;
@@ -14,7 +13,6 @@ use Semitexa\Core\Tenant\TenantContextAccess;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
-use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Weave\Application\Service\GraphStore;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 use Semitexa\Weave\Domain\Contract\OwnedGraphStoreInterface;
@@ -90,7 +88,8 @@ final class OsGraph
     public function mine(): GraphStoreInterface
     {
         $graph = $this->of(ConversationStore::currentOwner());
-        if ($graph instanceof OwnedGraphStoreInterface && $this->mayTakeWhatWasShared()) {
+        $site = TenantContextAccess::tenantId($this->tenantContextStore()->tryGet());
+        if ($graph instanceof OwnedGraphStoreInterface && OsPersonalSetting::mayTakeForGood($site)) {
             $this->claimWhatWasShared($graph);
         }
 
@@ -120,23 +119,6 @@ final class OsGraph
     private static function ownerOf(GraphStoreInterface $graph): string
     {
         return $graph instanceof OwnedGraphStoreInterface ? $graph->ownerId() : '';
-    }
-
-    /**
-     * Whether what the assistant was told before every person had a memory of their own is for whoever asks: the site's
-     * owner, or an admin of it. Not on somebody's own machine, where it is the memory of the person at it, who has no
-     * account. Nor, on one of several sites, for the server's owner, who may open each of them: nothing would give it back
-     * to the people of that site.
-     */
-    private function mayTakeWhatWasShared(): bool
-    {
-        $principal = AuthContextStore::getUser();
-        if (!$principal instanceof UserPrincipal || !$principal->user->getRole()->canManageUsers() || OsAuthPolicy::isOnesOwnMachine()) {
-            return false;
-        }
-        $site = TenantContextAccess::tenantId($this->tenantContextStore()->tryGet());
-
-        return $site === null || $principal->user->getTenantId() === $site;
     }
 
     /** It goes to whoever of them asks first. Until then nobody reads it ({@see of()}). */

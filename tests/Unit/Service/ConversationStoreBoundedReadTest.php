@@ -96,8 +96,8 @@ final class ConversationStoreBoundedReadTest extends TestCase
         // details: id order == insertion order == turn number.
         for ($i = 1; $i <= $n; $i++) {
             $this->db->execute(
-                'INSERT INTO os_conversation_turn (id, tenant_id, role, text, meta_json, created_at)
-                 VALUES (:id, :tenant, :role, :text, :meta, :created)',
+                'INSERT INTO os_conversation_turn (id, tenant_id, role, text, meta_json, created_at, owner_id)
+                 VALUES (:id, :tenant, :role, :text, :meta, :created, :owner)',
                 [
                     'id' => sprintf('turn-%08d', $i),
                     'tenant' => 'default',
@@ -105,6 +105,7 @@ final class ConversationStoreBoundedReadTest extends TestCase
                     'text' => 'turn-' . $i,
                     'meta' => '[]',
                     'created' => (new \DateTimeImmutable())->format('Y-m-d H:i:s.u'),
+                    'owner' => ConversationStore::currentOwner(),
                 ],
             );
         }

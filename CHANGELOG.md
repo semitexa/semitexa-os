@@ -29,6 +29,7 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
   - A project with a graph store of its own in place of `semitexa/weave`'s has to let it keep accounts apart (`OwnedGraphStoreInterface`). Without that the console remembers nothing for people who sign in: the Workspace answers with an error, and the assistant goes on without a memory.
 
 ### Fixed
+- The conversation of the time before people had accounts went for good to the first admin who opened the chat. On one of several sites of an installation that could be the server's owner, and on a desktop somebody who signs in to it from another machine. On such a site it waits for an admin of that site now, and a desktop's stays at the desktop. Nor does a scheduled task take it any more, which could report to the console of a site before any admin opened it; nobody could read it then.
 - Whoever signed in at `/uk/os/login` and had picked no language got a desktop in Ukrainian with every window, and the assistant's questions, in the site's default language. The console speaks the language of the page they signed in on now, until they pick another in Settings. Who is signed in already gets it with their next sign-in. `SEMITEXA_OS_LOCALE` goes before it, and so does the language that the site's owner or an admin has had.
 - A sign-in failed when the console could not read or write the name it greets by. It succeeds now, and the name is kept at the next one.
 
