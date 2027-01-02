@@ -8,6 +8,10 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
 use Semitexa\Core\Auth\AuthenticatableInterface;
+use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
+use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
+use Semitexa\Core\Tenant\TenantContextInterface;
+use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Os\Application\Service\ConversationStore;
@@ -33,9 +37,16 @@ final class ConversationPerAccountTest extends TestCase
 
     private OrmManager $orm;
 
+    /** @var array<string, string|false> */
+    private array $environment = [];
+
     protected function setUp(): void
     {
         $this->userBefore = AuthContextStore::getUser();
+        foreach (['SEMITEXA_WINDOW_MODE' => 'web', 'SEMITEXA_OS_AUTH' => ''] as $name => $value) {
+            $this->environment[$name] = getenv($name);
+            putenv("{$name}={$value}");
+        }
     }
 
     protected function tearDown(): void
@@ -43,6 +54,9 @@ final class ConversationPerAccountTest extends TestCase
         AuthContextStore::clear();
         if ($this->userBefore !== null) {
             AuthContextStore::setUser($this->userBefore);
+        }
+        foreach ($this->environment as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
         }
     }
 
@@ -149,9 +163,47 @@ final class ConversationPerAccountTest extends TestCase
         self::assertSame([], $store->turns(), 'and they are hers, not every admin\'s');
     }
 
+    /** A desktop asks nobody at it to sign in, and everybody from another machine: what was said at it is not for the first admin among those. */
+    #[Test]
+    public function the_turns_kept_from_before_on_a_desktop_stay_with_whoever_is_at_it(): void
+    {
+        putenv('SEMITEXA_WINDOW_MODE=os');
+        $store = $this->store();
+        $this->legacyTurn('00000000-0000-7000-8000-000000000001', 'said at the desk');
+
+        $this->signIn('olena', UserRole::Owner);
+        self::assertSame([], $store->turns());
+
+        AuthContextStore::clear();
+        self::assertSame(['said at the desk'], self::texts($store->turns()));
+    }
+
+    /** The server's owner opens every site of it. What was said on one of them is for its own people. */
+    #[Test]
+    public function the_turns_kept_from_before_on_one_of_several_sites_wait_for_an_admin_of_it(): void
+    {
+        $site = new class implements TenantContextInterface {
+            public function getTenantId(): string { return 'clinic'; }
+            public function isDefault(): bool { return false; }
+            public function getLayer(TenantLayerInterface $layer): ?TenantLayerValueInterface { return null; }
+            public function hasLayer(TenantLayerInterface $layer): bool { return false; }
+        };
+        $tenants = $this->createStub(TenantContextStoreInterface::class);
+        $tenants->method('tryGet')->willReturn($site);
+        $store = $this->store()->withTenantContextStore($tenants);
+        $this->turnOf('00000000-0000-7000-8000-000000000001', null, 'said at the clinic', 'clinic');
+
+        $this->signIn('oksana', UserRole::Owner, '');
+        self::assertSame([], $store->turns());
+
+        $this->signIn('olena', UserRole::Admin, 'clinic');
+        self::assertSame(['said at the clinic'], self::texts($store->turns()));
+    }
+
     #[Test]
     public function with_no_account_the_desktop_has_one_conversation_and_takes_the_turns_kept_from_before(): void
     {
+        putenv('SEMITEXA_WINDOW_MODE=os');
         $store = $this->store();
         $this->legacyTurn('00000000-0000-7000-8000-000000000001', 'said before accounts');
 
@@ -160,6 +212,21 @@ final class ConversationPerAccountTest extends TestCase
         $store->append(ConversationStore::ROLE_USER, 'at the desk');
         AuthContextStore::clear();
         self::assertSame(['said before accounts', 'at the desk'], self::texts($store->turns()), 'the public shell, seeing nobody, reads the same conversation');
+    }
+
+    /** A scheduled task of a site reports to the console with nobody signed in. */
+    #[Test]
+    public function a_timer_s_report_on_a_site_does_not_take_the_turns_kept_from_before(): void
+    {
+        $store = $this->store();
+        $this->legacyTurn('00000000-0000-7000-8000-000000000001', 'said before accounts');
+
+        AuthContextStore::clear();
+        $store->append(ConversationStore::ROLE_ASSISTANT, 'the nightly task is done');
+        self::assertSame(['the nightly task is done'], self::texts($store->turns()));
+
+        $this->signIn('anna', UserRole::Owner);
+        self::assertSame(['said before accounts'], self::texts($store->turns()));
     }
 
     #[Test]
@@ -261,17 +328,17 @@ final class ConversationPerAccountTest extends TestCase
         $this->turnOf($id, null, $text);
     }
 
-    private function turnOf(string $id, ?string $owner, string $text): void
+    private function turnOf(string $id, ?string $owner, string $text, string $site = 'default'): void
     {
         $this->orm->getAdapter()->execute(
-            "INSERT INTO os_conversation_turn (id, tenant_id, role, text, meta_json, created_at, owner_id) VALUES (:id, 'default', 'user', :text, '[]', '2026-12-01 10:00:00', :owner)",
-            ['id' => $id, 'text' => $text, 'owner' => $owner],
+            "INSERT INTO os_conversation_turn (id, tenant_id, role, text, meta_json, created_at, owner_id) VALUES (:id, :site, 'user', :text, '[]', '2026-12-01 10:00:00', :owner)",
+            ['id' => $id, 'site' => $site, 'text' => $text, 'owner' => $owner],
         );
     }
 
-    private function signIn(string $id, UserRole $role): void
+    private function signIn(string $id, UserRole $role, string $site = 'default'): void
     {
-        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: 'default', role: $role)));
+        AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: $id, email: $id . '@example.test', passwordHash: 'x', tenantId: $site, role: $role)));
     }
 
     /**

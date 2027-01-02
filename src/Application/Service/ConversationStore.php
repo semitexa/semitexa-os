@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Tenant\TenantContextAccess;
+use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
 use Semitexa\Orm\Application\Service\Uuid7;
 use Semitexa\Orm\Application\Service\OrmBackedStore;
@@ -470,7 +471,8 @@ final class ConversationStore
 
     /**
      * Give the turns kept from before turns had an owner to whoever the
-     * console served then: the site's owner or an admin, or the desktop. The
+     * console served then: the site's owner or an admin of it
+     * ({@see OsPersonalSetting::mayTakeForGood()}), or whoever is at a desktop without sign-in. The
      * first of them to open the conversation takes them; an editor or a member
      * never does. Once per tenant per worker: after it, no turn is left
      * without an owner and the UPDATE matches nothing.
@@ -480,7 +482,9 @@ final class ConversationStore
         $tenant = $this->currentTenantId();
         $orm = $this->orm();
         self::$claimed ??= new \WeakMap();
-        if (isset(self::$claimed[$orm][$tenant]) || !OsPersonalSetting::managesTheSite()) {
+        // With no account it is the person at their own machine; elsewhere it is work nobody asked for just then, a timer's.
+        $may = OsPersonalSetting::account() === null ? OsAuthPolicy::isOnesOwnMachine() : OsPersonalSetting::mayTakeForGood(TenantContextAccess::tenantId($this->tenantContext()));
+        if (isset(self::$claimed[$orm][$tenant]) || !$may) {
             return;
         }
         try {
@@ -508,9 +512,12 @@ final class ConversationStore
      */
     private function currentTenantId(): string
     {
-        $context = isset($this->tenantContextStore) ? $this->tenantContextStore->tryGet() : null;
+        return TenantContextAccess::tenantIdOrDefault($this->tenantContext());
+    }
 
-        return TenantContextAccess::tenantIdOrDefault($context);
+    private function tenantContext(): ?TenantContextInterface
+    {
+        return isset($this->tenantContextStore) ? $this->tenantContextStore->tryGet() : null;
     }
 
     private function repository(): DomainRepository

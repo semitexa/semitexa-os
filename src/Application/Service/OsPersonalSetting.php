@@ -86,6 +86,22 @@ final class OsPersonalSetting
         return !$principal instanceof UserPrincipal || $principal->user->getRole()->canManageUsers();
     }
 
+    /**
+     * Whether what the console kept for everybody, a memory or a conversation, may become this account's for good: the
+     * site's owner's, or an admin's of it. Not on somebody's own machine, where it is the person's at it, who has no
+     * account. Nor, on one of several sites, the server's owner's, who may open each of them: nothing would give it back
+     * to the people of that site.
+     *
+     * @param string|null $site the site of the request, null where the installation has one only
+     */
+    public static function mayTakeForGood(?string $site): bool
+    {
+        $principal = AuthContextStore::getUser();
+
+        return $principal instanceof UserPrincipal && $principal->user->getRole()->canManageUsers() && !OsAuthPolicy::isOnesOwnMachine()
+            && ($site === null || $principal->user->getTenantId() === $site);
+    }
+
     /** The id of the account signed in on this request; null for nobody and for a principal that is no account. */
     public static function account(): ?string
     {
