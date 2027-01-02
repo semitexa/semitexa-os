@@ -9,8 +9,6 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\Exception\ServiceUnavailableException;
-use Semitexa\Core\Lifecycle\CurrentRequestStore;
-use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
@@ -18,6 +16,7 @@ use Semitexa\Os\Application\Payload\Session\OsActingSegment;
 use Semitexa\Os\Application\Payload\Session\OsAgentRequestSegment;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Os\Application\Payload\Session\OsExternalSignInSegment;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\ExternalAccounts;
 use Semitexa\Platform\User\Application\Service\SignInRegistry;
@@ -65,6 +64,10 @@ final class OsAdminSession
     /** Providers' accounts waiting to be connected. Unset where the service is built by hand (tests): none waits then. */
     #[InjectAsReadonly]
     protected ExternalAccounts $external;
+
+    /** Unset where the service is built by hand (tests): no language is kept at a sign-in then. */
+    #[InjectAsReadonly]
+    protected PersonalSettingClaimsInterface $claims;
 
     /** The signed-in admin, or the user an owner is acting as here; null when nobody is. */
     public function current(?SessionInterface $session): ?PlatformUser
@@ -323,8 +326,11 @@ final class OsAdminSession
      *
      * $withPassword: they have just given the account's password, which also answers for a provider's account that
      * waits to be connected to it ({@see ExternalAccounts::proven()}).
+     *
+     * $language: what the page they signed in on spoke ({@see OsLanguages::ofVisitor()}); '' where no page was signed in on,
+     * as when a password change goes on with its session.
      */
-    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null, bool $withPassword = false): void
+    public function signIn(SessionInterface $session, PlatformUser $user, string $client = '', ?string $keepHandle = null, bool $withPassword = false, string $language = ''): void
     {
         // Whoever signs in here is themselves: an act under way in this session is over.
         $this->endAct($session);
@@ -362,7 +368,7 @@ final class OsAdminSession
             };
         }
 
-        $this->introduce($user, $keepHandle === null ? CurrentRequestStore::get() : null);
+        $this->introduce($user, $language);
     }
 
     /**
@@ -392,15 +398,13 @@ final class OsAdminSession
      * And whoever signed in at /uk/os/login got a desktop in Ukrainian with every window in the site's own language.
      *
      * Seeded once, never overwritten: what a person says later stays ({@see OsPreferences::introduce()}).
-     *
-     * @param Request|null $page what they signed in on; null for a session that goes on, whose language is not for it to choose
      */
-    private function introduce(PlatformUser $user, ?Request $page): void
+    private function introduce(PlatformUser $user, string $language): void
     {
         // Lazily built rather than injected: OsPreferences is itself container-managed and this is the only thing here
         // that needs it, so taking it as a property would make every construction of the session service drag it along.
         try {
-            ($this->preferences ?? new OsPreferences())->introduce($user, $page);
+            ($this->preferences ?? new OsPreferences())->introduce($user, $language, $this->claims ?? null);
         } catch (\Throwable $e) {
             // They are signed in by now. Without this they are greeted by no name until the next time.
             FallbackErrorLogger::log('The console could not be told who signed in', ['user' => $user->getId(), 'error' => $e->getMessage()]);

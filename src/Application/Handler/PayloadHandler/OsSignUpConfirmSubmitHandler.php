@@ -12,6 +12,7 @@ use Semitexa\Os\Application\Payload\Request\OsSignUpConfirmSubmitPayload;
 use Semitexa\Os\Application\Resource\Response\OsSignUpResource;
 use Semitexa\Os\Application\Service\OsAdminSession;
 use Semitexa\Os\Application\Service\OsClientLabel;
+use Semitexa\Os\Application\Service\OsLanguages;
 use Semitexa\Platform\User\Application\Service\SignUpService;
 use Semitexa\Platform\User\Domain\Contract\PlatformUserRepositoryInterface;
 use Semitexa\Platform\User\Domain\Enum\SignUpOutcome;
@@ -79,7 +80,7 @@ final class OsSignUpConfirmSubmitHandler extends OsSignUpPages implements TypedH
             return $ready();
         }
         try {
-            $this->admins->signIn($this->session, $user, OsClientLabel::of($this->request->getHeader('User-Agent')));
+            $this->admins->signIn($this->session, $user, OsClientLabel::of($this->request->getHeader('User-Agent')), language: OsLanguages::ofVisitor($this->request));
         } catch (\Throwable $e) {
             // The account is confirmed and the link spent: the page that says so has the way to sign in.
             FallbackErrorLogger::log('A person who confirmed their account could not be signed in', ['user' => $user->getId(), 'error' => $e->getMessage()]);

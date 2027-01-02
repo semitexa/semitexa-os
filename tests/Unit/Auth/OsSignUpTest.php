@@ -50,6 +50,7 @@ use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsRegistrationDoctorCheck;
 use Semitexa\Os\Domain\Enum\WindowMode;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Application\Service\ActingAsUser;
 use Semitexa\Platform\User\Application\Service\EmailVerificationTokenStore;
@@ -79,6 +80,8 @@ final class OsSignUpTest extends TestCase
 
     private OrmManager $orm;
     private SettingsStoreInterface $settings;
+    /** @var list<array{string, mixed, string}> what a sign-in kept of somebody's language */
+    private array $claimed = [];
     /** @var array<string, PlatformUser> */
     private array $rows = [];
     /** @var list<array{kind: string, email: string, token: string}> */
@@ -602,6 +605,30 @@ final class OsSignUpTest extends TestCase
         }
     }
 
+    /** The page that confirms an account signs the person in, and the console goes on in its language. */
+    #[Test]
+    public function the_console_speaks_the_language_an_account_was_confirmed_in(): void
+    {
+        $before = new \ReflectionClass(LocaleContextStore::class)->getStaticProperties();
+        $this->open();
+        $session = $this->session();
+        $link = $this->annaSignsUp($session);
+        try {
+            LocaleContextStore::setDefaultLocale('en');
+            LocaleContextStore::setLocale('en');
+            $this->headers['Accept-Language'] = 'uk-UA,uk;q=0.9';
+
+            $this->confirmLink($link, self::PASSWORD, $session);
+        } finally {
+            foreach ($before as $property => $value) {
+                new \ReflectionProperty(LocaleContextStore::class, $property)->setValue(null, $value);
+            }
+        }
+
+        self::assertSame('anna@example.test', $this->signedIn($session));
+        self::assertSame([['locale', 'uk', $this->anna()->getId()]], $this->claimed);
+    }
+
     #[Test]
     public function an_address_that_has_an_account_gets_the_answer_a_new_one_gets(): void
     {
@@ -848,6 +875,13 @@ final class OsSignUpTest extends TestCase
         $preferences = new OsPreferences();
         self::set($preferences, 'settings', $this->settings);
         self::set($admins, 'preferences', $preferences);
+        $claims = $this->createStub(PersonalSettingClaimsInterface::class);
+        $claims->method('claimForUser')->willReturnCallback(function (string $module, string $key, mixed $expected, mixed $next, string $account): bool {
+            $this->claimed[] = [$key, $next, $account];
+
+            return true;
+        });
+        self::set($admins, 'claims', $claims);
         self::set($admins, 'users', $this->users());
         self::set($admins, 'tenants', $this->tenants());
         if ($this->signInFails) {

@@ -27,6 +27,7 @@ use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
 use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Locale\Application\Service\Resolver\CookieLocaleResolver;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
@@ -56,6 +57,8 @@ use Semitexa\Os\Application\Service\OsRegistration;
 use Semitexa\Os\Application\Service\OsWords;
 use Semitexa\Os\Application\Service\SettingsSignInWays;
 use Semitexa\Os\Domain\Enum\WindowMode;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
+use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Application\Db\MySQL\Repository\PlatformUserRepository;
 use Semitexa\Platform\User\Application\Service\EmailVerificationTokenStore;
 use Semitexa\Platform\User\Application\Service\ExternalAccounts;
@@ -91,6 +94,11 @@ final class OsExternalSignInTest extends TestCase
     private bool $open = true;
     /** @var array<string, string> */
     private array $headers = ['User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0', 'Sec-Fetch-Site' => 'same-origin'];
+    private string $path = '/os/sign-in';
+    /** @var array<string, string> */
+    private array $cookies = [];
+    /** @var list<array{string, mixed}> what was kept of a language at a sign-in */
+    private array $languages = [];
     /** @var array<string, ExternalIdentity> whom each provider names */
     private array $identities = [];
     /** @var list<string> */
@@ -725,6 +733,68 @@ final class OsExternalSignInTest extends TestCase
         }
     }
 
+    /** The console goes on in the language of the page they began on, whatever a cookie says where the provider sends them back to. */
+    #[Test]
+    public function the_console_speaks_the_language_of_the_page_they_began_on(): void
+    {
+        $this->identities['gitlab'] = self::identity('gitlab', 'https://gitlab.com', '7', 'new@person.test');
+        $this->whereTheAddressHasALanguage(function (): void {
+            // By the address, over the cookie; and by the cookie, where the address names none.
+            foreach ([['/uk/os/sign-in/gitlab', 'en'], ['/os/sign-in/gitlab', 'uk']] as [$path, $cookie]) {
+                $this->languages = [];
+                $this->cookies = [CookieLocaleResolver::DEFAULT_COOKIE_NAME => $cookie];
+                $session = $this->browser();
+                $this->open($path);
+                $state = self::state($this->start($session, 'gitlab'));
+                $this->open('/os/sign-in/gitlab/callback');
+
+                $this->cameBack($session, 'gitlab', $state);
+
+                self::assertNotNull($this->signedIn($session));
+                self::assertSame([['locale', 'uk']], $this->languages, $path);
+            }
+        });
+    }
+
+    #[Test]
+    public function so_it_does_after_a_password_at_the_sign_in_page_and_where_an_account_is_connected(): void
+    {
+        $this->whereTheAddressHasALanguage(function (): void {
+            $this->open('/uk/os/login');
+            $this->signInWith($this->browser(), 'anna@clinic.test', self::PASSWORD);
+            self::assertSame([['locale', 'uk']], $this->languages);
+
+            $this->languages = [];
+            $session = $this->browser();
+            $this->through($session, 'github');
+            self::assertSame([], $this->languages, 'nobody is signed in yet');
+            $this->open('/uk/os/sign-in');
+            $this->answer($session, 'yes', self::PASSWORD);
+            self::assertSame([['locale', 'uk']], $this->languages);
+        });
+    }
+
+    private function open(string $path): void
+    {
+        $this->path = $path;
+        LocaleContextStore::setLocale(str_starts_with($path, '/uk/') ? 'uk' : 'en');
+    }
+
+    private function whereTheAddressHasALanguage(\Closure $do): void
+    {
+        $before = new \ReflectionClass(LocaleContextStore::class)->getStaticProperties();
+        try {
+            LocaleContextStore::setSupportedLocales(['en', 'uk']);
+            LocaleContextStore::setDefaultLocale('en');
+            LocaleContextStore::setUrlPrefixEnabled(true);
+            $do();
+        } finally {
+            foreach ($before as $property => $value) {
+                new \ReflectionProperty(LocaleContextStore::class, $property)->setValue(null, $value);
+            }
+        }
+    }
+
     // ---- what a browser does ----
 
     private function start(Session $session, string $provider, string $next = '', bool $connect = false): ResourceResponse
@@ -844,7 +914,7 @@ final class OsExternalSignInTest extends TestCase
         self::set($limiter, 'storage', $this->limits);
         self::set($limiter, 'request', new Request('POST', '/os/sign-in', [], [], [], ['remote_addr' => '203.0.113.7'], []));
         foreach ([
-            'session' => $session, 'policy' => $policy, 'limiter' => $limiter, 'request' => new Request('GET', '/os/sign-in', $this->headers, [], [], [], []),
+            'session' => $session, 'policy' => $policy, 'limiter' => $limiter, 'request' => new Request('GET', $this->path, $this->headers, [], [], ['request_uri' => $this->path], $this->cookies),
             'external' => $this->external(), 'accounts' => $this->accounts, 'admins' => $this->admins(), 'tenants' => $this->tenants(), 'signIn' => $this->signIn,
             'registration' => $this->registration(), 'authenticator' => $this->authenticator,
         ] as $property => $service) {
@@ -892,8 +962,16 @@ final class OsExternalSignInTest extends TestCase
         self::set($admins, 'tenants', $this->tenants());
         self::set($admins, 'external', $this->accounts);
         self::set($admins, 'signIns', $this->signIns);
-        // Names nobody here: whom the console greets is not what is asked.
-        self::set($admins, 'preferences', new OsPreferences());
+        $preferences = new OsPreferences();
+        self::set($preferences, 'settings', $this->createStub(SettingsStoreInterface::class));
+        self::set($admins, 'preferences', $preferences);
+        $claims = $this->createStub(PersonalSettingClaimsInterface::class);
+        $claims->method('claimForUser')->willReturnCallback(function (string $module, string $key, mixed $expected, mixed $next): bool {
+            $this->languages[] = [$key, $next];
+
+            return true;
+        });
+        self::set($admins, 'claims', $claims);
 
         return $admins;
     }

@@ -11,6 +11,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Request;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Platform\Settings\Application\Service\SettingsStore;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Model\PlatformUser;
@@ -426,11 +427,13 @@ final class OsPreferences
     }
 
     /**
-     * Until they say otherwise, call them by the account's name and speak to them in the language of the page they sign
-     * in on. That page may have it from its address, and no window of the console has one there. Whose it is has to be
-     * named: while one signs in the request is nobody's, and what is kept then would be the site's.
+     * Until they say otherwise, call them by the account's name and speak the language of the page they signed in on,
+     * $language: that page may have it from its address, and no window of the console has one there. Whose it is has to
+     * be named: while one signs in the request is nobody's, and what is kept then would be the site's.
+     *
+     * @param PersonalSettingClaimsInterface|null $claims none: no language is kept
      */
-    public function introduce(PlatformUser $user, ?Request $page): void
+    public function introduce(PlatformUser $user, string $language = '', ?PersonalSettingClaimsInterface $claims = null): void
     {
         $account = $user->getId();
         $settings = $this->settings();
@@ -439,14 +442,11 @@ final class OsPreferences
         if ($name !== null && $settings->getForUser(self::MODULE, self::KEY_USER_NAME, $account) === null) {
             $settings->setForUser(self::MODULE, self::KEY_USER_NAME, $name, $account);
         }
+        $offered = $claims === null || $language === '' || $this->localeOverrideValue() !== '' ? null : OsLanguages::match($language);
         // The language the site was given before each person had their own stays its owner's and admins' (OsPersonalSetting).
-        if ($page === null || $this->localeOverrideValue() !== '' || $settings->getForUser(self::MODULE, self::KEY_LOCALE, $account) !== null
-            || ($user->getRole()->canManageUsers() && $settings->get(self::MODULE, self::KEY_LOCALE) !== null)) {
-            return;
-        }
-        $language = OsLanguages::match(OsLanguages::ofVisitor($page));
-        if ($language !== null) {
-            $settings->setForUser(self::MODULE, self::KEY_LOCALE, $language, $account);
+        if ($offered !== null && !($user->getRole()->canManageUsers() && $settings->get(self::MODULE, self::KEY_LOCALE) !== null)) {
+            // Only where there still is none: one they pick in another window at this very moment stays.
+            $claims?->claimForUser(self::MODULE, self::KEY_LOCALE, null, $offered, $account);
         }
     }
 

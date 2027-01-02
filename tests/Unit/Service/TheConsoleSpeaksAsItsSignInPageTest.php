@@ -8,13 +8,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Auth\Context\AuthContextStore;
-use Semitexa\Core\Lifecycle\CurrentRequestStore;
+use Semitexa\Core\Auth\AuthResult;
+use Semitexa\Core\Auth\AuthenticatableInterface;
 use Semitexa\Core\Request;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Locale\Context\LocaleContextStore;
 use Semitexa\Os\Application\Payload\Session\OsAdminSessionSegment;
 use Semitexa\Os\Application\Service\OsAdminSession;
+use Semitexa\Os\Application\Service\OsLanguages;
 use Semitexa\Os\Application\Service\OsPreferences;
+use Semitexa\Platform\Settings\Domain\Contract\PersonalSettingClaimsInterface;
 use Semitexa\Platform\Settings\Domain\Contract\SettingsStoreInterface;
 use Semitexa\Platform\User\Auth\UserPrincipal;
 use Semitexa\Platform\User\Domain\Enum\UserRole;
@@ -35,8 +38,14 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
     /** @var array<string, mixed> */
     private array $locales = [];
 
+    private ?AuthenticatableInterface $userBefore = null;
+
+    private ?AuthResult $resultBefore = null;
+
     protected function setUp(): void
     {
+        $this->userBefore = AuthContextStore::getUser();
+        $this->resultBefore = AuthContextStore::getResult();
         $this->locales = new \ReflectionClass(LocaleContextStore::class)->getStaticProperties();
         LocaleContextStore::setSupportedLocales(['en', 'uk']);
         LocaleContextStore::setDefaultLocale('en');
@@ -45,8 +54,13 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
 
     protected function tearDown(): void
     {
-        CurrentRequestStore::clear();
         AuthContextStore::clear();
+        if ($this->userBefore !== null) {
+            AuthContextStore::setUser($this->userBefore);
+        }
+        if ($this->resultBefore !== null) {
+            AuthContextStore::setResult($this->resultBefore);
+        }
         foreach ($this->locales as $property => $value) {
             new \ReflectionProperty(LocaleContextStore::class, $property)->setValue(null, $value);
         }
@@ -71,7 +85,8 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
         $this->kept = $kept;
         $ada = self::ada($role);
         LocaleContextStore::setLocale(str_starts_with($path, '/uk/') ? 'uk' : 'en');
-        $this->preferences()->introduce($ada, new Request('POST', $path, ['Accept-Language' => $browser], [], [], ['request_uri' => $path], []));
+        $page = new Request('POST', $path, ['Accept-Language' => $browser], [], [], ['request_uri' => $path], []);
+        $this->sessions()->signIn($this->session(new OsAdminSessionSegment()), $ada, language: OsLanguages::ofVisitor($page));
 
         AuthContextStore::setUser(new UserPrincipal($ada));
         LocaleContextStore::setLocale('en'); // /os/app/notes names none
@@ -84,8 +99,7 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
     public function a_choice_that_was_cleared_stays_cleared(): void
     {
         $this->kept = ['ada/locale' => ''];
-        LocaleContextStore::setLocale('uk');
-        $this->preferences()->introduce(self::ada(UserRole::Member), new Request('POST', '/uk/os/login', [], [], [], [], []));
+        $this->sessions()->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), language: 'uk');
 
         self::assertSame('', $this->kept['ada/locale']);
     }
@@ -94,24 +108,20 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
     #[Test]
     public function a_pinned_console_keeps_nobody_s_language(): void
     {
-        LocaleContextStore::setLocale('uk');
-        $this->preferences('en')->introduce(self::ada(UserRole::Member), new Request('POST', '/uk/os/login', [], [], [], [], []));
+        $this->sessions('en')->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), language: 'uk');
 
-        self::assertSame(['Ada'], array_values($this->kept), 'the name alone');
+        self::assertSame(['ada/user_name' => 'Ada'], $this->kept, 'the name alone');
     }
 
-    /** The page of Settings has no language in its address: what the browser asks for was not picked there. */
+    /** What goes on with a session names no language, whether the session kept its row or not. */
     #[Test]
     public function a_password_change_picks_no_language(): void
     {
-        CurrentRequestStore::set(new Request('POST', '/os/password', ['Accept-Language' => 'uk'], [], [], ['request_uri' => '/os/password'], []));
-        $sessions = $this->createWithDependencies(OsAdminSession::class, ['preferences' => $this->preferences()]);
+        foreach (['its-row', null] as $row) {
+            $this->sessions()->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), 'Firefox', $row);
+        }
 
-        $sessions->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), 'Firefox', 'its-row');
         self::assertSame(['ada/user_name' => 'Ada'], $this->kept);
-
-        $sessions->signIn($this->session(new OsAdminSessionSegment()), self::ada(UserRole::Member), 'Firefox');
-        self::assertSame(['ada/user_name' => 'Ada', 'ada/locale' => 'uk'], $this->kept, 'a sign-in does');
     }
 
     #[Test]
@@ -122,7 +132,7 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
         $preferences = $this->createWithDependencies(OsPreferences::class, ['settings' => $store, 'localeOverride' => '']);
         $segment = new OsAdminSessionSegment();
 
-        $this->createWithDependencies(OsAdminSession::class, ['preferences' => $preferences])->signIn($this->session($segment), self::ada(UserRole::Member));
+        $this->createWithDependencies(OsAdminSession::class, ['preferences' => $preferences])->signIn($this->session($segment), self::ada(UserRole::Member), language: 'uk');
 
         self::assertSame('ada', $segment->getUserId());
     }
@@ -135,6 +145,27 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
         return $session;
     }
 
+    private function sessions(string $pinned = ''): OsAdminSession
+    {
+        return $this->createWithDependencies(OsAdminSession::class, ['preferences' => $this->preferences($pinned), 'claims' => $this->claims()]);
+    }
+
+    /** As the shipped one: it writes where what is kept still is what was expected. */
+    private function claims(): PersonalSettingClaimsInterface
+    {
+        $claims = $this->createStub(PersonalSettingClaimsInterface::class);
+        $claims->method('claimForUser')->willReturnCallback(function (string $module, string $key, mixed $expected, mixed $next, string $account): bool {
+            if (($this->kept["{$account}/{$key}"] ?? null) !== $expected) {
+                return false;
+            }
+            $this->kept["{$account}/{$key}"] = $next;
+
+            return true;
+        });
+
+        return $claims;
+    }
+
     private static function ada(UserRole $role): PlatformUser
     {
         return new PlatformUser(id: 'ada', email: 'ada@clinic.test', passwordHash: 'x', displayName: 'Ada', role: $role);
@@ -145,7 +176,10 @@ final class TheConsoleSpeaksAsItsSignInPageTest extends TestCase
         $store = $this->createStub(SettingsStoreInterface::class);
         $store->method('get')->willReturnCallback(fn (string $module, string $key): mixed => $this->kept["/{$key}"] ?? null);
         $store->method('getForUser')->willReturnCallback(fn (string $module, string $key, string $account): mixed => $this->kept["{$account}/{$key}"] ?? null);
-        $store->method('setForUser')->willReturnCallback(function (string $module, string $key, mixed $value, string $account): void { $this->kept["{$account}/{$key}"] = $value; });
+        $store->method('setForUser')->willReturnCallback(function (string $module, string $key, mixed $value, string $account): void {
+            self::assertSame('user_name', $key, 'a language is claimed, so one picked in another window at that moment stays');
+            $this->kept["{$account}/{$key}"] = $value;
+        });
 
         return $this->createWithDependencies(OsPreferences::class, ['settings' => $store, 'localeOverride' => $pinned]);
     }
